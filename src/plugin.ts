@@ -9,15 +9,15 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { arrangementTypeOf, isArrangementType, isKind, localDate, measured, World, type ArrangementState, type Document } from "./model";
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS } from "./sample";
 import { Invalid, Store } from "./store";
-import { subjectsService, Tasks } from "./services";
+import { subjectsService, Tasks, TASKS_POLL_MS } from "./services";
 import { arrangementDraft, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, renewalAbout, taskDraft, thingDraft, thingsPage, type ArrangementDraft, type Draft, type TasksView } from "./ui";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
 export type Opener = (path: string, reveal: boolean) => void;
 const openWithMac: Opener = (path, reveal) => void Bun.spawn(["/usr/bin/open", ...(reveal ? ["-R"] : []), path], { stdout: "ignore", stderr: "ignore" });
 
-/** Tests pass their own clock, database file and file opener. */
-export type Options = { now?: () => number; file?: string; open?: Opener };
+/** Tests pass their own clock, database file, file opener and how often to ask OnTrack again. */
+export type Options = { now?: () => number; file?: string; open?: Opener; pollMs?: number };
 
 /** What an archive or unarchive's record puts back. */
 type ArchiveRevert = { archived: boolean };
@@ -55,6 +55,18 @@ export function world(options: Options = {}): PluginDefinition {
 	/** The context of the running plugin, to draw its screens again when OnTrack's tasks come. */
 	let live: Context | undefined;
 	const tasks = new Tasks(now, () => live?.invalidate());
+	/** Asks OnTrack again while one of World's screens is in view (`in-view`). */
+	let polling: ReturnType<typeof setInterval> | undefined;
+	function watchTasks(ctx: Context, inView: boolean) {
+		if (!inView) {
+			clearInterval(polling);
+			polling = undefined;
+			return;
+		}
+		if (polling) return;
+		void tasks.check(ctx);
+		polling = setInterval(() => void tasks.check(ctx), options.pollMs ?? TASKS_POLL_MS);
+	}
 	/** What a screen shows of OnTrack's tasks. */
 	async function tasksView(ctx: Context): Promise<TasksView> {
 		const status = Tasks.status(ctx);
@@ -182,6 +194,9 @@ export function world(options: Options = {}): PluginDefinition {
 			tasks.stale();
 			ctx.invalidate();
 		},
+		onInView(inView, ctx) {
+			watchTasks(ctx, inView?.plugin === "world");
+		},
 		views: {
 			[surface(THINGS)]: { search: true, filters: { kind: [], archived: [] } },
 			[surface(ARRANGEMENTS)]: { search: true, filters: { type: [] } },
@@ -213,6 +228,8 @@ export function world(options: Options = {}): PluginDefinition {
 		},
 		prepare: () => ({ ready: true }),
 		stop() {
+			clearInterval(polling);
+			polling = undefined;
 			model?.store.close();
 			model = undefined;
 		},

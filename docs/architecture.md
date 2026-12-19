@@ -194,7 +194,10 @@ plugin id.
 World asks `about` when People & things or Arrangements draw (`Tasks.current`), waits at most
 `TASKS_WAIT_MS` (1.5 s) and keeps the answer `TASKS_FRESH_MS` (2 s), so a burst of renders asks
 once; a slower answer draws the screen again when it comes. A failed call shows why in the drawer
-instead of the tasks. A change of the service's state (`onServiceState`) drops the answer. While
+instead of the tasks. A change of the service's state (`onServiceState`) drops the answer.
+OnTrack doesn't say when its tasks change, so World learns of it by asking: with `in-view`, when
+one of its screens comes into view (`onInView`) and every `TASKS_POLL_MS` (30 s) while one stays
+there (`Tasks.check`), drawing again only when the answer differs. Out of view it doesn't ask. While
 `tasks` is available, a thing's and an arrangement's facts say so (`tasks`), and their drawers
 show **Tasks**: the open tasks about the thing, or about the arrangement's parties but Me
 (`renewalAbout`), as `#42 Renew the car insurance` with the state and due date. While World isn't

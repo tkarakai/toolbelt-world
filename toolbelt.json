@@ -34,7 +34,8 @@
       "navigate",
       "ui.list-open",
       "ui.cell-suffix",
-      "services"
+      "services",
+      "in-view"
     ]
   },
   "data": {

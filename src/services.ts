@@ -107,6 +107,8 @@ export type Task = { id: string; number: number; title: string; state: string; s
 export const TASKS_WAIT_MS = 1500;
 /** How long an answer is fresh: renders within it don't ask again. */
 export const TASKS_FRESH_MS = 2000;
+/** How often World asks again while one of its screens is in view: OnTrack doesn't say when its tasks change. */
+export const TASKS_POLL_MS = 30_000;
 
 /**
  * The open tasks about World's people and things, asked of the `tasks` provider when a screen
@@ -133,6 +135,19 @@ export class Tasks {
 	/** Forget the last answer (the provider changed, or World just made a task). */
 	stale() {
 		this.answer = undefined;
+	}
+
+	/**
+	 * Asks again now and draws again if the answer differs from the last one: for when a screen
+	 * comes into view and while it stays there, as OnTrack doesn't say when its tasks change.
+	 */
+	async check(ctx: Context): Promise<void> {
+		if (!Tasks.status(ctx).available || this.asking) return;
+		const before = JSON.stringify(this.answer && ("tasks" in this.answer ? this.answer.tasks : this.answer.error));
+		this.asking = this.ask(ctx).finally(() => (this.asking = undefined));
+		await this.asking;
+		const after = JSON.stringify(this.answer && ("tasks" in this.answer ? this.answer.tasks : this.answer.error));
+		if (after !== before) this.invalidate();
 	}
 
 	/** The tasks to draw: asks when the last answer isn't fresh, waiting at most `TASKS_WAIT_MS`. */

@@ -39,7 +39,8 @@ changes it.
 
 - **OnTrack's tasks**: with OnTrack installed and World allowed to use its tasks (Settings →
   Plugins → Services), a thing's drawer lists the open tasks about it and offers Make a task, and
-  an arrangement with a renewal or end date offers Make a renewal task, due then. World keeps no
+  an arrangement with a renewal or end date offers Make a renewal task, due then. A change in
+  OnTrack shows when you open World, and within 30 seconds while it's open. World keeps no
   tasks and reminds of nothing itself: OnTrack does. OnTrack, allowed to use World's people and
   things, can say what a task is about and record what happened.
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each

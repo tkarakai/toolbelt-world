@@ -245,3 +245,40 @@ test("a slow OnTrack doesn't hold the screen: it draws without the tasks, then w
 	await host.idle();
 	expect(card(row(T, "Blue hatchback"), "Tasks").children[0].items[0].title).toBe("#42 Renew the car insurance");
 });
+
+test("while a World screen is in view, World asks OnTrack again and draws what changed there", async () => {
+	let tasks = [{ ...TASKS[0], subjects: [String(ids.car)] }];
+	const w = new World(new Store(file), () => clock);
+	seed(w);
+	w.store.close();
+	host = fakeHost(world({ file, now: () => ++clock, pollMs: 40 }), { services: { tasks: { methods: { about: () => ({ tasks }) } } } });
+	await host.hello([...CAPS, "in-view"]);
+	await host.open(T);
+	const titles = (name: string) => card(row(T, name), "Tasks").children[0].items?.map((i: any) => i.title) ?? [];
+	expect(titles("Blue hatchback")).toEqual(["#42 Renew the car insurance"]);
+
+	// The task moved to Harbor Mutual in OnTrack: nothing tells World, but a screen coming into view asks.
+	tasks = [{ ...TASKS[0], subjects: [String(ids.insurer)] }];
+	await host.inView({ plugin: "world", screen: "things" });
+	await Bun.sleep(10);
+	await host.idle();
+	expect(titles("Blue hatchback")).toEqual([]);
+	expect(titles("Harbor Mutual")).toEqual(["#42 Renew the car insurance"]);
+
+	// While it stays in view, World asks every so often, drawing again only when the answer changed.
+	const renders = () => host!.messages.filter((m) => m.type === "render" && m.surface === T).length;
+	const before = renders();
+	await Bun.sleep(100);
+	await host.idle();
+	expect(renders()).toBe(before);
+	tasks = [];
+	await Bun.sleep(100);
+	await host.idle();
+	expect(titles("Harbor Mutual")).toEqual([]);
+
+	// Out of view (another plugin's screen, or none), it stops asking.
+	await host.inView({ plugin: "ontrack", screen: "tasks" });
+	const asked = host.serviceCalls.length;
+	await Bun.sleep(120);
+	expect(host.serviceCalls.length).toBe(asked);
+});
