@@ -1,16 +1,22 @@
 // How World's screens look, all drawn from the declaration (declared.ts) so they can't drift from
-// what agents are told: People & things (a thing's drawer lists its arrangements) and
-// Arrangements, each with its New dialog.
+// what agents are told: People & things (a thing's drawer lists its arrangements and what happened
+// to it), Arrangements and Happenings, each with its New dialog.
 import type { Context, Node, Row, View } from "@toolbelt/sdk";
-import { ARCHIVED, ARRANGEMENTS, THINGS, thingFacts, ui } from "./declared";
-import { ARRANGEMENT_TYPES, arrangementTypeOf, dateWords, KINDS, kindOf, type Arrangement, type ArrangementState, type Kind, type Thing, type World } from "./model";
+import { ARCHIVED, ARRANGEMENTS, HAPPENINGS, THINGS, thingFacts, ui } from "./declared";
+import { ARRANGEMENT_TYPES, arrangementTypeOf, dateWords, KINDS, kindOf, monthWords, type Arrangement, type ArrangementState, type Happening, type HappeningState, type Kind, type Thing, type World } from "./model";
 
 /** A New dialog's draft, per instance, until Save or Cancel. */
 export type ThingDraft = { dialog: "thing-new"; name: string; kind: Kind; notes: string; error?: string };
 export type ArrangementDraft = { dialog: "arrangement-new"; error?: string } & Omit<ArrangementState, "a" | "b"> & { a: string; b: string };
-export type Draft = ThingDraft | ArrangementDraft;
+export type HappeningDraft = { dialog: "happening-new"; error?: string } & HappeningState;
+export type Draft = ThingDraft | ArrangementDraft | HappeningDraft;
 export const thingDraft = (): ThingDraft => ({ dialog: "thing-new", name: "", kind: "person", notes: "" });
 export const arrangementDraft = (self: number): ArrangementDraft => ({ dialog: "arrangement-new", type: "ownership", a: String(self), b: "", name: "", starts: "", renews: "", ends: "", notes: "" });
+
+export const happeningDraft = (today: string, things: number[] = []): HappeningDraft => ({ dialog: "happening-new", title: "", date: today, things, notes: "" });
+
+/** How many happenings a thing's drawer lists; the rest are on Happenings. */
+export const HAPPENED_SHOWN = 10;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const words = (search: string) => search.toLowerCase().split(/\s+/).filter(Boolean);
@@ -57,6 +63,27 @@ function arrangementsCard(w: World, t: Thing, labels: Map<number, string>, ctx: 
 	];
 }
 
+/** What happened to a thing, newest first, with Log a happening. */
+function happenedCard(w: World, t: Thing, labels: Map<number, string>, ctx: Context): Node {
+	const all = w.happeningsOf(t.id);
+	const shown = all.slice(0, HAPPENED_SHOWN);
+	const items = shown.map((h) => {
+		const others = w.involved({ things: h.things.filter((id) => id !== t.id) }, labels);
+		return { id: String(h.id), title: h.title, icon: "history", meta: dateWords(h.date), ...(others.length && { subtitle: others.join(", ") }) };
+	});
+	return {
+		type: "card",
+		title: "What happened",
+		actions: [ui.action("log-happening")],
+		children: !all.length
+			? [{ type: "text", text: "Nothing yet: an oil change, a checkup or a purchase goes here.", tone: "muted" }]
+			: [
+					{ type: "list", id: "happened", items, ...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-happening") }) },
+					...(all.length > shown.length ? [{ type: "text" as const, text: `${plural(all.length - shown.length, "earlier one")} on Happenings.`, tone: "muted" as const }] : []),
+				],
+	};
+}
+
 function thingRow(w: World, t: Thing, labels: Map<number, string>, ctx: Context): Row {
 	const kind = kindOf(t.kind);
 	const self = w.isSelf(t);
@@ -77,6 +104,7 @@ function thingRow(w: World, t: Thing, labels: Map<number, string>, ctx: Context)
 				fields: { name: { heading: true, placeholder: "Name" }, notes: { markdown: true, placeholder: "What to remember about it" } },
 			}),
 			...arrangementsCard(w, t, labels, ctx),
+			happenedCard(w, t, labels, ctx),
 			...history(ctx, t.id, t.created),
 		],
 	});
@@ -127,6 +155,7 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 			},
 		],
 		...(draft?.dialog === "thing-new" && { dialog: thingDialog(draft) }),
+		...(draft?.dialog === "happening-new" && { dialog: happeningDialog(draft) }),
 	};
 }
 
@@ -218,5 +247,82 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 			},
 		],
 		...(draft?.dialog === "arrangement-new" && { dialog: arrangementDialog(draft) }),
+	};
+}
+
+// ── Happenings ──────────────────────────────────────────────────────────
+
+/** A tags field's value for a happening's things. */
+const tagsOf = (things: number[]) => things.map((id) => ({ key: String(id) }));
+
+function happeningDialog(d: HappeningDraft) {
+	return ui.dialog("happening-new", {
+		submit: { label: "Save" },
+		children: [
+			...errorText(d.error),
+			ui.form("happening-draft", {
+				values: { title: d.title, date: d.date, things: tagsOf(d.things), notes: d.notes },
+				fields: { title: { placeholder: "Oil change, checkup, bought…", autofocus: true }, notes: { markdown: true } },
+			}),
+		],
+	});
+}
+
+function happeningRow(w: World, h: Happening, labels: Map<number, string>, ctx: Context): Row {
+	const involved = h.things.flatMap((id) => {
+		const t = w.thing(id);
+		return t ? [{ id: String(id), title: labels.get(id)!, subtitle: kindOf(t.kind).label, icon: kindOf(t.kind).icon }] : [];
+	});
+	return ui.row("happenings", {
+		id: String(h.id),
+		group: [{ id: h.date.slice(0, 7), label: monthWords(h.date), icon: "calendar" }],
+		cells: {
+			title: { text: h.title, icon: "history" },
+			involved: involved.map((i) => i.title).join(", ") || null,
+			date: dateWords(h.date),
+		},
+		pane: [
+			ui.form("happening", {
+				appearance: "inline",
+				values: { title: h.title, date: h.date, things: tagsOf(h.things), notes: h.notes },
+				fields: { title: { heading: true, placeholder: "What happened" }, notes: { markdown: true, placeholder: "Mileage, cost, who did it, what to remember" } },
+			}),
+			...(involved.length ? [{ type: "card", title: "Involved", children: [{ type: "list", id: "involved", items: involved, ...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-involved") }) }] } satisfies Node] : []),
+			...history(ctx, h.id, h.created),
+		],
+	});
+}
+
+/** Whether a happening matches the search: every word in what happened, who it involved or its notes. */
+const happeningMatches = (w: World, h: Happening, labels: Map<number, string>, search: string) => {
+	const text = `${h.title}\n${w.involved(h, labels).join("\n")}\n${h.notes}`.toLowerCase();
+	return words(search).every((x) => text.includes(x));
+};
+
+export function happeningsPage(w: World, view: View, ctx: Context, draft: Draft | undefined): Node {
+	const labels = w.labels();
+	const shown = w.happenings().filter((h) => happeningMatches(w, h, labels, view.search));
+	return {
+		type: "page",
+		search: { placeholder: "Search happenings" },
+		actions: ui.toolbar(HAPPENINGS),
+		summary: plural(shown.length, "happening"),
+		children: [
+			{
+				type: "table",
+				id: "happenings",
+				columns: [
+					{ key: "title", title: "What happened", grow: true },
+					{ key: "involved", title: "Involved", width: 220, optional: true },
+					{ key: "date", title: "When", width: 120 },
+				],
+				actions: ui.rowActions("happenings"),
+				rows: shown.map((h) => happeningRow(w, h, labels, ctx)),
+				empty: view.search.trim()
+					? { title: "Nothing matches", description: "Try other words.", icon: "search" }
+					: { title: "Nothing has happened yet", description: "What happened and when: an oil change, a vaccination, a purchase.", icon: "history" },
+			},
+		],
+		...(draft?.dialog === "happening-new" && { dialog: happeningDialog(draft) }),
 	};
 }

@@ -6,16 +6,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PERSON, type PluginMessage } from "@toolbelt/sdk";
 import { fakeHost } from "@toolbelt/sdk/testing";
-import { ARRANGEMENTS, surface, THINGS } from "../src/declared";
+import { ARRANGEMENTS, HAPPENINGS, surface, THINGS } from "../src/declared";
 import { World } from "../src/model";
 import { world } from "../src/plugin";
-import { SAMPLE, SAMPLE_ARRANGEMENTS } from "../src/sample";
+import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_HAPPENINGS } from "../src/sample";
 import { Store } from "../src/store";
 
 const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "ui.cell-suffix"];
 const AGENT = "agent-1";
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
+const H = surface(HAPPENINGS);
 
 let dir: string;
 let file: string;
@@ -53,14 +54,16 @@ async function start(seed: (w: World) => void = () => {}, options: { sandbox?: b
 	await host.hello(options.caps ?? CAPS);
 	await host.open(T);
 	await host.open(A);
+	await host.open(H);
 	return host;
 }
 
 const tree = (s: string = T, instance: string = PERSON): any =>
 	(host!.messages.filter((m): m is Extract<PluginMessage, { type: "render" }> => m.type === "render" && m.surface === s && m.instance === instance).at(-1) as any)?.tree;
 const table = (s: string = T, instance?: string) => tree(s, instance).children[0];
-const titles = (s: string = T) => table(s).rows.map((r: any) => (s === T ? r.cells.name.text : r.cells.title.text));
-const row = (s: string, title: string) => table(s).rows.find((r: any) => (s === T ? r.cells.name.text : r.cells.title.text) === title);
+const titleOf = (s: string, r: any) => (s === T ? r.cells.name.text : r.cells.title.text);
+const titles = (s: string = T) => table(s).rows.map((r: any) => titleOf(s, r));
+const row = (s: string, title: string) => table(s).rows.find((r: any) => titleOf(s, r) === title);
 const event = (s: string, name: string, payload?: unknown) => host!.event(s, name, payload);
 const agentEvent = (s: string, name: string, payload?: unknown) => host!.event(s, name, payload, { instance: AGENT, origin: "agent", agent: "Claude Code" });
 const nodeIn = (nodes: any[], type: string, title?: string): any => nodes.find((n) => n.type === type && (title === undefined || n.title === title));
@@ -287,12 +290,148 @@ test("search and the Kind filter narrow arrangements", async () => {
 	expect(titles(A)).toEqual(["Harbor Mutual rents to Me"]);
 });
 
+// ── Happenings ──
+
+function happened(w: World) {
+	const me = w.selfId();
+	const car = w.addThing({ name: "Blue hatchback", kind: "vehicle" }).id;
+	const garage = w.addThing({ name: "Northside Garage", kind: "organization" }).id;
+	w.addHappening({ title: "Bought the car", date: "2021-05-14", things: [me, car] });
+	w.addHappening({ title: "Oil change", date: "2026-12-07", things: [car, garage], notes: "At 84,200 km." });
+	w.addHappening({ title: "Winter tyres on", date: "2026-11-19", things: [car, garage] });
+	w.addThing({ name: "Pepper", kind: "pet" });
+}
+
+test("an empty Happenings screen says what happenings are", async () => {
+	await start();
+	expect(table(H).empty.title).toBe("Nothing has happened yet");
+	expect(tree(H).summary).toBe("0 happenings");
+});
+
+test("happenings are newest first, grouped by month, with who was involved", async () => {
+	await start(happened);
+	expect(titles(H)).toEqual(["Oil change", "Winter tyres on", "Bought the car"]);
+	expect(table(H).rows.map((r: any) => r.group[0].label)).toEqual(["December 2026", "November 2026", "May 2021"]);
+	const oil = row(H, "Oil change");
+	expect(oil.cells).toMatchObject({ involved: "Blue hatchback, Northside Garage", date: "Dec 7, 2026" });
+	const form = oil.pane[0];
+	expect(form.fields.find((f: any) => f.id === "things").value).toEqual([{ key: row(T, "Blue hatchback").id }, { key: row(T, "Northside Garage").id }]);
+	expect(nodeIn(oil.pane, "card", "Involved").children[0].items.map((i: any) => i.title)).toEqual(["Blue hatchback", "Northside Garage"]);
+	expect(nodeIn(oil.pane, "card", "History")).toBeDefined();
+	// Search reaches who was involved and the notes.
+	await host!.setView(H, PERSON, { search: "84,200" });
+	expect(titles(H)).toEqual(["Oil change"]);
+	await host!.setView(H, PERSON, { search: "me" });
+	expect(titles(H)).toEqual(["Bought the car"]);
+});
+
+test("a thing's drawer shows what happened to it; opening one goes there, and back", async () => {
+	await start(happened);
+	const car = row(T, "Blue hatchback");
+	const card = nodeIn(car.pane, "card", "What happened");
+	expect(card.actions.map((a: any) => a.id)).toEqual(["log-happening"]);
+	const list = card.children[0];
+	expect(list.items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
+		["Oil change", "Northside Garage", "Dec 7, 2026"],
+		["Winter tyres on", "Northside Garage", "Nov 19, 2026"],
+		["Bought the car", "Me", "May 14, 2021"],
+	]);
+	await event(T, "open-happening", { list: "happened", item: list.items[0].id, rowId: car.id });
+	expect(host!.messages.some((m: any) => m.type === "navigate" && m.screen === HAPPENINGS && m.select === list.items[0].id)).toBe(true);
+	await event(H, "open-involved", { list: "involved", item: car.id, rowId: list.items[0].id });
+	expect(host!.messages.some((m: any) => m.type === "navigate" && m.screen === THINGS && m.select === car.id)).toBe(true);
+	// A thing nothing happened to says what goes there.
+	expect(nodeIn(row(T, "Pepper").pane, "card", "What happened").children[0].text).toContain("Nothing yet");
+});
+
+test("a thing's drawer lists its ten newest happenings and counts the rest", async () => {
+	await start((w) => {
+		const pepper = w.addThing({ name: "Pepper", kind: "pet" }).id;
+		for (let i = 1; i <= 12; i++) w.addHappening({ title: `Walk ${i}`, date: `2026-11-${String(i).padStart(2, "0")}`, things: [pepper] });
+	});
+	const card = nodeIn(row(T, "Pepper").pane, "card", "What happened");
+	expect(card.children[0].items).toHaveLength(10);
+	expect(card.children[0].items[0].title).toBe("Walk 12");
+	expect(card.children[1].text).toBe("2 earlier ones on Happenings.");
+});
+
+test("New happening starts today; Save adds it, selects it and records the add", async () => {
+	await start(happened);
+	await event(H, "new-happening", {});
+	const dialog = tree(H).dialog;
+	expect(dialog.id).toBe("happening-new");
+	expect(dialog.children.at(-1).fields.find((f: any) => f.id === "date").value).toBe("2026-12-19");
+	expect((await event(H, "save-happening", { dialog: "happening-new" })).error).toContain("What happened can't be empty.");
+	await event(H, "field", { form: "happening-draft", field: "title", value: "Car wash" });
+	await event(H, "field", { form: "happening-draft", field: "date", value: "2027-01-02" });
+	expect((await event(H, "save-happening", { dialog: "happening-new" })).error).toContain("can't be after today");
+	await event(H, "field", { form: "happening-draft", field: "date", value: "2026-12-18" });
+	await event(H, "field", { form: "happening-draft", field: "things", value: [{ key: row(T, "Blue hatchback").id }] });
+	const result = await event(H, "save-happening", { dialog: "happening-new" });
+	expect(result.error).toBeUndefined();
+	expect(result.records).toEqual([{ row: (result.data as any).id, kind: "add" }]);
+	expect(titles(H)[0]).toBe("Car wash");
+	expect(row(H, "Car wash").cells.involved).toBe("Blue hatchback");
+	expect(host!.messages.some((m: any) => m.type === "navigate" && m.screen === HAPPENINGS && m.select === (result.data as any).id)).toBe(true);
+	// Its first revision holds from the day it happened.
+	expect(withWorld((w) => w.store.revisions(Number((result.data as any).id))[0].validFrom)).toBe("2026-12-18");
+});
+
+test("Log a happening from a thing's drawer involves it, and the person stays with the thing", async () => {
+	await start(happened);
+	const car = row(T, "Blue hatchback").id;
+	await event(T, "log-happening", { rowId: car });
+	const dialog = tree(T).dialog;
+	expect(dialog.id).toBe("happening-new");
+	expect(dialog.children.at(-1).fields.find((f: any) => f.id === "things").value).toEqual([{ key: car }]);
+	await event(T, "field", { form: "happening-draft", field: "title", value: "Washed it" });
+	const navigations = host!.messages.filter((m: any) => m.type === "navigate").length;
+	const result = await event(T, "save-happening", { dialog: "happening-new" });
+	expect(result.error).toBeUndefined();
+	expect(host!.messages.filter((m: any) => m.type === "navigate")).toHaveLength(navigations);
+	expect(nodeIn(row(T, "Blue hatchback").pane, "card", "What happened").children[0].items[0].title).toBe("Washed it");
+	expect(tree(T).dialog).toBeUndefined();
+});
+
+test("an agent logs a happening in its own instance", async () => {
+	await start(happened);
+	await host!.open(T, AGENT);
+	const car = row(T, "Blue hatchback").id;
+	await agentEvent(T, "log-happening", { rowId: car });
+	expect(tree(T).dialog).toBeUndefined();
+	expect(tree(T, AGENT).dialog.id).toBe("happening-new");
+	await agentEvent(T, "field", { form: "happening-draft", field: "title", value: "Brake pads replaced" });
+	expect((await agentEvent(T, "save-happening", { dialog: "happening-new" })).error).toBeUndefined();
+	expect(withWorld((w) => w.happeningsOf(Number(car)).map((h) => h.title))).toContain("Brake pads replaced");
+});
+
+test("a happening's fields save as they change, and deleting things and happenings", async () => {
+	await start(happened);
+	const id = row(H, "Oil change").id;
+	const garage = row(T, "Northside Garage").id;
+	await event(H, "field", { form: "happening", field: "title", value: "Oil and filter change", rowId: id });
+	expect((await event(H, "field", { form: "happening", field: "title", value: "Oil and filter change", rowId: id })).unchanged).toBe(true);
+	await event(H, "field", { form: "happening", field: "things", value: [{ key: garage }], rowId: id });
+	expect(row(H, "Oil and filter change").cells.involved).toBe("Northside Garage");
+	expect((await event(H, "field", { form: "happening", field: "date", value: "", rowId: id })).error).toContain("Say when it happened.");
+	expect((await event(H, "field", { form: "happening", field: "things", value: [{ key: "9999" }], rowId: id })).error).toContain("no longer in World");
+	expect(withWorld((w) => w.store.revisions(Number(id))).length).toBe(3);
+	// Deleting the garage takes it out of the happenings it was in.
+	const gone = await event(T, "delete", { rowId: garage });
+	expect(gone.records!.filter((r: any) => r.field === "Involved")).toHaveLength(2);
+	expect(row(H, "Oil and filter change").cells.involved).toBeNull();
+	expect((await event(H, "delete-happening", { rowId: id })).records).toEqual([{ row: id, kind: "remove" }]);
+	expect(titles(H)).toEqual(["Winter tyres on", "Bought the car"]);
+});
+
 // ── everything else ──
 
 test("a sandboxed profile starts with the fictional sample, once", async () => {
 	await start(() => {}, { sandbox: true });
 	expect(titles()).toHaveLength(SAMPLE.length + 1);
 	expect(titles(A)).toHaveLength(SAMPLE_ARRANGEMENTS.length);
+	expect(titles(H)).toHaveLength(SAMPLE_HAPPENINGS.length);
+	expect(titles(H)[0]).toBe("Oil change");
 	host!.close();
 	host = fakeHost(world({ file }), { sandbox: true });
 	await host.hello(CAPS);
@@ -302,7 +441,7 @@ test("a sandboxed profile starts with the fictional sample, once", async () => {
 test("without ui.history or ui.list-open the drawers do without them", async () => {
 	await start(insured, { caps: CAPS.filter((c) => c !== "ui.history" && c !== "ui.list-open") });
 	const car = row(T, "Blue hatchback");
-	expect(car.pane.map((n: any) => n.type)).toEqual(["form", "card"]);
+	expect(car.pane.map((n: any) => n.type)).toEqual(["form", "card", "card"]);
 	expect(nodeIn(car.pane, "card", "Arrangements").children[0].open).toBeUndefined();
 });
 

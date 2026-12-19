@@ -23,3 +23,13 @@ export const SAMPLE_ARRANGEMENTS: { type: ArrangementType; a: string; b: string;
 	{ type: "care", a: "Dr. Mira Okafor", b: "Me", starts: "2020-01-10" },
 	{ type: "service", a: "Northside Garage", b: "Blue hatchback" },
 ];
+
+/** What happened to them, by how many days ago and who was involved, by name. */
+export const SAMPLE_HAPPENINGS: { title: string; daysAgo: number; things: string[]; notes?: string }[] = [
+	{ title: "Oil change", daysAgo: 12, things: ["Blue hatchback", "Northside Garage"], notes: "At 84,200 km. Next one around 92,000 km." },
+	{ title: "Annual checkup", daysAgo: 40, things: ["Me", "Dr. Mira Okafor", "Lakeside Clinic"], notes: "All fine; bloodwork next year." },
+	{ title: "Rabies vaccination", daysAgo: 75, things: ["Pepper"], notes: "Valid three years." },
+	{ title: "Furnace serviced", daysAgo: 70, things: ["Maple Street house"] },
+	{ title: "Winter tyres on", daysAgo: 30, things: ["Blue hatchback", "Northside Garage"] },
+	{ title: "Bought the work laptop", daysAgo: 280, things: ["Work laptop"], notes: "Receipt in the laptop folder." },
+];

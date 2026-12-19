@@ -2,12 +2,14 @@
 // `agent.declared-map`): ToolBelt computes World's map for agents from this alone and refuses a
 // screen that isn't what it says, and ui.ts draws the screens from it. Opening a dialog is `view`;
 // its Save is the change. A record's fields are set in its drawer, which saves as it changes.
+// Things, arrangements and happenings each have a screen.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
 import { ARRANGEMENT_TYPES, KINDS, type Thing } from "./model";
 
 /** The screens, by manifest id, and their surfaces. */
 export const THINGS = "things";
 export const ARRANGEMENTS = "arrangements";
+export const HAPPENINGS = "happenings";
 export const surface = (screen: string) => `screen:${screen}`;
 /** The Archive filter's one option. */
 export const ARCHIVED = "yes";
@@ -25,15 +27,19 @@ const PARTY = (which: "first" | "second") =>
 /** A thing's facts, which its row's actions depend on. A true-or-false fact left out is false. */
 export const thingFacts = (t: Pick<Thing, "archived">, self: boolean): Facts => ({ ...(t.archived && { archived: true }), ...(self && { self: true }) });
 
+/** What happened, for agents: a past fact, not a plan. */
+const HAPPENED = "What happened, in a few words (Oil change, Rabies vaccination, Bought a new laptop). Only something that happened: something to do later is a task in OnTrack.";
+const INVOLVED = "The people and things it happened to or involved, each by the person's words for it; the person themselves is Me.";
+
 let things: () => VocabularyEntry[] = () => [];
-/** Whose things the vocabulary lists: the running plugin's (plugin.ts binds it when it starts). */
+/** Whose things the vocabularies list: the running plugin's (plugin.ts binds it when it starts). */
 export const bindThings = (read: () => VocabularyEntry[]) => void (things = read);
 
 export const ui = declarePlugin({
-	purpose: "The people, things and places in your life (your car, your home, your doctor, your insurer), with notes, and the arrangements between them. Tasks about them live in OnTrack.",
+	purpose: "The people, things and places in your life (your car, your home, your doctor), with notes, the arrangements between them and what happened to them. Tasks live in OnTrack.",
 	surfaces: {
 		[surface(THINGS)]: {
-			purpose: "Every person, thing and place, grouped by kind; one's drawer edits its name, kind and notes and lists its arrangements.",
+			purpose: "Every person, thing and place, grouped by kind; one's drawer edits its name, kind and notes and lists its arrangements and what happened to it.",
 			filters: {
 				kind: { label: "Kind", options: KIND_CHOICES },
 				archived: { label: "Archive", options: [{ value: ARCHIVED, label: "Archived" }] },
@@ -56,6 +62,12 @@ export const ui = declarePlugin({
 				arrangements: { row: "An arrangement, titled by its own name or how it reads (Harbor Mutual insures Blue hatchback).", forms: ["arrangement"] },
 			},
 		},
+		[surface(HAPPENINGS)]: {
+			purpose: "Happenings: what happened and when (an oil change, a vaccination, a purchase), newest first, grouped by month, with who and what it involved.",
+			tables: {
+				happenings: { row: "Something that happened, titled by what happened.", forms: ["happening"] },
+			},
+		},
 	},
 	actions: {
 		// ── People & things ──
@@ -71,10 +83,18 @@ export const ui = declarePlugin({
 		"delete-arrangement": { effect: "destructive", label: "Delete", on: "rows:arrangements", confirm: "Delete this arrangement for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes it for good. An arrangement that has ended can keep its end date instead." },
 		"save-arrangement": { effect: "write", describe: "The New arrangement dialog's Save: adds the arrangement." },
 		"open-party": { effect: "view", agent: false, label: "Open", on: "details:arrangements", icon: "arrow-up-right" },
+		// ── Happenings ──
+		"new-happening": { effect: "view", label: "New happening", on: `toolbar:${HAPPENINGS}`, opens: "happening-new", icon: "plus", primary: true, key: "n", describe: "Records something that happened. It opens the New happening dialog, whose Save adds it." },
+		"log-happening": { effect: "view", label: "Log a happening", on: "details:things", opens: "happening-new", icon: "plus", describe: "Records something that happened to this person or thing (an oil change, a checkup). It opens the New happening dialog with it in Involved, whose Save adds it. A value for Involved replaces that list, so name this one there too." },
+		"delete-happening": { effect: "destructive", label: "Delete", on: "rows:happenings", confirm: "Delete this happening for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes it for good." },
+		"save-happening": { effect: "write", describe: "The New happening dialog's Save: adds the happening." },
+		"open-happening": { effect: "view", agent: false, label: "Open", on: "details:things", icon: "arrow-up-right" },
+		"open-involved": { effect: "view", agent: false, label: "Open", on: "details:happenings", icon: "arrow-up-right" },
 	},
 	dialogs: {
 		"thing-new": { title: "New", forms: ["thing-draft"], submit: "save" },
 		"arrangement-new": { title: "New arrangement", forms: ["arrangement-draft"], submit: "save-arrangement" },
+		"happening-new": { title: "New happening", forms: ["happening-draft"], submit: "save-happening" },
 	},
 	forms: {
 		// The drawer's fields, each saved as it changes; ToolBelt records and reverts them.
@@ -123,8 +143,27 @@ export const ui = declarePlugin({
 				notes: { label: "Notes", type: "textarea" },
 			},
 		},
+		happening: {
+			effect: "write",
+			fields: {
+				title: { label: "What happened", type: "text", describe: HAPPENED },
+				date: { label: "When", type: "datetime", time: false, describe: "The day it happened: today or earlier." },
+				things: { label: "Involved", type: "tags", keys: { vocabulary: "involved" }, describe: INVOLVED },
+				notes: { label: "Notes", type: "textarea" },
+			},
+		},
+		"happening-draft": {
+			effect: "view",
+			fields: {
+				title: { label: "What happened", type: "text", describe: HAPPENED },
+				date: { label: "When", type: "datetime", time: false, describe: "The day it happened: today or earlier. Today unless set." },
+				things: { label: "Involved", type: "tags", keys: { vocabulary: "involved" }, describe: INVOLVED },
+				notes: { label: "Notes", type: "textarea" },
+			},
+		},
 	},
 	vocabularies: {
 		things: { describe: "The people, things and places in World, by name; Me is the person", entries: () => things() },
+		involved: { describe: "The people, things and places a happening can involve, by name; Me is the person", entries: () => things().map((e) => ({ ...e, flag: true })) },
 	},
 });

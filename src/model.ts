@@ -1,5 +1,5 @@
-// What World keeps, over the store's records: things (with Me, the person, always there) and
-// arrangements between them. Checks throw `Invalid` with words for the person.
+// What World keeps, over the store's records: things (with Me, the person, always there),
+// arrangements between them and happenings (what happened, to whom). Checks throw `Invalid` with words for the person.
 import { Invalid, type Current, type Store } from "./store";
 
 // ── things ──────────────────────────────────────────────────────────────
@@ -96,6 +96,18 @@ export const localDate = (at: number) => {
 /** Words for a local date: "Mar 3, 2027". */
 export const dateWords = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
+// ── happenings ──────────────────────────────────────────────────────────
+
+/** Something that happened, on a day, to the things it involved: a past fact, never a plan. */
+export type HappeningState = { title: string; date: string; things: number[]; notes: string };
+export type Happening = Current<HappeningState>;
+export const HAPPENING = "happening";
+/** The most things one happening involves. */
+export const MAX_INVOLVED = 50;
+
+/** "December 2026" for a local date. */
+export const monthWords = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+
 // ── the world ───────────────────────────────────────────────────────────
 
 /** World's data and its rules, over a store. */
@@ -148,8 +160,8 @@ export class World {
 		return this.store.change<ThingState>(THING, id, f, this.now());
 	}
 
-	/** Deletes a thing for good; arrangements it was a party to lose it (a revision each). Returns them too. */
-	deleteThing(id: number): { thing: Thing; arrangements: Arrangement[] } | undefined {
+	/** Deletes a thing for good; arrangements and happenings it was part of lose it (a revision each). Returns them too. */
+	deleteThing(id: number): { thing: Thing; arrangements: Arrangement[]; happenings: Happening[] } | undefined {
 		if (id === this.selfId()) throw new Invalid("Me can't be deleted.");
 		return this.store.transaction(() => {
 			const thing = this.store.delete<ThingState>(THING, id);
@@ -159,7 +171,8 @@ export class World {
 				const patch: Partial<ArrangementState> = { ...(a.a === id && { a: null }), ...(a.b === id && { b: null }) };
 				touched.push(this.store.change<ArrangementState>(ARRANGEMENT, a.id, patch, this.now())!.after);
 			}
-			return { thing, arrangements: touched };
+			const happenings = this.happeningsOf(id).map((h) => this.store.change<HappeningState>(HAPPENING, h.id, { things: h.things.filter((t) => t !== id) }, this.now())!.after);
+			return { thing, arrangements: touched, happenings };
 		});
 	}
 
@@ -209,6 +222,59 @@ export class World {
 
 	deleteArrangement(id: number) {
 		return this.store.delete<ArrangementState>(ARRANGEMENT, id);
+	}
+
+	// ── happenings ──
+
+	/** Every happening, newest first. */
+	happenings(): Happening[] {
+		return this.store.all<HappeningState>(HAPPENING).sort((x, y) => y.date.localeCompare(x.date) || y.id - x.id);
+	}
+
+	happening(id: number): Happening | undefined {
+		return this.store.get<HappeningState>(HAPPENING, id);
+	}
+
+	/** The happenings a thing was part of, newest first. */
+	happeningsOf(thing: number): Happening[] {
+		return this.happenings().filter((h) => h.things.includes(thing));
+	}
+
+	private checkHappening(fields: Partial<HappeningState>): Partial<HappeningState> {
+		const out = { ...fields };
+		if (out.title !== undefined) out.title = tidyName(out.title, "What happened");
+		if (out.date !== undefined) {
+			out.date = checkDate(out.date, "When");
+			if (!out.date) throw new Invalid("Say when it happened.");
+			if (out.date > localDate(this.now())) throw new Invalid("A happening is something that happened: its date can't be after today. Something to do later is a task in OnTrack.");
+		}
+		if (out.things !== undefined) {
+			out.things = [...new Set(out.things)];
+			if (out.things.length > MAX_INVOLVED) throw new Invalid(`A happening involves at most ${MAX_INVOLVED} people or things.`);
+			if (out.things.some((id) => !this.thing(id))) throw new Invalid("That person or thing is no longer in World.");
+		}
+		if (out.notes !== undefined) checkNotes(out.notes);
+		return out;
+	}
+
+	/** Adds a happening; its first revision holds from the day it happened. */
+	addHappening(fields: Pick<HappeningState, "title"> & Partial<HappeningState>): Happening {
+		const f = this.checkHappening({ date: localDate(this.now()), things: [], notes: "", ...fields }) as HappeningState;
+		return this.store.add<HappeningState>(HAPPENING, f, this.now(), f.date);
+	}
+
+	/** Changes a happening: a correction, true from when it's recorded. */
+	changeHappening(id: number, patch: Partial<HappeningState>) {
+		return this.store.change<HappeningState>(HAPPENING, id, this.checkHappening(patch), this.now());
+	}
+
+	deleteHappening(id: number) {
+		return this.store.delete<HappeningState>(HAPPENING, id);
+	}
+
+	/** Who and what a happening involved, by label, in the order given. */
+	involved(h: Pick<HappeningState, "things">, labels = this.labels()): string[] {
+		return h.things.flatMap((id) => (labels.has(id) ? [labels.get(id)!] : []));
 	}
 
 	/** How an arrangement reads: its own name, or its kind's sentence with the parties' names. */

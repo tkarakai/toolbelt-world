@@ -94,3 +94,24 @@ test("deleting a thing takes it out of its arrangements, each with a revision", 
 	expect(w.title(w.arrangement(own.id)!)).toBe("Me owns —");
 	expect(w.store.revisions(own.id)).toHaveLength(2);
 });
+
+test("happenings are past facts, newest first, about things that exist", () => {
+	const me = w.selfId();
+	const pepper = w.addThing({ name: "Pepper", kind: "pet" }).id;
+	const today = w.addHappening({ title: "  Vet   visit ", things: [pepper, pepper, me] });
+	expect(today).toMatchObject({ title: "Vet visit", date: "2026-12-19", things: [pepper, me], notes: "" });
+	w.addHappening({ title: "Adopted Pepper", date: "2023-04-02", things: [me, pepper] });
+	expect(w.happenings().map((h) => h.title)).toEqual(["Vet visit", "Adopted Pepper"]);
+	expect(w.happeningsOf(pepper)).toHaveLength(2);
+	expect(w.involved(today)).toEqual(["Pepper", "Me"]);
+	expect(() => w.addHappening({ title: "Future", date: "2026-12-20" })).toThrow("can't be after today");
+	expect(() => w.addHappening({ title: "", date: "2026-12-01" })).toThrow("What happened can't be empty.");
+	expect(() => w.addHappening({ title: "x", date: "2026-02-30" })).toThrow("isn't a date");
+	expect(() => w.addHappening({ title: "x", things: [9999] })).toThrow(Invalid);
+	expect(() => w.changeHappening(today.id, { date: "" })).toThrow("Say when it happened.");
+	expect(w.store.revisions(today.id)[0].validFrom).toBe("2026-12-19");
+	const gone = w.deleteThing(pepper)!;
+	expect(gone.happenings.map((h) => h.things)).toEqual([[me], [me]]);
+	expect(w.deleteHappening(today.id)!.title).toBe("Vet visit");
+	expect(w.happenings()).toHaveLength(1);
+});

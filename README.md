@@ -27,13 +27,16 @@ renews and ends; it reads as "Harbor Mutual insures Blue hatchback" until you gi
 its own. Ended ones move to the bottom. A thing's drawer lists its arrangements; click one to go
 there, and an arrangement's parties take you back.
 
+**Happenings** are what happened and when: an oil change, a vaccination, a purchase, with who and
+what it involved and notes (mileage, cost, who did it). Only the past: something to do later is a
+task in OnTrack. A thing's drawer shows what happened to it, newest first, with Log a happening.
+
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
   change asks you first.
 
 Your data stays on your Mac, in World's data folder. World never touches your files.
 
-Work in progress: happenings (what happened: an oil change, a vaccination, a purchase),
-measurements and documents come next, then links to OnTrack's tasks.
+Work in progress: measurements and documents come next, then links to OnTrack's tasks.
 
 ## Development
 
@@ -48,5 +51,5 @@ bun run package && bun scripts/verify-package.ts
 
 Try a build in ToolBelt's plugin development mode with a sandboxed profile
 ([docs](https://github.com/tkarakai/toolbelt/blob/main/docs/plugin-development.md)): a sandboxed
-profile starts with fictional people, things and arrangements. How it works:
+profile starts with fictional people, things, arrangements and happenings. How it works:
 [docs/architecture.md](docs/architecture.md). Releases: [docs/releases.md](docs/releases.md).
