@@ -1,7 +1,7 @@
 # Architecture
 
 World is a portable ToolBelt plugin (`world`): the people, things and places in a person's life,
-the arrangements between them, each with notes and a permanent record of every change. It keeps
+the arrangements between them and what happened to them, each with notes and a permanent record of every change. It keeps
 what is and what happened; what the person is doing about it belongs to OnTrack. One person's
 data, on one Mac: there are no accounts and no sharing.
 
@@ -11,9 +11,9 @@ data, on one Mac: there are no accounts and no sharing.
 | `src/plugin.ts` | The plugin: lifecycle, events, reverts, the New dialogs' drafts. |
 | `src/declared.ts` | Everything the screens offer, declared once (`declarePlugin`): agents' map and the screens' builders. |
 | `src/ui.ts` | How the screens look: tables, drawers, dialogs; search and filters. |
-| `src/model.ts` | What World keeps and its rules: things, Me, arrangements, labels, dates. |
+| `src/model.ts` | What World keeps and its rules: things, Me, arrangements, happenings, labels, dates. |
 | `src/store.ts` | The SQLite database: records and their revisions. |
-| `src/sample.ts` | The fictional people, things and arrangements a sandboxed profile starts with. |
+| `src/sample.ts` | The fictional people, things, arrangements and happenings a sandboxed profile starts with. |
 
 ## Data
 
@@ -25,7 +25,7 @@ event returns, so `prepare` always answers ready.
 | Table | Columns |
 | --- | --- |
 | `meta` | `key`, `value`: `schema`, the data schema (1), checked on open; `self`, Me's id |
-| `record` | `id` (one AUTOINCREMENT sequence: a deleted record's id is never given to another, of any type), `type` (`thing`, `arrangement`), `created` (epoch ms) |
+| `record` | `id` (one AUTOINCREMENT sequence: a deleted record's id is never given to another, of any type), `type` (`thing`, `arrangement`, `happening`), `created` (epoch ms) |
 | `revision` | `record`, `rev` (1, 2, …), `state` (JSON), `valid_from`, `recorded_at` |
 
 **Facts are never overwritten.** Every change adds a revision holding the record's whole state
@@ -66,6 +66,14 @@ impossible ones (Feb 30) are refused. An arrangement **reads** as its own name, 
 sentence with the parties' labels ("Harbor Mutual insures Blue hatchback", "—" for a deleted
 party), and has **ended** once its end date is before today.
 
+### Happenings
+
+`{ title, date, things, notes }`: something that happened, on a day, to the things it involved (an
+oil change, a vaccination, a purchase). A past fact, never a plan: its date is needed and can't be
+after today (something to do later is a task in OnTrack). `things` are thing ids, each once, at
+most 50; a deleted thing leaves them (a revision of each happening). A new happening's first
+revision holds from its date (`valid_from`); later changes are corrections, recorded when made.
+
 A refused change throws `Invalid`, which the plugin turns into `InvalidInput` with the same
 words, so the person and agents read why.
 
@@ -89,7 +97,10 @@ archived things are left out; with it, only they show. The Kind filter counts ea
 - The drawer: the `thing` form (the name as the heading, Kind, Notes in Markdown), then
   **Arrangements**: each arrangement it is a party to, how it reads, its role in it and its next
   date (Renews, Ends or Ended), ended ones last. With `ui.list-open`, clicking one shows it on the
-  Arrangements screen (`open-arrangement`).
+  Arrangements screen (`open-arrangement`). Then **What happened**: its ten newest happenings, each
+  with the date and who else was involved (the rest counted, on Happenings); clicking one shows it
+  there (`open-happening`). The card's Log a happening opens New happening over this screen with
+  the thing involved; its Save keeps the person with the thing.
 
 **Arrangements** (`screen:arrangements`): the table `arrangements`, Arrangement (how it reads),
 Kind, Renews and Ends, grouped by kind in `ARRANGEMENT_TYPES` order, ended ones last under Ended.
@@ -103,8 +114,17 @@ filter counts each kind.
   with `ui.list-open` opens the thing (`open-party`).
 - New arrangement starts as Me owning something.
 
-**Sandbox mode**: a sandboxed profile with only Me starts with `SAMPLE` and `SAMPLE_ARRANGEMENTS`,
-fictional people, things and arrangements, once.
+**Happenings** (`screen:happenings`): the table `happenings`, What happened, Involved and When,
+newest first, grouped by month. Search matches what happened, who it involved and its notes.
+
+- Row action: Delete, which asks first.
+- The drawer: the `happening` form (What happened as the heading, When, Involved as tags over the
+  `involved` vocabulary, Notes), then **Involved**, which with `ui.list-open` opens the thing
+  (`open-involved`).
+- New happening starts today.
+
+**Sandbox mode**: a sandboxed profile with only Me starts with `SAMPLE`, `SAMPLE_ARRANGEMENTS` and
+`SAMPLE_HAPPENINGS` (dated back from today), fictional, once.
 
 ## Agents
 
@@ -113,18 +133,22 @@ screens' only source of actions and forms; ToolBelt refuses a render that doesn'
 Opening a New dialog is `view`; its Save is the one change, so adding a record costs one approval.
 Fields are set in drawers (`write` forms), each edit one approval unless the person allows more.
 The `things` vocabulary lists every thing by its label: an arrangement's parties are named by it,
-and the person is Me. The New dialog's Name says that something to do about a thing is a task in
-OnTrack. Following a link between screens (`open-arrangement`, `open-party`) is the person's only.
+and the person is Me. `involved` lists the same as flags, for a happening's Involved tags; an
+agent's value for Involved replaces the list, so Log a happening's description says to name the
+thing too. A vocabulary holds at most 500 entries (`DECLARED_LIMITS`), so the map names at most
+500 things. The New dialog's Name says that something to do about a thing is a task in
+OnTrack. Following a link between screens (`open-arrangement`, `open-party`, `open-happening`,
+`open-involved`) is the person's only.
 Deletes are `destructive` and always ask.
 
 ## Tests
 
 `test/store.test.ts`: revisions and both times, unchanged changes, records by type, deletion and
 ids, stable JSON, the schema check. `test/model.test.ts`: Me, checks, labels, how arrangements
-read, their checks, ended, deleting a party. `test/plugin.test.ts` runs the plugin on the SDK's
+read, their checks, ended, deleting a party; happenings' checks, order and deleting a thing. `test/plugin.test.ts` runs the plugin on the SDK's
 fake host: every render is checked against the declaration (`host.rejected`) and every message
-against the host's validators (`host.invalid`); it covers both screens, their drawers, New
-dialogs and refusals, an agent's dialog apart from the person's, drawer edits as revisions,
+against the host's validators (`host.invalid`); it covers the three screens, their drawers, New
+dialogs and refusals, Log a happening from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
 Archive and its revert, deletes, links between screens, search and filters, the sandbox sample
 and hosts without `ui.history` or `ui.list-open`. `scripts/verify-package.ts` runs the built
 archive as ToolBelt does, adds a thing through events and checks `world.sqlite` keeps it.
