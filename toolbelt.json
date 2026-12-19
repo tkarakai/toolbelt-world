@@ -24,7 +24,8 @@
       "agent.declared-map",
       "ui.rich-fields",
       "ui.row-pane",
-      "ui.action-key"
+      "ui.action-key",
+      "agent.lists"
     ],
     "optional": [
       "event.unchanged",

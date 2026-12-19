@@ -39,7 +39,7 @@ export const ui = declarePlugin({
 	purpose: "The people, things and places in your life (your car, your home, your doctor), with notes, the arrangements between them and what happened to them. Tasks live in OnTrack.",
 	surfaces: {
 		[surface(THINGS)]: {
-			purpose: "Every person, thing and place, grouped by kind; one's drawer edits its name, kind and notes and lists its arrangements and what happened to it.",
+			purpose: "Every person, thing and place, grouped by kind; one's drawer edits its name, kind and notes and lists its arrangements, documents, measurements and what happened to it.",
 			filters: {
 				kind: { label: "Kind", options: KIND_CHOICES },
 				archived: { label: "Archive", options: [{ value: ARCHIVED, label: "Archived" }] },
@@ -52,6 +52,10 @@ export const ui = declarePlugin({
 						self: { describe: "It is Me, the person: it can't be archived or deleted." },
 					},
 					forms: ["thing"],
+					lists: {
+						measurements: { label: "Measurements", item: "A reading: what was measured, its value with its unit, and the day", describe: "Newest first. The drawer's Add measurement adds one." },
+						documents: { label: "Documents", item: "A link to one of the person's files: its title, path and expiry", describe: "World links to files where they are and never copies, moves or changes them. The drawer's Add document adds one." },
+					},
 				},
 			},
 		},
@@ -74,10 +78,20 @@ export const ui = declarePlugin({
 		"new-thing": { effect: "view", label: "New", on: `toolbar:${THINGS}`, opens: "thing-new", icon: "plus", primary: true, key: "n", describe: "Adds a person, thing or place. It opens the New dialog, whose Save adds it." },
 		archive: { effect: "write", label: "Archive", on: "rows:things", when: { archived: false, self: false }, icon: "archive", key: "a", revertible: true, describe: "Keeps it, out of the way: it shows only under the Archive filter." },
 		unarchive: { effect: "write", label: "Unarchive", on: "rows:things", when: { archived: true }, icon: "archive-restore", key: "a", revertible: true },
-		delete: { effect: "destructive", label: "Delete", on: "rows:things", when: { self: false }, confirm: "Delete it for good, with its notes and its history? Arrangements it is part of lose it.", icon: "trash-2", tone: "destructive", describe: "Deletes it for good with every revision World kept of it; arrangements it is part of lose it. Archive keeps it instead." },
+		delete: { effect: "destructive", label: "Delete", on: "rows:things", when: { self: false }, confirm: "Delete it for good, with its notes, measurements, document links and history? The files stay where they are. Arrangements and happenings it is part of lose it.", icon: "trash-2", tone: "destructive", describe: "Deletes it for good with every revision World kept of it, its measurements and its document links (the files stay); arrangements and happenings it is part of lose it. Archive keeps it instead." },
 		save: { effect: "write", describe: "The New dialog's Save: adds the person, thing or place." },
 		// Following an arrangement in a thing's drawer: the person's way around their screens.
 		"open-arrangement": { effect: "view", agent: false, label: "Open", on: "details:things", icon: "arrow-up-right" },
+		"add-measurement": { effect: "view", label: "Add measurement", on: "details:things", opens: "measurement-new", icon: "ruler", describe: "Records a reading of something about it: an odometer, a weight, a meter. It opens the Add measurement dialog, whose Save adds it." },
+		"save-measurement": { effect: "write", describe: "The Add measurement dialog's Save: adds the reading." },
+		"delete-measurement": { effect: "destructive", label: "Delete", on: "items:measurements", confirm: "Delete this measurement for good?", icon: "trash-2", tone: "destructive" },
+		"add-document": { effect: "view", label: "Add document", on: "details:things", opens: "document-new", icon: "file-plus", describe: "Links one of the person's files to it (a policy, a manual, a receipt), where the file is. It opens the Add document dialog, whose Save adds the link." },
+		"save-document": { effect: "write", describe: "The Add document dialog's Save: adds the link." },
+		"open-document": { effect: "external", label: "Open", on: "items:documents", icon: "external-link", describe: "Opens the file in its app on the person's Mac." },
+		"reveal-document": { effect: "external", label: "Show in Finder", on: "items:documents", icon: "folder-open", describe: "Shows the file in Finder." },
+		"edit-document": { effect: "view", label: "Edit", on: "items:documents", opens: "document-edit", icon: "pencil", describe: "Changes the link's path, title, expiry or notes. It opens the Edit document dialog, whose Save changes it." },
+		"save-document-edit": { effect: "write", describe: "The Edit document dialog's Save: changes the link." },
+		"remove-document": { effect: "destructive", label: "Remove", on: "items:documents", confirm: "Remove this link? The file stays where it is.", icon: "unlink", tone: "destructive", describe: "Removes the link; the file stays where it is." },
 		// ── Arrangements ──
 		"new-arrangement": { effect: "view", label: "New arrangement", on: `toolbar:${ARRANGEMENTS}`, opens: "arrangement-new", icon: "plus", primary: true, key: "n", describe: "Adds an arrangement between two people or things. It opens the New arrangement dialog, whose Save adds it." },
 		"delete-arrangement": { effect: "destructive", label: "Delete", on: "rows:arrangements", confirm: "Delete this arrangement for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes it for good. An arrangement that has ended can keep its end date instead." },
@@ -95,6 +109,9 @@ export const ui = declarePlugin({
 		"thing-new": { title: "New", forms: ["thing-draft"], submit: "save" },
 		"arrangement-new": { title: "New arrangement", forms: ["arrangement-draft"], submit: "save-arrangement" },
 		"happening-new": { title: "New happening", forms: ["happening-draft"], submit: "save-happening" },
+		"measurement-new": { title: "Add measurement", forms: ["measurement-draft"], submit: "save-measurement" },
+		"document-new": { title: "Add document", forms: ["document-draft"], submit: "save-document" },
+		"document-edit": { title: "Edit document", forms: ["document-draft"], submit: "save-document-edit" },
 	},
 	forms: {
 		// The drawer's fields, each saved as it changes; ToolBelt records and reverts them.
@@ -158,6 +175,25 @@ export const ui = declarePlugin({
 				title: { label: "What happened", type: "text", describe: HAPPENED },
 				date: { label: "When", type: "datetime", time: false, describe: "The day it happened: today or earlier. Today unless set." },
 				things: { label: "Involved", type: "tags", keys: { vocabulary: "involved" }, describe: INVOLVED },
+				notes: { label: "Notes", type: "textarea" },
+			},
+		},
+		"measurement-draft": {
+			effect: "view",
+			fields: {
+				quantity: { label: "What was measured", type: "text", describe: "What the reading is of, in the person's words: Odometer, Weight, Tyre tread, Electricity meter. One it has had before keeps its spelling and unit." },
+				value: { label: "Value", type: "text", describe: "The number read: 84,900 or 4.2." },
+				unit: { label: "Unit", type: "text", describe: "Its unit (km, kg, mm, kWh); left empty, the unit it had last." },
+				date: { label: "When", type: "datetime", time: false, describe: "The day it was read: today or earlier. Today unless set." },
+				notes: { label: "Notes", type: "textarea" },
+			},
+		},
+		"document-draft": {
+			effect: "view",
+			fields: {
+				path: { label: "File", type: "text", describe: "The file's full path on the person's Mac (/Users/…/policy.pdf or ~/Documents/policy.pdf). World links to it where it is and never copies it." },
+				title: { label: "Title", type: "text", describe: "What to call it (Car insurance policy); the file's name unless set." },
+				expires: { label: "Expires", type: "datetime", time: false, describe: "When what it proves runs out (a passport, a policy, a warranty), if it does." },
 				notes: { label: "Notes", type: "textarea" },
 			},
 		},

@@ -1,7 +1,7 @@
 // World's screens on the SDK's fake host: every render is checked against the declaration (the map
 // agents read), and every change goes through the events the person's screen or an agent sends.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PERSON, type PluginMessage } from "@toolbelt/sdk";
@@ -9,7 +9,7 @@ import { fakeHost } from "@toolbelt/sdk/testing";
 import { ARRANGEMENTS, HAPPENINGS, surface, THINGS } from "../src/declared";
 import { World } from "../src/model";
 import { world } from "../src/plugin";
-import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_HAPPENINGS } from "../src/sample";
+import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS } from "../src/sample";
 import { Store } from "../src/store";
 
 const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "ui.cell-suffix"];
@@ -22,10 +22,13 @@ let dir: string;
 let file: string;
 let clock = Date.parse("2026-12-19T12:00:00");
 let host: ReturnType<typeof fakeHost> | undefined;
+/** What the plugin asked to open: [path, reveal]. */
+let opened: [string, boolean][] = [];
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "world-"));
 	file = join(dir, "world.sqlite");
 	clock = Date.parse("2026-12-19T12:00:00");
+	opened = [];
 });
 afterEach(() => {
 	// Every screen rendered in a test matched the declaration, and every message passed the host's checks.
@@ -50,7 +53,7 @@ function withWorld<T>(fn: (w: World) => T): T {
 
 async function start(seed: (w: World) => void = () => {}, options: { sandbox?: boolean; caps?: string[] } = {}) {
 	withWorld(seed);
-	host = fakeHost(world({ file, now: () => ++clock }), { sandbox: options.sandbox });
+	host = fakeHost(world({ file, now: () => ++clock, open: (path, reveal) => void opened.push([path, reveal]) }), { sandbox: options.sandbox });
 	await host.hello(options.caps ?? CAPS);
 	await host.open(T);
 	await host.open(A);
@@ -424,6 +427,131 @@ test("a happening's fields save as they change, and deleting things and happenin
 	expect(titles(H)).toEqual(["Winter tyres on", "Bought the car"]);
 });
 
+// ── Measurements and documents ──
+
+test("Add measurement records a reading; the drawer shows the latest of each with its trend", async () => {
+	await start((w) => {
+		const car = w.addThing({ name: "Blue hatchback", kind: "vehicle" }).id;
+		w.addMeasurement({ thing: car, quantity: "Odometer", value: "79,800", unit: "km", date: "2026-06-01" });
+		w.addMeasurement({ thing: car, quantity: "Tyre tread", value: 6, unit: "mm", date: "2026-07-01" });
+	});
+	const car = row(T, "Blue hatchback").id;
+	await event(T, "add-measurement", { rowId: car });
+	const dialog = tree(T).dialog;
+	expect(dialog.id).toBe("measurement-new");
+	expect(dialog.children.at(-1).fields.find((f: any) => f.id === "date").value).toBe("2026-12-19");
+	await event(T, "field", { form: "measurement-draft", field: "quantity", value: "odometer" });
+	await event(T, "field", { form: "measurement-draft", field: "value", value: "lots" });
+	expect((await event(T, "save-measurement", { dialog: "measurement-new" })).error).toContain("must be a number");
+	await event(T, "field", { form: "measurement-draft", field: "value", value: "84,200" });
+	const result = await event(T, "save-measurement", { dialog: "measurement-new" });
+	expect(result.error).toBeUndefined();
+	// The quantity keeps its spelling and its unit; the record is on the thing's row.
+	expect(result.records).toEqual([{ row: car, field: "Measurement", to: "Odometer: 84,200 km on 2026-12-19" }]);
+	const drawer = row(T, "Blue hatchback");
+	const [figures, list] = nodeIn(drawer.pane, "card", "Measurements").children;
+	expect(figures.items).toEqual([
+		{ label: "Odometer", value: "84,200 km", hint: "Dec 19, 2026" },
+		{ label: "Tyre tread", value: "6 mm", hint: "Jul 1, 2026" },
+	]);
+	expect(list.of).toBe("measurements");
+	expect(list.items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
+		["84,200 km", "Odometer", "Dec 19, 2026"],
+		["6 mm", "Tyre tread", "Jul 1, 2026"],
+		["79,800 km", "Odometer", "Jun 1, 2026"],
+	]);
+	expect(list.items[0].actions.map((a: any) => a.id)).toEqual(["delete-measurement"]);
+	const gone = await event(T, "delete-measurement", { rowId: car, list: "measurements", item: list.items[2].id });
+	expect(gone.records).toEqual([{ row: car, field: "Measurement", from: "Odometer: 79,800 km on 2026-06-01", to: "—" }]);
+	expect(nodeIn(row(T, "Blue hatchback").pane, "card", "Measurements").children[1].items).toHaveLength(2);
+	// An item of another row's list is refused.
+	expect((await event(T, "delete-measurement", { rowId: row(T, "Me").id, item: list.items[0].id })).error).toContain("no longer here");
+});
+
+test("Add document links a file where it is; the drawer says when it expires or is missing", async () => {
+	const policy = join(dir, "policy.pdf");
+	writeFileSync(policy, "fictional");
+	await start((w) => void w.addThing({ name: "Blue hatchback", kind: "vehicle" }));
+	const car = row(T, "Blue hatchback").id;
+	await event(T, "add-document", { rowId: car });
+	expect(tree(T).dialog.id).toBe("document-new");
+	await event(T, "field", { form: "document-draft", field: "path", value: "policy.pdf" });
+	expect((await event(T, "save-document", { dialog: "document-new" })).error).toContain("full path");
+	await event(T, "field", { form: "document-draft", field: "path", value: policy });
+	await event(T, "field", { form: "document-draft", field: "expires", value: "2027-03-01" });
+	const result = await event(T, "save-document", { dialog: "document-new" });
+	expect(result.error).toBeUndefined();
+	expect(result.records).toEqual([{ row: car, field: "Document", to: `policy.pdf (${policy}, expires 2027-03-01)` }]);
+	await event(T, "add-document", { rowId: car });
+	await event(T, "field", { form: "document-draft", field: "path", value: join(dir, "gone.pdf") });
+	await event(T, "field", { form: "document-draft", field: "title", value: "Old manual" });
+	await event(T, "field", { form: "document-draft", field: "expires", value: "2026-01-01" });
+	await event(T, "save-document", { dialog: "document-new" });
+	const list = nodeIn(row(T, "Blue hatchback").pane, "card", "Documents").children[0];
+	expect(list.of).toBe("documents");
+	expect(list.items.map((i: any) => [i.title, i.icon, i.meta])).toEqual([
+		["Old manual", "file-x", "File missing"],
+		["policy.pdf", `file:${policy}`, "Expires Mar 1, 2027"],
+	]);
+	expect(list.items[1].actions.map((a: any) => a.id)).toEqual(["open-document", "reveal-document", "edit-document", "remove-document"]);
+	// Opening: the file where it is, never a copy; a missing file says so.
+	await event(T, "open-document", { rowId: car, list: "documents", item: list.items[1].id });
+	await event(T, "reveal-document", { rowId: car, list: "documents", item: list.items[1].id });
+	expect(opened).toEqual([
+		[policy, false],
+		[policy, true],
+	]);
+	expect((await event(T, "open-document", { rowId: car, item: list.items[0].id })).error).toContain("isn't at");
+	// Edit moves the link to where the file is now.
+	await event(T, "edit-document", { rowId: car, list: "documents", item: list.items[0].id });
+	const edit = tree(T).dialog;
+	expect(edit.id).toBe("document-edit");
+	expect(edit.children.at(-1).fields.find((f: any) => f.id === "title").value).toBe("Old manual");
+	await event(T, "field", { form: "document-draft", field: "path", value: policy });
+	const edited = await event(T, "save-document-edit", { dialog: "document-edit" });
+	expect(edited.records[0]).toMatchObject({ row: car, field: "Document", to: `Old manual (${policy}, expires 2026-01-01)` });
+	expect(nodeIn(row(T, "Blue hatchback").pane, "card", "Documents").children[0].items[0].meta).toBe("Expired Jan 1, 2026");
+	// Remove takes the link away; the file stays.
+	const removed = await event(T, "remove-document", { rowId: car, list: "documents", item: list.items[0].id });
+	expect(removed.records[0]).toMatchObject({ row: car, field: "Document", to: "—" });
+	expect(await Bun.file(policy).exists()).toBe(true);
+	expect(nodeIn(row(T, "Blue hatchback").pane, "card", "Documents").children[0].items).toHaveLength(1);
+});
+
+test("in a sandboxed profile, opening a document only says what it would do", async () => {
+	await start(() => {}, { sandbox: true });
+	const car = row(T, "Blue hatchback");
+	const doc = nodeIn(car.pane, "card", "Documents").children[0].items.find((i: any) => i.title === "Car insurance policy");
+	const result = await event(T, "open-document", { rowId: car.id, list: "documents", item: doc.id });
+	expect(result.error).toBeUndefined();
+	expect(JSON.stringify(result.toasts)).toContain("Sandbox: World would open");
+	expect(opened).toEqual([]);
+	// The sample's files are World's own, kept relative to its data folder, which ToolBelt moves.
+	expect(doc.subtitle).toBe("World data/Sample documents/Car insurance policy.txt");
+	expect(withWorld((w) => w.documentsOf(Number(car.id)).map((d) => d.path))).toContain("world-data:Sample documents/Car insurance policy.txt");
+	// Editing it without touching its path keeps the path.
+	await event(T, "edit-document", { rowId: car.id, list: "documents", item: doc.id });
+	expect(tree(T).dialog.children.at(-1).fields.find((f: any) => f.id === "path").value).toBe(doc.subtitle);
+	await event(T, "field", { form: "document-draft", field: "title", value: "Policy" });
+	expect((await event(T, "save-document-edit", { dialog: "document-edit" })).error).toBeUndefined();
+	const after = nodeIn(row(T, "Blue hatchback").pane, "card", "Documents").children[0].items.find((i: any) => i.id === doc.id);
+	expect([after.title, after.subtitle, after.meta]).toEqual(["Policy", doc.subtitle, "Expires Mar 1, 2027"]);
+});
+
+test("deleting a thing deletes its measurements and document links, never the files", async () => {
+	const policy = join(dir, "policy.pdf");
+	writeFileSync(policy, "fictional");
+	let car = 0;
+	await start((w) => {
+		car = w.addThing({ name: "Blue hatchback", kind: "vehicle" }).id;
+		w.addMeasurement({ thing: car, quantity: "Odometer", value: 1, unit: "km" });
+		w.addDocument({ thing: car, path: policy });
+	});
+	await event(T, "delete", { rowId: String(car) });
+	expect(withWorld((w) => [w.measurementsOf(car).length, w.documentsOf(car).length])).toEqual([0, 0]);
+	expect(await Bun.file(policy).exists()).toBe(true);
+});
+
 // ── everything else ──
 
 test("a sandboxed profile starts with the fictional sample, once", async () => {
@@ -432,6 +560,10 @@ test("a sandboxed profile starts with the fictional sample, once", async () => {
 	expect(titles(A)).toHaveLength(SAMPLE_ARRANGEMENTS.length);
 	expect(titles(H)).toHaveLength(SAMPLE_HAPPENINGS.length);
 	expect(titles(H)[0]).toBe("Oil change");
+	expect(nodeIn(row(T, "Blue hatchback").pane, "card", "Measurements").children[0].items[0]).toMatchObject({ label: "Odometer", value: "84,200 km" });
+	const docs = nodeIn(row(T, "Blue hatchback").pane, "card", "Documents").children[0].items;
+	expect(docs.map((d: any) => d.meta)).toEqual(["Expires Mar 1, 2027", "File missing"]);
+	expect(SAMPLE_MEASUREMENTS.length + SAMPLE_DOCUMENTS.length).toBeGreaterThan(0);
 	host!.close();
 	host = fakeHost(world({ file }), { sandbox: true });
 	await host.hello(CAPS);
@@ -441,7 +573,7 @@ test("a sandboxed profile starts with the fictional sample, once", async () => {
 test("without ui.history or ui.list-open the drawers do without them", async () => {
 	await start(insured, { caps: CAPS.filter((c) => c !== "ui.history" && c !== "ui.list-open") });
 	const car = row(T, "Blue hatchback");
-	expect(car.pane.map((n: any) => n.type)).toEqual(["form", "card", "card"]);
+	expect(car.pane.map((n: any) => n.type)).toEqual(["form", "card", "card", "card", "card"]);
 	expect(nodeIn(car.pane, "card", "Arrangements").children[0].open).toBeUndefined();
 });
 

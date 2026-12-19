@@ -33,3 +33,24 @@ export const SAMPLE_HAPPENINGS: { title: string; daysAgo: number; things: string
 	{ title: "Winter tyres on", daysAgo: 30, things: ["Blue hatchback", "Northside Garage"] },
 	{ title: "Bought the work laptop", daysAgo: 280, things: ["Work laptop"], notes: "Receipt in the laptop folder." },
 ];
+
+/** Readings, by how many days ago. */
+export const SAMPLE_MEASUREMENTS: { thing: string; quantity: string; value: number; unit: string; daysAgo: number }[] = [
+	{ thing: "Blue hatchback", quantity: "Odometer", value: 76_100, unit: "km", daysAgo: 200 },
+	{ thing: "Blue hatchback", quantity: "Odometer", value: 79_800, unit: "km", daysAgo: 130 },
+	{ thing: "Blue hatchback", quantity: "Odometer", value: 82_500, unit: "km", daysAgo: 60 },
+	{ thing: "Blue hatchback", quantity: "Odometer", value: 84_200, unit: "km", daysAgo: 12 },
+	{ thing: "Pepper", quantity: "Weight", value: 4.6, unit: "kg", daysAgo: 400 },
+	{ thing: "Pepper", quantity: "Weight", value: 4.3, unit: "kg", daysAgo: 75 },
+	{ thing: "Me", quantity: "Weight", value: 72.4, unit: "kg", daysAgo: 40 },
+];
+
+/**
+ * Document links. With `text`, the file is written into World's own data folder so the link
+ * works; without it, the link shows its file as missing.
+ */
+export const SAMPLE_DOCUMENTS: { thing: string; title: string; file: string; text?: string; expires?: string }[] = [
+	{ thing: "Blue hatchback", title: "Car insurance policy", file: "Car insurance policy.txt", text: "Sample policy HM-2231-A (fictional).\n", expires: "2027-03-01" },
+	{ thing: "Blue hatchback", title: "Owner's manual", file: "Owner's manual.pdf" },
+	{ thing: "Pepper", title: "Vaccination certificate", file: "Pepper vaccinations.txt", text: "Rabies: valid three years (fictional).\n", expires: "2029-10-05" },
+];
