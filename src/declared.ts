@@ -4,7 +4,7 @@
 // its Save is the change. A record's fields are set in its drawer, which saves as it changes.
 // Things, arrangements and happenings each have a screen.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
-import { ARRANGEMENT_TYPES, KINDS, type Thing } from "./model";
+import { ARRANGEMENT_TYPES, KINDS, type Arrangement, type Thing } from "./model";
 
 /** The screens, by manifest id, and their surfaces. */
 export const THINGS = "things";
@@ -25,7 +25,11 @@ const PARTY = (which: "first" | "second") =>
 	`The ${which} party, a person or thing in World named by the person's words for it; its role depends on Type (${ARRANGEMENT_TYPES.filter((t) => t.value !== "other").map((t) => `${t.label}: ${which === "first" ? t.a : t.b}`).join(", ")}). The person themselves is Me.`;
 
 /** A thing's facts, which its row's actions depend on. A true-or-false fact left out is false. */
-export const thingFacts = (t: Pick<Thing, "archived">, self: boolean): Facts => ({ ...(t.archived && { archived: true }), ...(self && { self: true }) });
+export const thingFacts = (t: Pick<Thing, "archived">, self: boolean, tasks = false): Facts => ({ ...(t.archived && { archived: true }), ...(self && { self: true }), ...(tasks && { tasks: true }) });
+/** An arrangement's facts: whether OnTrack's tasks can be used, and whether it has a date to renew by. */
+export const arrangementFacts = (a: Pick<Arrangement, "renews" | "ends">, tasks: boolean): Facts => ({ ...(tasks && { tasks: true }), ...((a.renews || a.ends) && { dated: true }) });
+/** What the tasks facts say, for agents. */
+const TASKS_FACT = "World can use OnTrack's tasks (the person allowed it): its drawer lists the tasks about it and offers Make a task.";
 
 /** What happened, for agents: a past fact, not a plan. */
 const HAPPENED = "What happened, in a few words (Oil change, Rabies vaccination, Bought a new laptop). Only something that happened: something to do later is a task in OnTrack.";
@@ -50,6 +54,7 @@ export const ui = declarePlugin({
 					facts: {
 						archived: { describe: "Archived: kept, out of the way. The Archive filter shows archived ones only." },
 						self: { describe: "It is Me, the person: it can't be archived or deleted." },
+						tasks: { describe: TASKS_FACT },
 					},
 					forms: ["thing"],
 					lists: {
@@ -63,7 +68,11 @@ export const ui = declarePlugin({
 			purpose: "Arrangements: continuing relationships between two people or things (who insures, owns, employs or cares for what), with their dates.",
 			filters: { type: { label: "Kind", options: TYPE_CHOICES } },
 			tables: {
-				arrangements: { row: "An arrangement, titled by its own name or how it reads (Harbor Mutual insures Blue hatchback).", forms: ["arrangement"] },
+				arrangements: {
+					row: "An arrangement, titled by its own name or how it reads (Harbor Mutual insures Blue hatchback).",
+					facts: { tasks: { describe: TASKS_FACT }, dated: { describe: "It has a renewal or end date." } },
+					forms: ["arrangement"],
+				},
 			},
 		},
 		[surface(HAPPENINGS)]: {
@@ -92,11 +101,14 @@ export const ui = declarePlugin({
 		"edit-document": { effect: "view", label: "Edit", on: "items:documents", opens: "document-edit", icon: "pencil", describe: "Changes the link's path, title, expiry or notes. It opens the Edit document dialog, whose Save changes it." },
 		"save-document-edit": { effect: "write", describe: "The Edit document dialog's Save: changes the link." },
 		"remove-document": { effect: "destructive", label: "Remove", on: "items:documents", confirm: "Remove this link? The file stays where it is.", icon: "unlink", tone: "destructive", describe: "Removes the link; the file stays where it is." },
+		"make-task": { effect: "view", label: "Make a task", on: "details:things", when: { tasks: true }, opens: "task-new", icon: "list-plus", describe: "Makes a task about it in OnTrack (World keeps no tasks of its own). It opens the Make a task dialog, whose Save makes it." },
+		"save-task": { effect: "external", describe: "The Make a task dialog's Save: makes the task in OnTrack, about the people and things in About." },
 		// ── Arrangements ──
 		"new-arrangement": { effect: "view", label: "New arrangement", on: `toolbar:${ARRANGEMENTS}`, opens: "arrangement-new", icon: "plus", primary: true, key: "n", describe: "Adds an arrangement between two people or things. It opens the New arrangement dialog, whose Save adds it." },
 		"delete-arrangement": { effect: "destructive", label: "Delete", on: "rows:arrangements", confirm: "Delete this arrangement for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes it for good. An arrangement that has ended can keep its end date instead." },
 		"save-arrangement": { effect: "write", describe: "The New arrangement dialog's Save: adds the arrangement." },
 		"open-party": { effect: "view", agent: false, label: "Open", on: "details:arrangements", icon: "arrow-up-right" },
+		"make-renewal-task": { effect: "view", label: "Make a renewal task", on: "details:arrangements", when: { tasks: true, dated: true }, opens: "task-new", icon: "list-plus", describe: "Makes a task in OnTrack to renew it, due when it renews (or ends), about its parties. It opens the Make a task dialog, filled in, whose Save makes it." },
 		// ── Happenings ──
 		"new-happening": { effect: "view", label: "New happening", on: `toolbar:${HAPPENINGS}`, opens: "happening-new", icon: "plus", primary: true, key: "n", describe: "Records something that happened. It opens the New happening dialog, whose Save adds it." },
 		"log-happening": { effect: "view", label: "Log a happening", on: "details:things", opens: "happening-new", icon: "plus", describe: "Records something that happened to this person or thing (an oil change, a checkup). It opens the New happening dialog with it in Involved, whose Save adds it. A value for Involved replaces that list, so name this one there too." },
@@ -112,6 +124,7 @@ export const ui = declarePlugin({
 		"measurement-new": { title: "Add measurement", forms: ["measurement-draft"], submit: "save-measurement" },
 		"document-new": { title: "Add document", forms: ["document-draft"], submit: "save-document" },
 		"document-edit": { title: "Edit document", forms: ["document-draft"], submit: "save-document-edit" },
+		"task-new": { title: "Make a task", forms: ["task-draft"], submit: "save-task" },
 	},
 	forms: {
 		// The drawer's fields, each saved as it changes; ToolBelt records and reverts them.
@@ -195,6 +208,15 @@ export const ui = declarePlugin({
 				title: { label: "Title", type: "text", describe: "What to call it (Car insurance policy); the file's name unless set." },
 				expires: { label: "Expires", type: "datetime", time: false, describe: "When what it proves runs out (a passport, a policy, a warranty), if it does." },
 				notes: { label: "Notes", type: "textarea" },
+			},
+		},
+		"task-draft": {
+			effect: "view",
+			fields: {
+				title: { label: "Task", type: "text", describe: "What to do, in a few words (Renew the car insurance)." },
+				due: { label: "Due", type: "datetime", time: false, describe: "When it's due, if it is." },
+				about: { label: "About", type: "tags", keys: { vocabulary: "involved" }, describe: "The people and things it's about; OnTrack shows them on the task." },
+				notes: { label: "Notes", type: "textarea", describe: "Becomes the task's description." },
 			},
 		},
 	},

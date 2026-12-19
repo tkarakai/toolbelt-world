@@ -33,11 +33,29 @@
       "ui.history-created",
       "navigate",
       "ui.list-open",
-      "ui.cell-suffix"
+      "ui.cell-suffix",
+      "services"
     ]
   },
   "data": {
     "schema": 1
+  },
+  "services": {
+    "provides": [
+      {
+        "id": "subjects",
+        "api": "1.0.0",
+        "title": "People & things",
+        "description": "The people, things and places in your life, so other plugins can say what something is about (a task about your car), and record what happened to them."
+      }
+    ],
+    "uses": [
+      {
+        "id": "tasks",
+        "api": "1.0",
+        "purpose": "Show the open tasks about your people and things, and make one from World (a renewal, say). World sends the task's name, due date, notes and who it's about."
+      }
+    ]
   },
   "screens": [
     {
