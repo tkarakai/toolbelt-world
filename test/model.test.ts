@@ -1,0 +1,96 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkDate, World } from "../src/model";
+import { Invalid, Store } from "../src/store";
+
+let dir: string;
+let w: World;
+let clock = Date.parse("2026-12-19T12:00:00");
+beforeEach(() => {
+	dir = mkdtempSync(join(tmpdir(), "world-model-"));
+	w = new World(new Store(join(dir, "world.sqlite")), () => clock++);
+});
+afterEach(() => {
+	w.store.close();
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("Me is made once and kept; it can be renamed but not archived or deleted", () => {
+	const me = w.selfId();
+	expect(w.selfId()).toBe(me);
+	expect(w.thing(me)).toMatchObject({ name: "Me", kind: "person" });
+	w.changeThing(me, { name: "Tamsin" });
+	expect(w.thing(me)!.name).toBe("Tamsin");
+	expect(() => w.changeThing(me, { archived: true })).toThrow("can't be archived");
+	expect(() => w.deleteThing(me)).toThrow("can't be deleted");
+	w.store.close();
+	w = new World(new Store(join(dir, "world.sqlite")));
+	expect(w.selfId()).toBe(me);
+});
+
+test("names are tidied and checked; kinds must be known", () => {
+	expect(w.addThing({ name: "  Dr.   Kim ", kind: "person" }).name).toBe("Dr. Kim");
+	expect(() => w.addThing({ name: "   ", kind: "person" })).toThrow(Invalid);
+	expect(() => w.addThing({ name: "x".repeat(201), kind: "person" })).toThrow("at most 200");
+	expect(() => w.addThing({ name: "Rock", kind: "mineral" as never })).toThrow('no kind "mineral"');
+});
+
+test("labels are unique: the name, else with the kind, else with the id too", () => {
+	const a = w.addThing({ name: "Jordan", kind: "person" });
+	const b = w.addThing({ name: "Jordan", kind: "pet" });
+	const c = w.addThing({ name: "Jordan", kind: "pet" });
+	const d = w.addThing({ name: "Pepper", kind: "pet" });
+	const labels = w.labels();
+	expect([a, b, c, d].map((t) => labels.get(t.id))).toEqual(["Jordan (Person)", `Jordan (Pet ${b.id})`, `Jordan (Pet ${c.id})`, "Pepper"]);
+});
+
+test("an arrangement reads by its kind and parties until it has a name of its own", () => {
+	const me = w.selfId();
+	const car = w.addThing({ name: "Blue hatchback", kind: "vehicle" });
+	const insurer = w.addThing({ name: "Harbor Mutual", kind: "organization" });
+	const own = w.addArrangement({ type: "ownership", a: me, b: car.id });
+	const ins = w.addArrangement({ type: "insurance", a: insurer.id, b: car.id, renews: "2027-03-01T09:00" });
+	expect(w.title(own)).toBe("Me owns Blue hatchback");
+	expect(w.title(ins)).toBe("Harbor Mutual insures Blue hatchback");
+	expect(ins.renews).toBe("2027-03-01");
+	w.changeArrangement(ins.id, { name: "Car insurance" });
+	expect(w.title(w.arrangement(ins.id)!)).toBe("Car insurance");
+	expect(w.arrangementsOf(car.id).map((a) => a.id)).toEqual([own.id, ins.id]);
+	expect(w.arrangementsOf(insurer.id).map((a) => a.id)).toEqual([ins.id]);
+});
+
+test("an arrangement needs two different parties that exist, and real dates", () => {
+	const me = w.selfId();
+	const car = w.addThing({ name: "Car", kind: "vehicle" });
+	expect(() => w.addArrangement({ type: "ownership", a: me })).toThrow("Choose its Owner and its Owned");
+	expect(() => w.addArrangement({ type: "ownership", a: me, b: me })).toThrow("two different");
+	expect(() => w.addArrangement({ type: "ownership", a: me, b: 9999 })).toThrow("no longer in World");
+	expect(() => w.addArrangement({ type: "ownership", a: me, b: car.id, ends: "soon" })).toThrow('Ends isn\'t a date: "soon"');
+	expect(() => w.addArrangement({ type: "pact" as never, a: me, b: car.id })).toThrow('no kind of arrangement "pact"');
+	const own = w.addArrangement({ type: "ownership", a: me, b: car.id });
+	expect(() => w.changeArrangement(own.id, { b: me })).toThrow("two different");
+	expect(() => checkDate("2027-02-30", "Starts")).toThrow("isn't a date");
+	expect(checkDate("2028-02-29T08:00", "Starts")).toBe("2028-02-29");
+});
+
+test("an arrangement has ended once its end date is before today", () => {
+	const me = w.selfId();
+	const car = w.addThing({ name: "Car", kind: "vehicle" });
+	const a = w.addArrangement({ type: "ownership", a: me, b: car.id, ends: "2026-12-18" });
+	expect(w.ended(a)).toBe(true);
+	expect(w.ended({ ends: "2026-12-19" })).toBe(false);
+	expect(w.ended({ ends: "" })).toBe(false);
+});
+
+test("deleting a thing takes it out of its arrangements, each with a revision", () => {
+	const me = w.selfId();
+	const car = w.addThing({ name: "Car", kind: "vehicle" });
+	const own = w.addArrangement({ type: "ownership", a: me, b: car.id });
+	const gone = w.deleteThing(car.id)!;
+	expect(gone.thing.name).toBe("Car");
+	expect(gone.arrangements.map((a) => [a.id, a.a, a.b])).toEqual([[own.id, me, null]]);
+	expect(w.title(w.arrangement(own.id)!)).toBe("Me owns —");
+	expect(w.store.revisions(own.id)).toHaveLength(2);
+});

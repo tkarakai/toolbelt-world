@@ -17,14 +17,23 @@ kind or notes in the details drawer; each change saves as you make it.
   what you archived. **Delete** removes it for good.
 - **Nothing is overwritten.** World keeps every version of everything you change, with when it
   changed. The drawer's **History** shows recent changes and can revert them.
+- **Me** is you: World keeps it from the start. Rename it if you like; it can't be archived or
+  deleted.
+
+**Arrangements** are the continuing relationships between them: who owns, insures, services,
+employs or cares for what, a lease, a membership, a subscription, a warranty, a loan. Each is
+between two of your people and things, each in a role (Insurer and Insured), with when it starts,
+renews and ends; it reads as "Harbor Mutual insures Blue hatchback" until you give it a name of
+its own. Ended ones move to the bottom. A thing's drawer lists its arrangements; click one to go
+there, and an arrangement's parties take you back.
+
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
   change asks you first.
 
 Your data stays on your Mac, in World's data folder. World never touches your files.
 
-Work in progress: arrangements (who insures, owns or employs what), happenings (what happened:
-an oil change, a vaccination, a purchase), measurements and documents come next, then links to
-OnTrack's tasks.
+Work in progress: happenings (what happened: an oil change, a vaccination, a purchase),
+measurements and documents come next, then links to OnTrack's tasks.
 
 ## Development
 
@@ -39,5 +48,5 @@ bun run package && bun scripts/verify-package.ts
 
 Try a build in ToolBelt's plugin development mode with a sandboxed profile
 ([docs](https://github.com/tkarakai/toolbelt/blob/main/docs/plugin-development.md)): a sandboxed
-profile starts with fictional people and things. How it works:
+profile starts with fictional people, things and arrangements. How it works:
 [docs/architecture.md](docs/architecture.md). Releases: [docs/releases.md](docs/releases.md).

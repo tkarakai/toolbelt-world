@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "id": "world",
   "name": "World",
-  "description": "The people, things and places in your life (your car, your home, your doctor) with notes and a history of every change. Tasks about them live in OnTrack.",
+  "description": "The people, things and places in your life (your car, your home, your doctor) and the arrangements between them, with notes and a history of every change. Tasks about them live in OnTrack.",
   "icon": "earth",
   "version": "0.0.0",
   "protocol": 3,
@@ -30,7 +30,9 @@
       "event.unchanged",
       "ui.history",
       "ui.history-created",
-      "navigate"
+      "navigate",
+      "ui.list-open",
+      "ui.cell-suffix"
     ]
   },
   "data": {
@@ -41,6 +43,10 @@
       "id": "things",
       "title": "People & things",
       "default": true
+    },
+    {
+      "id": "arrangements",
+      "title": "Arrangements"
     }
   ]
 }
