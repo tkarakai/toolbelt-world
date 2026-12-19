@@ -1,0 +1,46 @@
+{
+  "formatVersion": 1,
+  "id": "world",
+  "name": "World",
+  "description": "The people, things and places in your life (your car, your home, your doctor) with notes and a history of every change. Tasks about them live in OnTrack.",
+  "icon": "earth",
+  "version": "0.0.0",
+  "protocol": 3,
+  "agent": {
+    "access": "act"
+  },
+  "entry": "index.js",
+  "repo": "tkarakai/toolbelt-world",
+  "requires": {
+    "host": ">=0.41.0",
+    "bun": ">=1.3.0",
+    "platforms": [
+      "portable"
+    ]
+  },
+  "capabilities": {
+    "required": [
+      "ui.core",
+      "agent.declared-map",
+      "ui.rich-fields",
+      "ui.row-pane",
+      "ui.action-key"
+    ],
+    "optional": [
+      "event.unchanged",
+      "ui.history",
+      "ui.history-created",
+      "navigate"
+    ]
+  },
+  "data": {
+    "schema": 1
+  },
+  "screens": [
+    {
+      "id": "things",
+      "title": "People & things",
+      "default": true
+    }
+  ]
+}

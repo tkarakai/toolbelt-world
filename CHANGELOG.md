@@ -1,3 +1,4 @@
 # Changelog
 
 ## Unreleased
+- First version. **People & things** keeps the people, organizations, homes, vehicles, pets, devices and places in your life, grouped by kind, each with Markdown notes. Press N to add one; change its name, kind or notes in its drawer, where each change saves as you make it. Search finds words in names, kinds and notes, and the Kind filter narrows the list. Archive keeps something out of the way (the Archive filter shows it) and Delete removes it for good. World never overwrites anything: every change is kept as a new version with when it was made, and the drawer's History shows recent changes and reverts them. Agents you allow can read World and add or change things, each change asking you first. A sandboxed development profile starts with fictional people and things. Needs ToolBelt 0.41.0 or later.

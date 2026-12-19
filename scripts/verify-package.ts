@@ -1,0 +1,80 @@
+// Runs the built archive the way Toolbelt does: extracted into a temporary folder with no source
+// checkout or node_modules and a fresh data directory. Its screen renders empty; New and Save add
+// a thing, which the next render shows and world.sqlite keeps; then a clean prepare and shutdown.
+import { $ } from "bun";
+import { Database } from "bun:sqlite";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { HOST_VERSION } from "@toolbelt/sdk";
+import { parsePackageManifest } from "@toolbelt/sdk/package";
+
+const version = JSON.parse(await Bun.file("toolbelt.json").text()).version;
+const archive = `artifacts/toolbelt-world-${version}-portable.tar.gz`;
+const root = mkdtempSync(join(tmpdir(), "world-package-"));
+try {
+	const pkg = join(root, "package");
+	const data = join(root, "data");
+	mkdirSync(pkg);
+	mkdirSync(data);
+	await $`tar -xzf ${archive} -C ${pkg}`;
+	const m = parsePackageManifest(await Bun.file(join(pkg, "toolbelt.json")).json());
+	const env = { PATH: "/usr/bin:/bin", HOME: root, TOOLBELT_PLUGIN: m.id, TOOLBELT_PLUGIN_VERSION: m.version, TOOLBELT_DATA_DIR: data, TOOLBELT_PACKAGE_ROOT: pkg };
+	const proc = Bun.spawn([process.execPath, join(pkg, "index.js")], { cwd: root, env, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: 15000 });
+	const send = (msg: unknown) => proc.stdin.write(JSON.stringify(msg) + "\n");
+	const event = (id: string, name: string, payload: unknown) => send({ type: "event", id, surface: "screen:things", instance: "person", name, payload, origin: "person" });
+	send({ type: "hello", protocol: m.protocol, capabilities: [...m.capabilities.required, ...m.capabilities.optional], plugin: { id: m.id }, host: { name: "verify", version: HOST_VERSION } });
+
+	let buffer = "";
+	let step = "ready";
+	for await (const bytes of proc.stdout) {
+		buffer += new TextDecoder().decode(bytes);
+		for (let at; (at = buffer.indexOf("\n")) >= 0; ) {
+			const line = buffer.slice(0, at);
+			buffer = buffer.slice(at + 1);
+			if (!line) continue;
+			const msg = JSON.parse(line);
+			if (msg.type === "result" && msg.error) throw Error(`Event ${msg.id} failed: ${msg.error}`);
+			if (msg.type === "ready" && step === "ready") {
+				step = "render";
+				send({ type: "open", surface: "screen:things", instance: "person" });
+			}
+			if (msg.type === "render" && step === "render") {
+				if (msg.tree.children[0].empty?.title !== "No people or things yet") throw Error("Expected an empty People & things screen");
+				step = "new";
+				event("new", "new-thing", {});
+			}
+			if (msg.type === "result" && msg.id === "new") {
+				step = "name";
+				event("name", "field", { form: "thing-draft", field: "name", value: "Blue hatchback" });
+			}
+			if (msg.type === "result" && msg.id === "name") {
+				step = "kind";
+				event("kind", "field", { form: "thing-draft", field: "kind", value: "vehicle" });
+			}
+			if (msg.type === "result" && msg.id === "kind") {
+				step = "save";
+				event("save", "save", { dialog: "thing-new" });
+			}
+			if (msg.type === "render" && step === "save" && msg.tree.children[0].rows?.length === 1) {
+				if (msg.tree.children[0].rows[0].cells.name.text !== "Blue hatchback") throw Error("Expected the new thing on the screen");
+				step = "prepare";
+				send({ type: "prepare", requestId: "verify", reason: "upgrade" });
+			}
+			if (msg.type === "prepared") {
+				if (!msg.ready) throw Error("Expected readiness");
+				step = "done";
+				send({ type: "shutdown" });
+				proc.stdin.end();
+			}
+		}
+	}
+	if ((await proc.exited) !== 0 || step !== "done") throw Error(`Package contract failed at ${step}`);
+	const db = new Database(join(data, "world.sqlite"), { readonly: true });
+	const kept = db.query<{ name: string; kind: string }, []>("select name, kind from thing_rev").all();
+	db.close();
+	if (kept.length !== 1 || kept[0]!.name !== "Blue hatchback" || kept[0]!.kind !== "vehicle") throw Error(`Expected world.sqlite to keep the new thing, got ${JSON.stringify(kept)}`);
+	console.log("Clean package: screen, adding a thing, its revision in world.sqlite, prepare and shutdown pass.");
+} finally {
+	rmSync(root, { recursive: true, force: true });
+}
