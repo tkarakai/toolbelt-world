@@ -2,18 +2,30 @@
 // what agents are told: People & things (a thing's drawer lists its arrangements and what happened
 // to it), Arrangements and Happenings, each with its New dialog.
 import type { Context, Node, Row, View } from "@toolbelt/sdk";
+import { existsSync } from "node:fs";
 import { ARCHIVED, ARRANGEMENTS, HAPPENINGS, THINGS, thingFacts, ui } from "./declared";
-import { ARRANGEMENT_TYPES, arrangementTypeOf, dateWords, KINDS, kindOf, monthWords, type Arrangement, type ArrangementState, type Happening, type HappeningState, type Kind, type Thing, type World } from "./model";
+import { ARRANGEMENT_TYPES, arrangementTypeOf, dateWords, fileName, KINDS, kindOf, measured, monthWords, type Arrangement, type Document, type ArrangementState, type Happening, type HappeningState, type Kind, type Thing, type World } from "./model";
 
 /** A New dialog's draft, per instance, until Save or Cancel. */
 export type ThingDraft = { dialog: "thing-new"; name: string; kind: Kind; notes: string; error?: string };
 export type ArrangementDraft = { dialog: "arrangement-new"; error?: string } & Omit<ArrangementState, "a" | "b"> & { a: string; b: string };
 export type HappeningDraft = { dialog: "happening-new"; error?: string } & HappeningState;
-export type Draft = ThingDraft | ArrangementDraft | HappeningDraft;
+export type MeasurementDraft = { dialog: "measurement-new"; thing: number; quantity: string; value: string; unit: string; date: string; notes: string; error?: string };
+/** Add document's draft, or Edit document's (with the document's id). */
+export type DocumentDraft = { dialog: "document-new" | "document-edit"; thing: number; doc?: number; path: string; title: string; expires: string; notes: string; error?: string };
+export type Draft = ThingDraft | ArrangementDraft | HappeningDraft | MeasurementDraft | DocumentDraft;
 export const thingDraft = (): ThingDraft => ({ dialog: "thing-new", name: "", kind: "person", notes: "" });
 export const arrangementDraft = (self: number): ArrangementDraft => ({ dialog: "arrangement-new", type: "ownership", a: String(self), b: "", name: "", starts: "", renews: "", ends: "", notes: "" });
 
 export const happeningDraft = (today: string, things: number[] = []): HappeningDraft => ({ dialog: "happening-new", title: "", date: today, things, notes: "" });
+
+export const measurementDraft = (thing: number, today: string): MeasurementDraft => ({ dialog: "measurement-new", thing, quantity: "", value: "", unit: "", date: today, notes: "" });
+export const documentDraft = (thing: number, d?: Document, shown = ""): DocumentDraft =>
+	d ? { dialog: "document-edit", thing, doc: d.id, path: shown, title: d.title, expires: d.expires, notes: d.notes } : { dialog: "document-new", thing, path: "", title: "", expires: "", notes: "" };
+
+/** How many measurements a thing's drawer lists, and how many quantities its figures show. */
+export const MEASUREMENTS_SHOWN = 20;
+export const STATS_SHOWN = 4;
 
 /** How many happenings a thing's drawer lists; the rest are on Happenings. */
 export const HAPPENED_SHOWN = 10;
@@ -84,6 +96,61 @@ function happenedCard(w: World, t: Thing, labels: Map<number, string>, ctx: Cont
 	};
 }
 
+/** A thing's documents: links to files where they are, each with whether it's there and its expiry. */
+function documentsCard(w: World, t: Thing): Node {
+	const docs = w.documentsOf(t.id);
+	return {
+		type: "card",
+		title: "Documents",
+		actions: [ui.action("add-document")],
+		children: !docs.length
+			? [{ type: "text", text: "Link a policy, a manual or a receipt where it is: World never copies it.", tone: "muted" }]
+			: [
+					{
+						type: "list",
+						id: "documents",
+						of: "documents",
+						items: docs.map((d) => {
+							const file = w.filePath(d);
+							const there = existsSync(file);
+							const meta = !there ? "File missing" : w.expired(d) ? `Expired ${dateWords(d.expires)}` : d.expires ? `Expires ${dateWords(d.expires)}` : undefined;
+							return { id: String(d.id), title: d.title, subtitle: w.shownPath(d), icon: there ? `file:${file}` : "file-x", ...(meta && { meta }), actions: ui.itemActions("documents") };
+						}),
+					},
+				],
+	};
+}
+
+/** A thing's measurements: the latest of each quantity as figures, then every reading, newest first. */
+function measurementsCard(w: World, t: Thing): Node {
+	const all = w.measurementsOf(t.id);
+	const shown = all.slice(0, MEASUREMENTS_SHOWN);
+	return {
+		type: "card",
+		title: "Measurements",
+		actions: [ui.action("add-measurement")],
+		children: !all.length
+			? [{ type: "text", text: "Readings over time: an odometer, a weight, a meter.", tone: "muted" }]
+			: [
+					{ type: "stats", items: latest(w, t) },
+					{
+						type: "list",
+						id: "measurements",
+						of: "measurements",
+						items: shown.map((m) => ({ id: String(m.id), title: measured(m), subtitle: m.notes ? `${m.quantity} · ${m.notes}` : m.quantity, meta: dateWords(m.date), icon: "ruler", actions: ui.itemActions("measurements") })),
+					},
+					...(all.length > shown.length ? [{ type: "text" as const, text: `And ${plural(all.length - shown.length, "earlier reading")}.`, tone: "muted" as const }] : []),
+				],
+	};
+}
+
+/** The latest of a thing's quantities, the most recently measured first, as figures. */
+const latest = (w: World, t: Thing) =>
+	w
+		.quantities(t.id)
+		.slice(0, STATS_SHOWN)
+		.map((q) => ({ label: q.quantity, value: measured(q.latest), hint: dateWords(q.latest.date) }));
+
 function thingRow(w: World, t: Thing, labels: Map<number, string>, ctx: Context): Row {
 	const kind = kindOf(t.kind);
 	const self = w.isSelf(t);
@@ -104,6 +171,8 @@ function thingRow(w: World, t: Thing, labels: Map<number, string>, ctx: Context)
 				fields: { name: { heading: true, placeholder: "Name" }, notes: { markdown: true, placeholder: "What to remember about it" } },
 			}),
 			...arrangementsCard(w, t, labels, ctx),
+			documentsCard(w, t),
+			measurementsCard(w, t),
 			happenedCard(w, t, labels, ctx),
 			...history(ctx, t.id, t.created),
 		],
@@ -156,7 +225,35 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 		],
 		...(draft?.dialog === "thing-new" && { dialog: thingDialog(draft) }),
 		...(draft?.dialog === "happening-new" && { dialog: happeningDialog(draft) }),
+		...(draft?.dialog === "measurement-new" && { dialog: measurementDialog(draft) }),
+		...((draft?.dialog === "document-new" || draft?.dialog === "document-edit") && { dialog: documentDialog(draft) }),
 	};
+}
+
+function measurementDialog(d: MeasurementDraft) {
+	return ui.dialog("measurement-new", {
+		submit: { label: "Save" },
+		children: [
+			...errorText(d.error),
+			ui.form("measurement-draft", {
+				values: { quantity: d.quantity, value: d.value, unit: d.unit, date: d.date, notes: d.notes },
+				fields: { quantity: { placeholder: "Odometer, Weight…", autofocus: true }, value: { placeholder: "84,900" }, unit: { placeholder: "km, kg…" } },
+			}),
+		],
+	});
+}
+
+function documentDialog(d: DocumentDraft) {
+	return ui.dialog(d.dialog, {
+		submit: { label: "Save" },
+		children: [
+			...errorText(d.error),
+			ui.form("document-draft", {
+				values: { path: d.path, title: d.title, expires: d.expires, notes: d.notes },
+				fields: { path: { placeholder: "~/Documents/Car insurance policy.pdf", autofocus: d.dialog === "document-new" }, title: { placeholder: d.path.trim() ? fileName(d.path.trim()) : "The file's name" } },
+			}),
+		],
+	});
 }
 
 // ── Arrangements ────────────────────────────────────────────────────────

@@ -1,19 +1,19 @@
 # Architecture
 
 World is a portable ToolBelt plugin (`world`): the people, things and places in a person's life,
-the arrangements between them and what happened to them, each with notes and a permanent record of every change. It keeps
+the arrangements between them and what happened to them, with their measurements and documents, each with notes and a permanent record of every change. It keeps
 what is and what happened; what the person is doing about it belongs to OnTrack. One person's
 data, on one Mac: there are no accounts and no sharing.
 
 | File | What it holds |
 | --- | --- |
 | `src/index.ts` | The entry: `definePlugin(world())`. |
-| `src/plugin.ts` | The plugin: lifecycle, events, reverts, the New dialogs' drafts. |
+| `src/plugin.ts` | The plugin: lifecycle, events, reverts, the dialogs' drafts, opening files. |
 | `src/declared.ts` | Everything the screens offer, declared once (`declarePlugin`): agents' map and the screens' builders. |
 | `src/ui.ts` | How the screens look: tables, drawers, dialogs; search and filters. |
-| `src/model.ts` | What World keeps and its rules: things, Me, arrangements, happenings, labels, dates. |
+| `src/model.ts` | What World keeps and its rules: things, Me, arrangements, happenings, measurements, documents, labels, dates. |
 | `src/store.ts` | The SQLite database: records and their revisions. |
-| `src/sample.ts` | The fictional people, things, arrangements and happenings a sandboxed profile starts with. |
+| `src/sample.ts` | The fictional data a sandboxed profile starts with. |
 
 ## Data
 
@@ -25,7 +25,7 @@ event returns, so `prepare` always answers ready.
 | Table | Columns |
 | --- | --- |
 | `meta` | `key`, `value`: `schema`, the data schema (1), checked on open; `self`, Me's id |
-| `record` | `id` (one AUTOINCREMENT sequence: a deleted record's id is never given to another, of any type), `type` (`thing`, `arrangement`, `happening`), `created` (epoch ms) |
+| `record` | `id` (one AUTOINCREMENT sequence: a deleted record's id is never given to another, of any type), `type` (`thing`, `arrangement`, `happening`, `measurement`, `document`), `created` (epoch ms) |
 | `revision` | `record`, `rev` (1, 2, …), `state` (JSON), `valid_from`, `recorded_at` |
 
 **Facts are never overwritten.** Every change adds a revision holding the record's whole state
@@ -74,6 +74,28 @@ after today (something to do later is a task in OnTrack). `things` are thing ids
 most 50; a deleted thing leaves them (a revision of each happening). A new happening's first
 revision holds from its date (`valid_from`); later changes are corrections, recorded when made.
 
+### Measurements
+
+`{ thing, quantity, value, unit, date, notes }`: a reading of something about a thing on a day (an
+odometer, a weight). `value` is a number; people's ways of writing one ("84,900", "1 250.5") are
+read (`parseNumber`). A quantity the thing already has keeps its first spelling (matched without
+case) and, given no unit, takes the unit it had last. The date can't be after today; the first
+revision holds from it. Readings are added and deleted, never edited.
+
+### Documents
+
+`{ thing, title, path, expires, notes }`: a link to one of the person's files, where it is. World
+never copies, moves, renames or changes the file; removing the link, or deleting the thing, leaves
+it. A path is absolute (`~/…` and `file://…` are made so, `checkPath`); the file needn't exist,
+and one that doesn't shows as missing. The title is the file's name unless given. A document has
+**expired** once its expiry date is before today.
+
+World's own files (the sandbox's sample documents, in its data folder) are kept as `world-data:`
+paths relative to the data folder, resolved with `dataDir()` when used (`filePath`) and shown as
+"World data/…": ToolBelt prepares a plugin's data in a transaction folder and moves it, so an
+absolute path into the data folder doesn't last. Only World adds such paths; a person's path is
+always absolute.
+
 A refused change throws `Invalid`, which the plugin turns into `InvalidInput` with the same
 words, so the person and agents read why.
 
@@ -101,6 +123,15 @@ archived things are left out; with it, only they show. The Kind filter counts ea
   with the date and who else was involved (the rest counted, on Happenings); clicking one shows it
   there (`open-happening`). The card's Log a happening opens New happening over this screen with
   the thing involved; its Save keeps the person with the thing.
+- **Documents** (the table's list `documents`): each link's title, path, its file's Finder icon
+  (`file:<path>`) and Expires, Expired or File missing. Each item offers Open and Show in Finder
+  (`external`: `/usr/bin/open`, with `-R` to reveal; a missing file is refused with where it was;
+  a sandboxed profile only says what it would open), Edit (a dialog over the link; a path left as
+  shown stays) and Remove. Add document opens the Add document dialog.
+- **Measurements** (list `measurements`): the latest value of up to four quantities as figures
+  (`stats`), then the 20 newest readings, each with Delete. Add measurement opens its dialog,
+  starting today. Changes to both lists are recorded on the thing's row (Measurement, Document).
+  A row's `stats` aren't shown beside a pane, and no drawer node draws a trend yet.
 
 **Arrangements** (`screen:arrangements`): the table `arrangements`, Arrangement (how it reads),
 Kind, Renews and Ends, grouped by kind in `ARRANGEMENT_TYPES` order, ended ones last under Ended.
@@ -124,7 +155,9 @@ newest first, grouped by month. Search matches what happened, who it involved an
 - New happening starts today.
 
 **Sandbox mode**: a sandboxed profile with only Me starts with `SAMPLE`, `SAMPLE_ARRANGEMENTS` and
-`SAMPLE_HAPPENINGS` (dated back from today), fictional, once.
+`SAMPLE_HAPPENINGS`, `SAMPLE_MEASUREMENTS` (dated back from today) and `SAMPLE_DOCUMENTS`, fictional,
+once. Sample documents with text are written into World's data folder (`Sample documents`); one
+without stays missing, to show that state.
 
 ## Agents
 
@@ -139,7 +172,9 @@ thing too. A vocabulary holds at most 500 entries (`DECLARED_LIMITS`), so the ma
 500 things. The New dialog's Name says that something to do about a thing is a task in
 OnTrack. Following a link between screens (`open-arrangement`, `open-party`, `open-happening`,
 `open-involved`) is the person's only.
-Deletes are `destructive` and always ask.
+Deletes are `destructive` and always ask; Open and Show in Finder are `external`. A thing's
+documents and measurements are lists (`agent.lists`): agents run an item's action with row and
+item.
 
 ## Tests
 
@@ -150,5 +185,6 @@ fake host: every render is checked against the declaration (`host.rejected`) and
 against the host's validators (`host.invalid`); it covers the three screens, their drawers, New
 dialogs and refusals, Log a happening from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
 Archive and its revert, deletes, links between screens, search and filters, the sandbox sample
-and hosts without `ui.history` or `ui.list-open`. `scripts/verify-package.ts` runs the built
+measurements and documents (opening through an injected opener, the sandbox's refusal to open, the
+sample's relative paths), and hosts without `ui.history` or `ui.list-open`. `scripts/verify-package.ts` runs the built
 archive as ToolBelt does, adds a thing through events and checks `world.sqlite` keeps it.

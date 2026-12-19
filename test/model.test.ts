@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkDate, World } from "../src/model";
+import { checkDate, checkPath, measured, parseNumber, World } from "../src/model";
 import { Invalid, Store } from "../src/store";
 
 let dir: string;
@@ -114,4 +114,36 @@ test("happenings are past facts, newest first, about things that exist", () => {
 	expect(gone.happenings.map((h) => h.things)).toEqual([[me], [me]]);
 	expect(w.deleteHappening(today.id)!.title).toBe("Vet visit");
 	expect(w.happenings()).toHaveLength(1);
+});
+
+test("measurements: numbers as people write them, units kept per quantity, past days only", () => {
+	expect(parseNumber("84,900")).toBe(84900);
+	expect(parseNumber(" 1 250.5 ")).toBe(1250.5);
+	expect(parseNumber("-3")).toBe(-3);
+	expect(() => parseNumber("12km")).toThrow("must be a number");
+	expect(() => parseNumber("")).toThrow(Invalid);
+	expect(measured({ value: 84900, unit: "km" })).toBe("84,900 km");
+	expect(measured({ value: 4.25, unit: "" })).toBe("4.25");
+	const car = w.addThing({ name: "Car", kind: "vehicle" }).id;
+	w.addMeasurement({ thing: car, quantity: "Odometer", value: 100, unit: "km", date: "2026-01-01" });
+	const next = w.addMeasurement({ thing: car, quantity: "  odometer ", value: 200 });
+	expect(next).toMatchObject({ quantity: "Odometer", unit: "km", date: "2026-12-19" });
+	expect(w.quantities(car)[0].readings.map((m) => m.value)).toEqual([100, 200]);
+	expect(() => w.addMeasurement({ thing: car, quantity: "Odometer", value: 1, date: "2026-12-20" })).toThrow("can't be after today");
+	expect(() => w.addMeasurement({ thing: 9999, quantity: "Odometer", value: 1 })).toThrow(Invalid);
+});
+
+test("documents are links: paths made absolute, titled by the file's name, expiry checked", () => {
+	expect(checkPath("~/Documents/a.pdf")).toMatch(/^\/.+\/Documents\/a\.pdf$/);
+	expect(checkPath("file:///tmp/a.pdf")).toBe("/tmp/a.pdf");
+	expect(() => checkPath("a.pdf")).toThrow("full path");
+	expect(() => checkPath("  ")).toThrow("Give the file's path.");
+	const car = w.addThing({ name: "Car", kind: "vehicle" }).id;
+	const d = w.addDocument({ thing: car, path: "/tmp/World test/Policy.pdf", expires: "2026-12-18" });
+	expect(d).toMatchObject({ title: "Policy.pdf", path: "/tmp/World test/Policy.pdf", expires: "2026-12-18" });
+	expect(w.expired(d)).toBe(true);
+	expect(() => w.addDocument({ thing: car, path: "/tmp/x", expires: "soon" })).toThrow("isn't a date");
+	const { after } = w.changeDocument(d.id, { title: "Car policy", expires: "" })!;
+	expect(w.expired(after)).toBe(false);
+	expect(w.documentsOf(car).map((x) => x.title)).toEqual(["Car policy"]);
 });

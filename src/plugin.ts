@@ -2,16 +2,21 @@
 // happened to them, with notes and a permanent record of every change (store.ts, model.ts). Screens are drawn in ui.ts;
 // everything they offer is declared in declared.ts. Every change is written before its event
 // returns, so there's never pending work.
-import { dataDir, InvalidInput, PERSON, type Context, type PluginDefinition, type RevertRecord } from "@toolbelt/sdk";
+import { dataDir, InvalidInput, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord } from "@toolbelt/sdk";
 import { join } from "node:path";
 import { ARRANGEMENTS, bindThings, HAPPENINGS, surface, THINGS, ui } from "./declared";
-import { arrangementTypeOf, isArrangementType, isKind, localDate, World, type ArrangementState } from "./model";
-import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_HAPPENINGS } from "./sample";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { arrangementTypeOf, isArrangementType, isKind, localDate, measured, World, type ArrangementState, type Document } from "./model";
+import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS } from "./sample";
 import { Invalid, Store } from "./store";
-import { arrangementDraft, arrangementsPage, happeningDraft, happeningsPage, thingDraft, thingsPage, type ArrangementDraft, type Draft } from "./ui";
+import { arrangementDraft, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, thingDraft, thingsPage, type ArrangementDraft, type Draft } from "./ui";
 
-/** Tests pass their own clock and database file. */
-export type Options = { now?: () => number; file?: string };
+/** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
+export type Opener = (path: string, reveal: boolean) => void;
+const openWithMac: Opener = (path, reveal) => void Bun.spawn(["/usr/bin/open", ...(reveal ? ["-R"] : []), path], { stdout: "ignore", stderr: "ignore" });
+
+/** Tests pass their own clock, database file and file opener. */
+export type Options = { now?: () => number; file?: string; open?: Opener };
 
 /** What an archive or unarchive's record puts back. */
 type ArchiveRevert = { archived: boolean };
@@ -43,8 +48,9 @@ function involvedOf(value: unknown): number[] {
 
 export function world(options: Options = {}): PluginDefinition {
 	const now = options.now ?? Date.now;
+	const open = options.open ?? openWithMac;
 	let model: World | undefined;
-	const w = () => (model ??= new World(new Store(options.file ?? join(dataDir(), "world.sqlite")), now));
+	const w = () => (model ??= new World(new Store(options.file ?? join(dataDir(), "world.sqlite")), now, dataDir));
 	/** The New dialogs' drafts, per surface and instance. */
 	const drafts = new Map<string, Draft>();
 	const key = (surface: string, instance: string) => `${surface}\n${instance}`;
@@ -68,6 +74,16 @@ export function world(options: Options = {}): PluginDefinition {
 		return h;
 	}
 
+	/** The document a list item names, on the row it's in. */
+	function documentOf(rowId: unknown, item: unknown): Document {
+		const d = w().document(idOf(item));
+		if (!d || String(d.thing) !== rowId) throw new InvalidInput("That document is no longer here.");
+		return d;
+	}
+
+	/** What a history record says about a document. */
+	const docWords = (d: Document) => `${d.title} (${w().shownPath(d)}${d.expires ? `, expires ${d.expires}` : ""})`.slice(0, 200);
+
 	function setArchived(id: number, archived: boolean, ctx: Context) {
 		const t = thingOf(String(id));
 		if (t.archived === archived) return { unchanged: true };
@@ -78,13 +94,13 @@ export function world(options: Options = {}): PluginDefinition {
 	}
 
 	/** Saves a New dialog's draft: adds the record, closes the dialog and, given a screen, selects the new row there. */
-	function save(k: string, instance: string, screen: string | null, ctx: Context, add: (d: Draft) => { id: number; title: string }) {
+	function save(k: string, instance: string, screen: string | null, ctx: Context, add: (d: Draft) => { id: number; title: string; record?: RecordChange }) {
 		const draft = drafts.get(k);
 		if (!draft) return false;
 		try {
 			const made = guard(() => add(draft));
 			drafts.delete(k);
-			ctx.recorded({ row: String(made.id), kind: "add" });
+			ctx.recorded(made.record ?? { row: String(made.id), kind: "add" });
 			ctx.toast(`Added ${made.title}`, "success");
 			if (instance === PERSON && screen) ctx.navigate(screen, { select: String(made.id) });
 			ctx.invalidate();
@@ -109,11 +125,17 @@ export function world(options: Options = {}): PluginDefinition {
 			if (field === "name" || field === "notes") drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined });
 			else if (field === "kind" && isKind(value)) drafts.set(k, { ...d, kind: value, error: undefined });
 			else return false;
-		} else {
+		} else if (d.dialog === "measurement-new") {
+			if (["quantity", "value", "unit", "date", "notes"].includes(field)) drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined });
+			else return false;
+		} else if (d.dialog === "document-new" || d.dialog === "document-edit") {
+			if (["path", "title", "expires", "notes"].includes(field)) drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined });
+			else return false;
+		} else if (d.dialog === "arrangement-new") {
 			if (field === "type" && isArrangementType(value)) drafts.set(k, { ...d, type: value, error: undefined });
 			else if ((ARRANGEMENT_FIELDS as readonly string[]).includes(field) && field !== "type") drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined } as ArrangementDraft);
 			else return false;
-		}
+		} else return false;
 		ctx.invalidate();
 	}
 
@@ -136,6 +158,15 @@ export function world(options: Options = {}): PluginDefinition {
 				for (const a of SAMPLE_ARRANGEMENTS) world.addArrangement({ ...a, a: id(a.a), b: id(a.b) });
 				const day = (ago: number) => localDate(now() - ago * 86_400_000);
 				for (const h of SAMPLE_HAPPENINGS) world.addHappening({ title: h.title, date: day(h.daysAgo), things: h.things.map(id), notes: h.notes ?? "" });
+				for (const m of SAMPLE_MEASUREMENTS) world.addMeasurement({ thing: id(m.thing), quantity: m.quantity, value: m.value, unit: m.unit, date: day(m.daysAgo) });
+				// Sample files live in World's own data folder: the person's files are never touched.
+				const folder = join(dataDir(), "Sample documents");
+				mkdirSync(folder, { recursive: true });
+				for (const d of SAMPLE_DOCUMENTS) {
+					const path = join(folder, d.file);
+					if (d.text !== undefined && !existsSync(path)) writeFileSync(path, d.text);
+					world.addDocument({ thing: id(d.thing), path: join("Sample documents", d.file), title: d.title, expires: d.expires ?? "" }, { inData: true });
+				}
 			}
 		},
 		prepare: () => ({ ready: true }),
@@ -170,6 +201,20 @@ export function world(options: Options = {}): PluginDefinition {
 					drafts.set(k, happeningDraft(localDate(now()), [thingOf(payload?.rowId).id]));
 					ctx.invalidate();
 					return;
+				case "add-measurement":
+					drafts.set(k, measurementDraft(thingOf(payload?.rowId).id, localDate(now())));
+					ctx.invalidate();
+					return;
+				case "add-document":
+					drafts.set(k, documentDraft(thingOf(payload?.rowId).id));
+					ctx.invalidate();
+					return;
+				case "edit-document": {
+					const d = documentOf(payload?.rowId, payload?.item);
+					drafts.set(k, documentDraft(d.thing, d, w().shownPath(d)));
+					ctx.invalidate();
+					return;
+				}
 				case "dialog-close":
 					drafts.delete(k);
 					ctx.invalidate();
@@ -196,6 +241,68 @@ export function world(options: Options = {}): PluginDefinition {
 						const h = w().addHappening({ title: d.title, date: d.date, things: d.things, notes: d.notes });
 						return { id: h.id, title: h.title };
 					});
+				case "save-measurement":
+					if (drafts.get(k)?.dialog !== "measurement-new") return false;
+					return save(k, instance, null, ctx, (d) => {
+						if (d.dialog !== "measurement-new") throw new Error("unreachable");
+						const m = w().addMeasurement({ thing: d.thing, quantity: d.quantity, value: d.value, unit: d.unit, date: d.date, notes: d.notes });
+						return { id: m.id, title: `${m.quantity}: ${measured(m)}`, record: { row: String(m.thing), field: "Measurement", to: `${m.quantity}: ${measured(m)} on ${m.date}` } };
+					});
+				case "save-document":
+					if (drafts.get(k)?.dialog !== "document-new") return false;
+					return save(k, instance, null, ctx, (d) => {
+						if (d.dialog !== "document-new") throw new Error("unreachable");
+						const doc = w().addDocument({ thing: d.thing, path: d.path, title: d.title, expires: d.expires, notes: d.notes });
+						return { id: doc.id, title: doc.title, record: { row: String(doc.thing), field: "Document", to: docWords(doc) } };
+					});
+				case "save-document-edit": {
+					const draft = drafts.get(k);
+					if (draft?.dialog !== "document-edit") return false;
+					try {
+						const doc = w().document(draft.doc!);
+						if (!doc) throw new InvalidInput("That document is no longer here.");
+						// A path left as shown stays as it is (World's own sample files are shown, not kept, that way).
+						const path = draft.path.trim() === w().shownPath(doc) ? {} : { path: draft.path };
+						const changed = guard(() => w().changeDocument(doc.id, { ...path, title: draft.title, expires: draft.expires, notes: draft.notes }));
+						if (!changed) throw new InvalidInput("That document is no longer here.");
+						drafts.delete(k);
+						if (changed.before !== changed.after) ctx.recorded({ row: String(draft.thing), field: "Document", from: docWords(changed.before), to: docWords(changed.after) });
+						ctx.invalidate();
+						return changed.before === changed.after ? { unchanged: true } : undefined;
+					} catch (e) {
+						if (e instanceof InvalidInput) {
+							drafts.set(k, { ...draft, error: e.message });
+							ctx.invalidate();
+						}
+						throw e;
+					}
+				}
+				case "delete-measurement": {
+					const m = w().measurement(idOf(payload?.item));
+					if (!m || String(m.thing) !== payload?.rowId) throw new InvalidInput("That measurement is no longer here.");
+					w().deleteMeasurement(m.id);
+					ctx.recorded({ row: String(m.thing), field: "Measurement", from: `${m.quantity}: ${measured(m)} on ${m.date}`, to: "—" });
+					ctx.invalidate();
+					return;
+				}
+				case "remove-document": {
+					const d = documentOf(payload?.rowId, payload?.item);
+					w().deleteDocument(d.id);
+					ctx.recorded({ row: String(d.thing), field: "Document", from: docWords(d), to: "—" });
+					ctx.toast(`Removed the link to ${d.title}`);
+					ctx.invalidate();
+					return;
+				}
+				case "open-document":
+				case "reveal-document": {
+					const d = documentOf(payload?.rowId, payload?.item);
+					const file = w().filePath(d);
+					if (!existsSync(file)) throw new InvalidInput(`${d.title} isn't at ${w().shownPath(d)} any more. Edit the link to where it is now.`);
+					// A sandboxed profile never opens the person's apps.
+					if (ctx.sandbox) ctx.toast(`Sandbox: World would ${name === "open-document" ? "open" : "show in Finder"} ${w().shownPath(d)}`);
+					else open(file, name === "reveal-document");
+					return;
+				}
 				case "archive":
 					return setArchived(thingOf(payload?.rowId).id, true, ctx);
 				case "unarchive":
@@ -245,7 +352,7 @@ export function world(options: Options = {}): PluginDefinition {
 				}
 				case "field": {
 					const { form, field, value, rowId } = payload ?? {};
-					if (form === "thing-draft" || form === "arrangement-draft" || form === "happening-draft") return draftField(k, field, value, ctx);
+					if (typeof form === "string" && form.endsWith("-draft")) return draftField(k, field, value, ctx);
 					if (form === "thing") {
 						const t = thingOf(rowId);
 						if (field !== "name" && field !== "kind" && field !== "notes") return false;

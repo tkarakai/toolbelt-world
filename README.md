@@ -31,12 +31,18 @@ there, and an arrangement's parties take you back.
 what it involved and notes (mileage, cost, who did it). Only the past: something to do later is a
 task in OnTrack. A thing's drawer shows what happened to it, newest first, with Log a happening.
 
+**Measurements and documents** live in a thing's drawer. A measurement is a reading on a day (the
+car's odometer, the cat's weight): the drawer shows the latest of each and every reading. A
+document is a link to one of your files where it is (a policy, a manual, a receipt), with when it
+expires: World opens it or shows it in Finder, says when it's missing, and never copies, moves or
+changes it.
+
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
   change asks you first.
 
 Your data stays on your Mac, in World's data folder. World never touches your files.
 
-Work in progress: measurements and documents come next, then links to OnTrack's tasks.
+Work in progress: links to OnTrack's tasks come next.
 
 ## Development
 
@@ -51,5 +57,5 @@ bun run package && bun scripts/verify-package.ts
 
 Try a build in ToolBelt's plugin development mode with a sandboxed profile
 ([docs](https://github.com/tkarakai/toolbelt/blob/main/docs/plugin-development.md)): a sandboxed
-profile starts with fictional people, things, arrangements and happenings. How it works:
+profile starts with fictional data, including sample documents in World's own data folder. How it works:
 [docs/architecture.md](docs/architecture.md). Releases: [docs/releases.md](docs/releases.md).
