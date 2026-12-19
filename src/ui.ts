@@ -3,7 +3,8 @@
 // to it), Arrangements and Happenings, each with its New dialog.
 import type { Context, Node, Row, View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
-import { ARCHIVED, ARRANGEMENTS, HAPPENINGS, THINGS, thingFacts, ui } from "./declared";
+import { ARCHIVED, arrangementFacts, ARRANGEMENTS, HAPPENINGS, THINGS, thingFacts, ui } from "./declared";
+import type { Task } from "./services";
 import { ARRANGEMENT_TYPES, arrangementTypeOf, dateWords, fileName, KINDS, kindOf, measured, monthWords, type Arrangement, type Document, type ArrangementState, type Happening, type HappeningState, type Kind, type Thing, type World } from "./model";
 
 /** A New dialog's draft, per instance, until Save or Cancel. */
@@ -13,7 +14,13 @@ export type HappeningDraft = { dialog: "happening-new"; error?: string } & Happe
 export type MeasurementDraft = { dialog: "measurement-new"; thing: number; quantity: string; value: string; unit: string; date: string; notes: string; error?: string };
 /** Add document's draft, or Edit document's (with the document's id). */
 export type DocumentDraft = { dialog: "document-new" | "document-edit"; thing: number; doc?: number; path: string; title: string; expires: string; notes: string; error?: string };
-export type Draft = ThingDraft | ArrangementDraft | HappeningDraft | MeasurementDraft | DocumentDraft;
+/** Make a task's draft, until Save makes it in OnTrack. */
+export type TaskDraft = { dialog: "task-new"; title: string; due: string; about: number[]; notes: string; error?: string };
+export type Draft = ThingDraft | ArrangementDraft | HappeningDraft | MeasurementDraft | DocumentDraft | TaskDraft;
+
+/** What a screen knows of OnTrack's tasks: whether they can be used, why not, and the last answer. */
+export type TasksView = { available: boolean; reason?: string; answer?: { tasks: Task[] } | { error: string } };
+export const NO_TASKS: TasksView = { available: false };
 export const thingDraft = (): ThingDraft => ({ dialog: "thing-new", name: "", kind: "person", notes: "" });
 export const arrangementDraft = (self: number): ArrangementDraft => ({ dialog: "arrangement-new", type: "ownership", a: String(self), b: "", name: "", starts: "", renews: "", ends: "", notes: "" });
 
@@ -22,6 +29,8 @@ export const happeningDraft = (today: string, things: number[] = []): HappeningD
 export const measurementDraft = (thing: number, today: string): MeasurementDraft => ({ dialog: "measurement-new", thing, quantity: "", value: "", unit: "", date: today, notes: "" });
 export const documentDraft = (thing: number, d?: Document, shown = ""): DocumentDraft =>
 	d ? { dialog: "document-edit", thing, doc: d.id, path: shown, title: d.title, expires: d.expires, notes: d.notes } : { dialog: "document-new", thing, path: "", title: "", expires: "", notes: "" };
+
+export const taskDraft = (about: number[], title = "", due = ""): TaskDraft => ({ dialog: "task-new", title, due, about, notes: "" });
 
 /** How many measurements a thing's drawer lists, and how many quantities its figures show. */
 export const MEASUREMENTS_SHOWN = 20;
@@ -151,13 +160,36 @@ const latest = (w: World, t: Thing) =>
 		.slice(0, STATS_SHOWN)
 		.map((q) => ({ label: q.quantity, value: measured(q.latest), hint: dateWords(q.latest.date) }));
 
-function thingRow(w: World, t: Thing, labels: Map<number, string>, ctx: Context): Row {
+/**
+ * The tasks in OnTrack about some of World's things, with an action to make one. Nothing when
+ * OnTrack's tasks can't be used, unless the person could allow them: then why not.
+ */
+function tasksCard(view: TasksView, about: number[], action: ReturnType<typeof ui.action> | undefined, empty: string): Node[] {
+	if (!view.available) return view.reason ? [{ type: "card", title: "Tasks", children: [{ type: "text", text: view.reason, tone: "muted" }] }] : [];
+	const mine = view.answer && "tasks" in view.answer ? view.answer.tasks.filter((t) => t.subjects.some((s) => about.includes(Number(s)))) : [];
+	const children: Node[] =
+		view.answer && "error" in view.answer
+			? [{ type: "text", text: view.answer.error, tone: "muted" }]
+			: !mine.length
+				? [{ type: "text", text: view.answer ? empty : "Asking OnTrack…", tone: "muted" }]
+				: [
+						{
+							type: "list",
+							id: "tasks",
+							items: mine.map((t) => ({ id: t.id, title: `#${t.number} ${t.title}`, subtitle: t.stateLabel, icon: t.done ? "circle-check" : "circle", ...(t.due && { meta: `Due ${dateWords(t.due.slice(0, 10))}` }) })),
+						},
+					];
+	return [{ type: "card", title: "Tasks", ...(action && { actions: [action] }), children }];
+}
+
+function thingRow(w: World, t: Thing, labels: Map<number, string>, ctx: Context, tasks: TasksView): Row {
 	const kind = kindOf(t.kind);
 	const self = w.isSelf(t);
+	const facts = thingFacts(t, self, tasks.available);
 	return ui.row("things", {
 		id: String(t.id),
 		group: [{ id: kind.value, label: kind.group, icon: kind.icon }],
-		facts: thingFacts(t, self),
+		facts,
 		cells: {
 			name: { text: t.name, icon: kind.icon, ...(self && { suffix: { text: "You" } }) },
 			kind: kind.label,
@@ -166,10 +198,11 @@ function thingRow(w: World, t: Thing, labels: Map<number, string>, ctx: Context)
 		pane: [
 			ui.form("thing", {
 				appearance: "inline",
-				facts: thingFacts(t, self),
+				facts,
 				values: { name: t.name, kind: t.kind, notes: t.notes },
 				fields: { name: { heading: true, placeholder: "Name" }, notes: { markdown: true, placeholder: "What to remember about it" } },
 			}),
+			...tasksCard(tasks, [t.id], ui.action("make-task"), "No open tasks about it."),
 			...arrangementsCard(w, t, labels, ctx),
 			documentsCard(w, t),
 			measurementsCard(w, t),
@@ -195,7 +228,7 @@ function thingDialog(d: ThingDraft) {
 	});
 }
 
-export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | undefined): Node {
+export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS): Node {
 	const all = w.things();
 	const self = w.selfId();
 	const labels = w.labels(all);
@@ -219,7 +252,7 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 					{ key: "updated", title: "Updated", width: 120, optional: true },
 				],
 				actions: ui.rowActions("things"),
-				rows: shown.map((t) => thingRow(w, t, labels, ctx)),
+				rows: shown.map((t) => thingRow(w, t, labels, ctx, tasks)),
 				empty: filtered ? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" } : { title: "Nothing archived", icon: "archive" },
 			},
 		],
@@ -227,7 +260,21 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 		...(draft?.dialog === "happening-new" && { dialog: happeningDialog(draft) }),
 		...(draft?.dialog === "measurement-new" && { dialog: measurementDialog(draft) }),
 		...((draft?.dialog === "document-new" || draft?.dialog === "document-edit") && { dialog: documentDialog(draft) }),
+		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft) }),
 	};
+}
+
+function taskDialog(d: TaskDraft) {
+	return ui.dialog("task-new", {
+		submit: { label: "Make it" },
+		children: [
+			...errorText(d.error),
+			ui.form("task-draft", {
+				values: { title: d.title, due: d.due, about: d.about.map((id) => ({ key: String(id) })), notes: d.notes },
+				fields: { title: { placeholder: "Renew the car insurance", autofocus: true }, notes: { markdown: true } },
+			}),
+		],
+	});
 }
 
 function measurementDialog(d: MeasurementDraft) {
@@ -267,13 +314,22 @@ const partyFields = (type: Arrangement["type"]) => {
 	return { a: { label: kind.a, placeholder: "Choose…" }, b: { label: kind.b, placeholder: "Choose…" } };
 };
 
-function arrangementRow(w: World, a: Arrangement, labels: Map<number, string>, ctx: Context): Row {
+/** Who a renewal task is about: an arrangement's parties other than Me, or Me when that's all. */
+export const renewalAbout = (w: World, a: Pick<Arrangement, "a" | "b">) => {
+	const parties = [a.a, a.b].filter((id): id is number => id !== null);
+	const others = parties.filter((id) => id !== w.selfId());
+	return others.length ? others : parties;
+};
+
+function arrangementRow(w: World, a: Arrangement, labels: Map<number, string>, ctx: Context, tasks: TasksView): Row {
 	const kind = arrangementTypeOf(a.type);
+	const facts = arrangementFacts(a, tasks.available);
 	const ended = w.ended(a);
 	const parties = ([a.a, a.b] as const).flatMap((id, i) => (id === null ? [] : [{ id: String(id), title: labels.get(id) ?? "—", subtitle: i === 0 ? kind.a : kind.b, icon: kindOf(w.thing(id)!.kind).icon }]));
 	return ui.row("arrangements", {
 		id: String(a.id),
 		group: [ended ? ENDED : { id: kind.value, label: kind.label, icon: kind.icon }],
+		facts,
 		cells: {
 			title: { text: w.title(a, labels), icon: kind.icon, ...(ended && { tone: "muted" as const }) },
 			kind: kind.label,
@@ -283,9 +339,11 @@ function arrangementRow(w: World, a: Arrangement, labels: Map<number, string>, c
 		pane: [
 			ui.form("arrangement", {
 				appearance: "inline",
+				facts,
 				values: { type: a.type, a: a.a === null ? "" : String(a.a), b: a.b === null ? "" : String(a.b), name: a.name, starts: a.starts, renews: a.renews, ends: a.ends, notes: a.notes },
 				fields: { ...partyFields(a.type), name: { heading: true, placeholder: w.title({ ...a, name: "" }, labels) }, notes: { markdown: true, placeholder: "Policy number, terms, who to call" } },
 			}),
+			...tasksCard(tasks, renewalAbout(w, a), facts.dated ? ui.action("make-renewal-task") : undefined, facts.dated ? "No open tasks about its parties." : "No open tasks about its parties. Give it a renewal or end date to make a renewal task."),
 			...(parties.length ? [{ type: "card", title: "Parties", children: [{ type: "list", id: "parties", items: parties, ...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-party") }) }] } satisfies Node] : []),
 			...history(ctx, a.id, a.created),
 		],
@@ -311,7 +369,7 @@ const arrangementMatches = (w: World, a: Arrangement, labels: Map<number, string
 	return words(search).every((x) => text.includes(x));
 };
 
-export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draft | undefined): Node {
+export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS): Node {
 	const labels = w.labels();
 	const all = w.arrangements();
 	const types = view.filters.type ?? [];
@@ -337,13 +395,14 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 					{ key: "ends", title: "Ends", width: 120, optional: true },
 				],
 				actions: ui.rowActions("arrangements"),
-				rows: shown.map((a) => arrangementRow(w, a, labels, ctx)),
+				rows: shown.map((a) => arrangementRow(w, a, labels, ctx, tasks)),
 				empty: filtered
 					? { title: "Nothing matches", description: "Try other words, or clear the filter.", icon: "search" }
 					: { title: "No arrangements yet", description: "Who insures, owns, employs or cares for what: your car insurance, your doctor, your lease.", icon: "link" },
 			},
 		],
 		...(draft?.dialog === "arrangement-new" && { dialog: arrangementDialog(draft) }),
+		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft) }),
 	};
 }
 

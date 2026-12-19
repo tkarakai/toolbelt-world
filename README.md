@@ -37,12 +37,35 @@ document is a link to one of your files where it is (a policy, a manual, a recei
 expires: World opens it or shows it in Finder, says when it's missing, and never copies, moves or
 changes it.
 
+- **OnTrack's tasks**: with OnTrack installed and World allowed to use its tasks (Settings →
+  Plugins → Services), a thing's drawer lists the open tasks about it and offers Make a task, and
+  an arrangement with a renewal or end date offers Make a renewal task, due then. A change in
+  OnTrack shows when you open World, and within 30 seconds while it's open. World keeps no
+  tasks and reminds of nothing itself: OnTrack does. OnTrack, allowed to use World's people and
+  things, can say what a task is about and record what happened.
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
   change asks you first.
 
 Your data stays on your Mac, in World's data folder. World never touches your files.
 
-Work in progress: links to OnTrack's tasks come next.
+## For plugin authors
+
+World provides `subjects`, the person's people, things and places, so a plugin can say what
+something is about and record what happened. Declare it in `toolbelt.json` and call it through
+ToolBelt:
+
+```json
+"services": { "uses": [{ "id": "subjects", "api": "1.0", "purpose": "Say which of your people and things a task is about." }] }
+```
+
+```ts
+const { subjects } = await ctx.services.call("subjects", "list", { query: "car" });
+await ctx.services.call("subjects", "recordHappening", { title: "Oil change", subjects: [subjects[0].id] });
+```
+
+World uses `tasks` (API 1.0), which OnTrack provides. The methods, their limits and answers of
+both are in [docs/architecture.md](docs/architecture.md#services). Check `ctx.services.state` and
+keep a fallback: the person decides whether a provider is there.
 
 ## Development
 

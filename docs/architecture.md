@@ -13,6 +13,7 @@ data, on one Mac: there are no accounts and no sharing.
 | `src/ui.ts` | How the screens look: tables, drawers, dialogs; search and filters. |
 | `src/model.ts` | What World keeps and its rules: things, Me, arrangements, happenings, measurements, documents, labels, dates. |
 | `src/store.ts` | The SQLite database: records and their revisions. |
+| `src/services.ts` | The `subjects` service World provides, and its use of OnTrack's `tasks`. |
 | `src/sample.ts` | The fictional data a sandboxed profile starts with. |
 
 ## Data
@@ -159,6 +160,54 @@ newest first, grouped by month. Search matches what happened, who it involved an
 once. Sample documents with text are written into World's data folder (`Sample documents`); one
 without stays missing, to show that state.
 
+## Services
+
+The contracts are public and versioned: a new major `api` for anything that breaks callers, a new
+minor for additions. Both need capability `services` (optional: without it, World works alone).
+
+### `subjects` (World provides, API 1.0.0)
+
+A subject is one of World's things: `{ id, name, label, kind, kindLabel, archived, self }`. `id`
+is World's id as text and stays when the person renames it; `label` is the name as World's choices
+show it, unique (`labels`); `kind` is one of `KINDS`; `self` marks Me, the person. Every caller
+sees the same subjects: they are the person's, not the caller's.
+
+| Method | Params | Answer |
+| --- | --- | --- |
+| `list` | `{ query?, limit?, archived? }`: `query` matches every word in a name, kind or notes; `limit` 1–500 (200); archived ones only with `archived: true` | `{ subjects, total }`, in People & things' order; `total` counts all that matched |
+| `get` | `{ ids: [...] }`, at most 500 | `{ subjects }`, each with `dates`: `[{ what, date }]`, its arrangements' renewals and ends and its documents' expiries from today on, soonest first; ids World doesn't have are left out |
+| `recordHappening` | `{ title, date?, subjects?, notes? }`: as New happening takes them, `date` today or earlier (today) | `{ id }` of the happening |
+
+Params World would refuse (a bad id, a future date, an empty title) answer `invalid` with words
+people can read. `forget` deletes nothing: a happening a caller recorded is the person's.
+
+### `tasks` (World uses, API 1.0)
+
+OnTrack provides it. Its subjects are World's ids, kept apart from other callers' by the caller's
+plugin id.
+
+| Method | Params | Answer |
+| --- | --- | --- |
+| `about` | `{ subjects?, open? }`: World's ids (all of World's when left out); `open` (true) leaves settled and archived tasks out | `{ tasks: [{ id, number, title, state, stateLabel, done, due, subjects }] }` |
+| `create` | `{ title, subjects, due?, notes? }`: `due` `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, `notes` the description | `{ id, number }` of the new task |
+
+World asks `about` when People & things or Arrangements draw (`Tasks.current`), waits at most
+`TASKS_WAIT_MS` (1.5 s) and keeps the answer `TASKS_FRESH_MS` (2 s), so a burst of renders asks
+once; a slower answer draws the screen again when it comes. A failed call shows why in the drawer
+instead of the tasks. A change of the service's state (`onServiceState`) drops the answer.
+OnTrack doesn't say when its tasks change, so World learns of it by asking: with `in-view`, when
+one of its screens comes into view (`onInView`) and every `TASKS_POLL_MS` (30 s) while one stays
+there (`Tasks.check`), drawing again only when the answer differs. Out of view it doesn't ask. While
+`tasks` is available, a thing's and an arrangement's facts say so (`tasks`), and their drawers
+show **Tasks**: the open tasks about the thing, or about the arrangement's parties but Me
+(`renewalAbout`), as `#42 Renew the car insurance` with the state and due date. While World isn't
+allowed yet, the card says ToolBelt's reason; without OnTrack, or on older hosts, there is no card.
+Make a task (things) and Make a renewal task (arrangements with a renewal or end date: titled
+"Renew …", due then) open the Make a task dialog (`task-draft`: Task, Due, About, Notes); its Save
+(`save-task`, `external`) calls `create`, and OnTrack's refusal shows in the dialog. World records
+nothing: the task is OnTrack's. ToolBelt can't yet show another plugin's screen, so a task isn't a
+link.
+
 ## Agents
 
 The manifest declares `agent.access: "act"`. `declared.ts` is the map agents read and the
@@ -180,7 +229,9 @@ item.
 
 `test/store.test.ts`: revisions and both times, unchanged changes, records by type, deletion and
 ids, stable JSON, the schema check. `test/model.test.ts`: Me, checks, labels, how arrangements
-read, their checks, ended, deleting a party; happenings' checks, order and deleting a thing. `test/plugin.test.ts` runs the plugin on the SDK's
+read, their checks, ended, deleting a party; happenings' checks, order and deleting a thing. `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
+refusals, Make a task and Make a renewal task, a failed and a slow provider, not allowed, absent,
+and an older host. `test/plugin.test.ts` runs the plugin on the SDK's
 fake host: every render is checked against the declaration (`host.rejected`) and every message
 against the host's validators (`host.invalid`); it covers the three screens, their drawers, New
 dialogs and refusals, Log a happening from a thing, an agent's dialog apart from the person's, drawer edits as revisions,

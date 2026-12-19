@@ -9,14 +9,15 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { arrangementTypeOf, isArrangementType, isKind, localDate, measured, World, type ArrangementState, type Document } from "./model";
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS } from "./sample";
 import { Invalid, Store } from "./store";
-import { arrangementDraft, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, thingDraft, thingsPage, type ArrangementDraft, type Draft } from "./ui";
+import { subjectsService, Tasks, TASKS_POLL_MS } from "./services";
+import { arrangementDraft, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, renewalAbout, taskDraft, thingDraft, thingsPage, type ArrangementDraft, type Draft, type TasksView } from "./ui";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
 export type Opener = (path: string, reveal: boolean) => void;
 const openWithMac: Opener = (path, reveal) => void Bun.spawn(["/usr/bin/open", ...(reveal ? ["-R"] : []), path], { stdout: "ignore", stderr: "ignore" });
 
-/** Tests pass their own clock, database file and file opener. */
-export type Options = { now?: () => number; file?: string; open?: Opener };
+/** Tests pass their own clock, database file, file opener and how often to ask OnTrack again. */
+export type Options = { now?: () => number; file?: string; open?: Opener; pollMs?: number };
 
 /** What an archive or unarchive's record puts back. */
 type ArchiveRevert = { archived: boolean };
@@ -51,6 +52,28 @@ export function world(options: Options = {}): PluginDefinition {
 	const open = options.open ?? openWithMac;
 	let model: World | undefined;
 	const w = () => (model ??= new World(new Store(options.file ?? join(dataDir(), "world.sqlite")), now, dataDir));
+	/** The context of the running plugin, to draw its screens again when OnTrack's tasks come. */
+	let live: Context | undefined;
+	const tasks = new Tasks(now, () => live?.invalidate());
+	/** Asks OnTrack again while one of World's screens is in view (`in-view`). */
+	let polling: ReturnType<typeof setInterval> | undefined;
+	function watchTasks(ctx: Context, inView: boolean) {
+		if (!inView) {
+			clearInterval(polling);
+			polling = undefined;
+			return;
+		}
+		if (polling) return;
+		void tasks.check(ctx);
+		polling = setInterval(() => void tasks.check(ctx), options.pollMs ?? TASKS_POLL_MS);
+	}
+	/** What a screen shows of OnTrack's tasks. */
+	async function tasksView(ctx: Context): Promise<TasksView> {
+		const status = Tasks.status(ctx);
+		if (!status.available) return { available: false, ...(status.reason && { reason: status.reason }) };
+		const answer = await tasks.current(ctx);
+		return { available: true, ...(answer && { answer }) };
+	}
 	/** The New dialogs' drafts, per surface and instance. */
 	const drafts = new Map<string, Draft>();
 	const key = (surface: string, instance: string) => `${surface}\n${instance}`;
@@ -114,6 +137,26 @@ export function world(options: Options = {}): PluginDefinition {
 		}
 	}
 
+	/** Make a task's Save: makes the task in OnTrack; a refusal shows in the dialog. */
+	async function saveTask(k: string, ctx: Context) {
+		const d = drafts.get(k);
+		if (d?.dialog !== "task-new") return false;
+		try {
+			const title = d.title.replace(/\s+/g, " ").trim();
+			if (!title) throw new InvalidInput("Say what the task is.");
+			const made = await tasks.create(ctx, { title, subjects: d.about, due: d.due, notes: d.notes });
+			drafts.delete(k);
+			ctx.toast(made.number ? `Made #${made.number} ${made.title} in OnTrack` : `Made ${made.title} in OnTrack`, "success");
+			ctx.invalidate();
+		} catch (e) {
+			if (e instanceof InvalidInput && drafts.get(k) === d) {
+				drafts.set(k, { ...d, error: e.message });
+				ctx.invalidate();
+			}
+			throw e;
+		}
+	}
+
 	function draftField(k: string, field: string, value: unknown, ctx: Context) {
 		const d = drafts.get(k);
 		if (!d) return false;
@@ -131,6 +174,10 @@ export function world(options: Options = {}): PluginDefinition {
 		} else if (d.dialog === "document-new" || d.dialog === "document-edit") {
 			if (["path", "title", "expires", "notes"].includes(field)) drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined });
 			else return false;
+		} else if (d.dialog === "task-new") {
+			if (field === "title" || field === "due" || field === "notes") drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined });
+			else if (field === "about") drafts.set(k, { ...d, about: involvedOf(value), error: undefined });
+			else return false;
 		} else if (d.dialog === "arrangement-new") {
 			if (field === "type" && isArrangementType(value)) drafts.set(k, { ...d, type: value, error: undefined });
 			else if ((ARRANGEMENT_FIELDS as readonly string[]).includes(field) && field !== "type") drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined } as ArrangementDraft);
@@ -141,12 +188,22 @@ export function world(options: Options = {}): PluginDefinition {
 
 	return {
 		declared: ui,
+		services: { subjects: subjectsService(w) },
+		onServiceState(service, _status, ctx) {
+			if (service !== "tasks") return;
+			tasks.stale();
+			ctx.invalidate();
+		},
+		onInView(inView, ctx) {
+			watchTasks(ctx, inView?.plugin === "world");
+		},
 		views: {
 			[surface(THINGS)]: { search: true, filters: { kind: [], archived: [] } },
 			[surface(ARRANGEMENTS)]: { search: true, filters: { type: [] } },
 			[surface(HAPPENINGS)]: { search: true },
 		},
 		start(ctx) {
+			live = ctx;
 			const world = w();
 			// The `things` vocabulary: every thing, by the name choices show for it.
 			bindThings(() => [...world.labels()].map(([id, label]) => ({ id: String(id), label })));
@@ -171,12 +228,14 @@ export function world(options: Options = {}): PluginDefinition {
 		},
 		prepare: () => ({ ready: true }),
 		stop() {
+			clearInterval(polling);
+			polling = undefined;
 			model?.store.close();
 			model = undefined;
 		},
 		render: {
-			[surface(THINGS)]: (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance))),
-			[surface(ARRANGEMENTS)]: (ctx, view) => arrangementsPage(w(), view, ctx, drafts.get(key(surface(ARRANGEMENTS), view.instance))),
+			[surface(THINGS)]: async (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), await tasksView(ctx)),
+			[surface(ARRANGEMENTS)]: async (ctx, view) => arrangementsPage(w(), view, ctx, drafts.get(key(surface(ARRANGEMENTS), view.instance)), await tasksView(ctx)),
 			[surface(HAPPENINGS)]: (ctx, view) => happeningsPage(w(), view, ctx, drafts.get(key(surface(HAPPENINGS), view.instance))),
 		},
 		onClose(s, _ctx, { instance }) {
@@ -215,6 +274,18 @@ export function world(options: Options = {}): PluginDefinition {
 					ctx.invalidate();
 					return;
 				}
+				case "make-task":
+					drafts.set(k, taskDraft([thingOf(payload?.rowId).id]));
+					ctx.invalidate();
+					return;
+				case "make-renewal-task": {
+					const a = arrangementOf(payload?.rowId);
+					drafts.set(k, taskDraft(renewalAbout(w(), a), `Renew ${w().title(a)}`, a.renews || a.ends));
+					ctx.invalidate();
+					return;
+				}
+				case "save-task":
+					return saveTask(k, ctx);
 				case "dialog-close":
 					drafts.delete(k);
 					ctx.invalidate();
