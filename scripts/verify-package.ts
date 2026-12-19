@@ -1,6 +1,7 @@
 // Runs the built archive the way Toolbelt does: extracted into a temporary folder with no source
-// checkout or node_modules and a fresh data directory. Its screen renders empty; New and Save add
-// a thing, which the next render shows and world.sqlite keeps; then a clean prepare and shutdown.
+// checkout or node_modules and a fresh data directory. Its screen renders with Me only; New and
+// Save add a thing, which the next render shows and world.sqlite keeps; then a clean prepare and
+// shutdown.
 import { $ } from "bun";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -40,7 +41,7 @@ try {
 				send({ type: "open", surface: "screen:things", instance: "person" });
 			}
 			if (msg.type === "render" && step === "render") {
-				if (msg.tree.children[0].empty?.title !== "No people or things yet") throw Error("Expected an empty People & things screen");
+				if (msg.tree.children[0].rows?.map((r: any) => r.cells.name.text).join() !== "Me") throw Error("Expected People & things to hold Me only");
 				step = "new";
 				event("new", "new-thing", {});
 			}
@@ -56,8 +57,8 @@ try {
 				step = "save";
 				event("save", "save", { dialog: "thing-new" });
 			}
-			if (msg.type === "render" && step === "save" && msg.tree.children[0].rows?.length === 1) {
-				if (msg.tree.children[0].rows[0].cells.name.text !== "Blue hatchback") throw Error("Expected the new thing on the screen");
+			if (msg.type === "render" && msg.surface === "screen:things" && step === "save" && msg.tree.children[0].rows?.length === 2) {
+				if (!msg.tree.children[0].rows.some((r: any) => r.cells.name.text === "Blue hatchback")) throw Error("Expected the new thing on the screen");
 				step = "prepare";
 				send({ type: "prepare", requestId: "verify", reason: "upgrade" });
 			}
@@ -71,9 +72,9 @@ try {
 	}
 	if ((await proc.exited) !== 0 || step !== "done") throw Error(`Package contract failed at ${step}`);
 	const db = new Database(join(data, "world.sqlite"), { readonly: true });
-	const kept = db.query<{ name: string; kind: string }, []>("select name, kind from thing_rev").all();
+	const kept = db.query<{ state: string }, []>("select v.state from record r join revision v on v.record = r.id where r.type = 'thing'").all().map((r) => JSON.parse(r.state));
 	db.close();
-	if (kept.length !== 1 || kept[0]!.name !== "Blue hatchback" || kept[0]!.kind !== "vehicle") throw Error(`Expected world.sqlite to keep the new thing, got ${JSON.stringify(kept)}`);
+	if (!kept.some((t) => t.name === "Blue hatchback" && t.kind === "vehicle")) throw Error(`Expected world.sqlite to keep the new thing, got ${JSON.stringify(kept)}`);
 	console.log("Clean package: screen, adding a thing, its revision in world.sqlite, prepare and shutdown pass.");
 } finally {
 	rmSync(root, { recursive: true, force: true });
