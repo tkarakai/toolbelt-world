@@ -238,7 +238,7 @@ const latest = (w: World, t: Thing) =>
  * The tasks in OnTrack about some of World's things, with an action to make one. Nothing when
  * OnTrack's tasks can't be used, unless the person could allow them: then why not.
  */
-function tasksCard(view: TasksView, about: number[], actions: ReturnType<typeof ui.action>[], empty: string): Node[] {
+function tasksCard(view: TasksView, about: number[], actions: ReturnType<typeof ui.action>[], empty: string, ctx: Context): Node[] {
 	if (!view.available) return view.reason ? [{ type: "card", title: "Tasks", children: [{ type: "text", text: view.reason, tone: "muted" }] }] : [];
 	const mine = view.answer && "tasks" in view.answer ? view.answer.tasks.filter((t) => t.subjects.some((s) => about.includes(Number(s)))) : [];
 	const children: Node[] =
@@ -251,6 +251,8 @@ function tasksCard(view: TasksView, about: number[], actions: ReturnType<typeof 
 							type: "list",
 							id: "tasks",
 							items: mine.map((t) => ({ id: t.id, title: `#${t.number} ${t.title}`, subtitle: t.stateLabel, icon: t.done ? "circle-check" : "circle", ...(t.due && { meta: `Due ${dateWords(t.due.slice(0, 10))}` }) })),
+							// Clicking one opens it in OnTrack, where the provider says it shows (`tasks` 1.1, `navigate.plugins`).
+							...(ctx.capabilities.has("ui.list-open") && ctx.capabilities.has("navigate.plugins") && mine.some((t) => t.screen) && { open: ui.action("open-task") }),
 						},
 					];
 	return [{ type: "card", title: "Tasks", ...(actions.length && { actions }), children }];
@@ -277,7 +279,7 @@ function thingRow(w: World, t: Thing, subjects: SubjectLabels, ctx: Context, tas
 				values: { name: t.name, kind: kind.name, notes: t.notes },
 				fields: { name: { heading: true, placeholder: "Name" }, notes: { markdown: true, placeholder: "What to remember about it" } },
 			}),
-			...tasksCard(tasks, [t.id], [ui.action("make-task")], "No open tasks about it."),
+			...tasksCard(tasks, [t.id], [ui.action("make-task")], "No open tasks about it.", ctx),
 			...arrangementsCard(w, t, labels, ctx),
 			documentsCard(w, t),
 			measurementsCard(w, t),
@@ -441,7 +443,7 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 					notes: { markdown: true, placeholder: "Policy number, terms, who to call" },
 				},
 			}),
-			...tasksCard(tasks, [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task."),
+			...tasksCard(tasks, [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task.", ctx),
 			// The role fields say who is in it now; this says since when, and who was before.
 			...(assignments.length
 				? [
@@ -633,7 +635,7 @@ function happeningRow(w: World, h: Happening, subjects: SubjectLabels, ctx: Cont
 				values: { title: h.title, date: h.date, involved: subjectTags(h.involved, subjects), notes: h.notes },
 				fields: { title: { heading: true, placeholder: "What happened" }, involved: { keys: subjectKeys(["thing", "arrangement"], subjects, ctx) }, notes: { markdown: true, placeholder: "Mileage, cost, who did it, what to remember" } },
 			}),
-			...tasksCard(tasks, [h.id], [ui.action("make-task")], "No open tasks about it."),
+			...tasksCard(tasks, [h.id], [ui.action("make-task")], "No open tasks about it.", ctx),
 			...(involved.length ? [{ type: "card", title: "Involved", children: [{ type: "list", id: "involved", items: involved, ...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-involved") }) }] } satisfies Node] : []),
 			...history(ctx, h.id, h.created),
 		],
