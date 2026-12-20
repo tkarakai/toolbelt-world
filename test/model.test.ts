@@ -80,10 +80,11 @@ test("kinds are the person's: added with a free color, renamed, reordered, delet
 	expect(w.kind(boat.id)).toBeUndefined();
 });
 
-test("deleting a kind takes it out of the roles that took it; the last kind stays", () => {
+test("deleting a kind puts the kind its things move to in the roles that took it; the last kind stays", () => {
 	const org = kindId(w, "Organization");
-	expect(w.deleteKind(org, kindId(w, "Person"))!.moved).toEqual([]);
-	expect(w.arrangementKindNamed("Insurance")!.roles[0].kinds).toEqual([]);
+	const person = kindId(w, "Person");
+	expect(w.deleteKind(org, person)!.moved).toEqual([]);
+	expect(w.arrangementKindNamed("Insurance")!.roles[0].kinds).toEqual([person]);
 	for (const k of w.kinds().slice(1)) w.deleteKind(k.id, w.kinds()[0].id);
 	expect(() => w.deleteKind(w.kinds()[0].id)).toThrow("at least one kind");
 });
@@ -105,9 +106,10 @@ test("kinds of arrangement are the person's: verb, roles to start from, and dele
 	expect(() => w.deleteArrangementKind(club.id)).toThrow();
 	const gone = w.deleteArrangementKind(club.id, loan.id)!;
 	expect(gone.moved.map((x) => x.id)).toEqual([a.id]);
-	// It keeps its own roles: moving kinds changes only what it's called.
-	expect(w.arrangement(a.id)!.roles.map((r) => r.name)).toEqual(["Club", "Member"]);
+	// Its roles are its new kind's: Loan has no Member, so Me leaves it.
+	expect(w.roles(w.arrangement(a.id)!).map((r) => r.name)).toEqual(["Lender", "Borrower"]);
 	expect(w.arrangement(a.id)!.kind).toBe(loan.id);
+	expect(w.arrangement(a.id)!.assignments).toEqual([]);
 });
 
 test("labels are unique: the name, else with the kind, else with the id too", () => {
@@ -134,7 +136,7 @@ test("an arrangement reads by its kind and parties until it has a name of its ow
 	expect(w.arrangementsOf(insurer.id).map((a) => a.id)).toEqual([ins.id]);
 });
 
-test("an arrangement has its own roles, copied from its kind, with things that fit them", () => {
+test("an arrangement has its kind's roles, with things that fit them", () => {
 	const me = w.selfId();
 	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") });
 	const ins = akindId(w, "Insurance");
@@ -142,7 +144,7 @@ test("an arrangement has its own roles, copied from its kind, with things that f
 	expect(() => w.addArrangement({ kind: ins, parties: [[me]] })).toThrow("Insurer takes organization: Me is person.");
 	expect(() => w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [9999]] })).toThrow("no longer in World");
 	expect(() => w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [car.id]], ends: "soon" })).toThrow('Ends isn\'t a date: "soon"');
-	expect(() => w.addArrangement({ kind: 9999, parties: [[me]] })).toThrow("That kind of arrangement is no longer here.");
+	expect(() => w.addArrangement({ kind: 9999, parties: [[me]] })).toThrow("Choose its kind.");
 	expect(() => w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [car.id], [me]] })).toThrow("Ownership has 2 roles.");
 	// Several in a role, and the same one in two roles.
 	const sam = w.addThing({ name: "Sam", kind: kindId(w, "Person") }).id;
@@ -154,9 +156,9 @@ test("an arrangement has its own roles, copied from its kind, with things that f
 	]);
 	expect(w.rolesOf(health, me).map((r) => r.role.name)).toEqual(["Insured", "Policyholder"]);
 	expect(w.title(health)).toBe("Insurance: Me and Sam");
-	// The kind's roles changing later leaves its arrangements' own as they are.
+	// The kind's roles are its arrangements': a rename shows in every one.
 	w.changeTemplate(akindId(w, "Insurance"), 2, { name: "Covered" });
-	expect(w.arrangement(health.id)!.roles[1].name).toBe("Insured");
+	expect(w.rolesOf(w.arrangement(health.id)!, sam).map((r) => r.role.name)).toEqual(["Covered"]);
 	expect(() => checkDate("2027-02-30", "Starts")).toThrow("isn't a date");
 	expect(checkDate("2028-02-29T08:00", "Starts")).toBe("2028-02-29");
 });
@@ -199,21 +201,58 @@ test("a role's pills: added today come in from its start; taken out end yesterda
 	expect(() => w.setRole(own.id, 2, [me])).not.toThrow();
 });
 
-test("an arrangement's own roles: added, renamed, removed while nobody was ever in them", () => {
+test("a kind's roles are every arrangement's: added, renamed, removed with who was in them", () => {
 	const me = w.selfId();
 	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
-	const loan = w.addArrangement({ kind: akindId(w, "Loan"), parties: [[], [me]] });
-	w.addRole(loan.id, { name: "Guarantor" });
-	w.addRole(loan.id, { name: "Collateral", participation: "subject" });
-	expect(() => w.addRole(loan.id, { name: "guarantor" })).toThrow("There's a role named Guarantor already.");
-	w.setRole(loan.id, 4, [car]);
-	w.changeRole(loan.id, 4, { name: "Security" });
-	expect(w.rolesOf(w.arrangement(loan.id)!, car)[0].role).toMatchObject({ name: "Security", participation: "subject" });
-	expect(() => w.removeRole(loan.id, 4)).toThrow("Security has people or things");
-	w.removeRole(loan.id, 3);
-	expect(w.arrangement(loan.id)!.roles.map((r) => r.name)).toEqual(["Lender", "Borrower", "Security"]);
-	for (let i = 0; i < 3; i++) w.addRole(loan.id, { name: `Extra ${i}` });
-	expect(() => w.addRole(loan.id, { name: "Too many" })).toThrow();
+	const kind = akindId(w, "Loan");
+	const one = w.addArrangement({ kind, parties: [[], [me]] });
+	const two = w.addArrangement({ kind, parties: [[], [me]] });
+	// Added to the kind: both have it, nobody in it yet.
+	w.addTemplate(kind, { name: "Collateral", participation: "subject", kinds: [] });
+	expect(w.roles(w.arrangement(one.id)!).map((r) => r.name)).toEqual(["Lender", "Borrower", "Collateral"]);
+	w.setRole(one.id, 3, [car]);
+	w.changeTemplate(kind, 3, { name: "Security" });
+	expect(w.rolesOf(w.arrangement(one.id)!, car)[0].role).toMatchObject({ name: "Security", participation: "subject" });
+	// Taking only people would leave the car out: refused, naming it.
+	expect(() => w.changeTemplate(kind, 3, { kinds: [kindId(w, "Person")] })).toThrow("Car is Security in");
+	// Removing it says who goes, and takes them out.
+	expect(w.templateUses(kind, 3).map((u) => [u.arrangement.id, u.assignment.thing])).toEqual([[one.id, car]]);
+	const removed = w.removeTemplate(kind, 3);
+	expect(removed.touched.map((a) => a.id)).toEqual([one.id]);
+	expect(w.arrangement(one.id)!.assignments.map((s) => s.thing)).toEqual([me]);
+	expect(w.roles(w.arrangement(two.id)!).map((r) => r.name)).toEqual(["Lender", "Borrower"]);
+});
+
+test("changing an arrangement's kind moves each to the role of the same name, and asks before anyone leaves", () => {
+	const me = w.selfId();
+	const garage = w.addThing({ name: "Garage", kind: kindId(w, "Organization") }).id;
+	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
+	const service = w.addArrangement({ kind: akindId(w, "Service"), parties: [[garage], [car]] });
+	// Care has a Provider, no Serviced: the car would leave, so it's refused until agreed.
+	expect(w.kindChange(service, akindId(w, "Care")).dropped.map((d) => [d.assignment.thing, d.role])).toEqual([[car, "Serviced"]]);
+	expect(() => w.setArrangementKind(service.id, akindId(w, "Care"))).toThrow("Car (Serviced) has no place in Care.");
+	expect(w.arrangement(service.id)!.kind).toBe(akindId(w, "Service"));
+	w.setArrangementKind(service.id, akindId(w, "Care"), true);
+	const care = w.arrangement(service.id)!;
+	expect(care.kind).toBe(akindId(w, "Care"));
+	expect(w.rolesOf(care, garage).map((r) => r.role.name)).toEqual(["Provider"]);
+	expect(care.assignments.map((s) => s.thing)).toEqual([garage]);
+	// A role of the same name that doesn't take its kind is no place either.
+	const own = w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [car]] });
+	const club = w.addArrangementKind({ name: "Club", roles: [{ name: "Owner", participation: "participant", kinds: [kindId(w, "Organization")] }] });
+	expect(w.kindChange(own, club.id).dropped.map((d) => d.why)).toEqual(["Owner doesn't take person", "no Owned role"]);
+});
+
+test("a thing's kind and a kind's deletion keep it fitting the roles it is in", () => {
+	const harbor = w.addThing({ name: "Harbor Mutual", kind: kindId(w, "Organization") }).id;
+	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
+	const ins = w.addArrangement({ kind: akindId(w, "Insurance"), parties: [[harbor], [car]] });
+	expect(() => w.changeThing(harbor, { kind: kindId(w, "Person") })).toThrow(`Harbor Mutual is Insurer in ${w.title(ins)}, which takes organization`);
+	// Deleting Organization moves its things to Place, and the roles that took it take Place.
+	const place = kindId(w, "Place");
+	w.deleteKind(kindId(w, "Organization"), place);
+	expect(w.roles(w.arrangement(ins.id)!).find((r) => r.name === "Insurer")!.kinds).toEqual([place]);
+	expect(w.thing(harbor)!.kind).toBe(place);
 });
 
 test("Replaces and Part of link arrangements, never to themselves or in a loop; deleting one unlinks", () => {

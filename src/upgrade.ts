@@ -2,11 +2,11 @@
 // failure leaves it as it was and a retry starts over. Schema 1 (World 0.1.0) → 2: kinds and kinds
 // of arrangement become records the person edits (the defaults, plus "Other" when something was
 // one); a thing's `kind` and an arrangement's `kind` hold their ids, and an arrangement's two
-// parties (`a`, `b`) become its own roles, copied from its kind, with one thing in each; a
+// parties (`a`, `b`) go into its kind's roles (named by id), one thing in each; a
 // happening's `things` become its `involved`, which can also name arrangements. Every
 // revision is rewritten into the new shape: what was true and when stays as it was.
 import { Database } from "bun:sqlite";
-import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, DEFAULT_ARRANGEMENT_KINDS, DEFAULT_KINDS, KIND, localDate, THING, type ArrangementKindState, type ArrangementState, type KindState, type Role } from "./model";
+import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, DEFAULT_ARRANGEMENT_KINDS, DEFAULT_KINDS, KIND, localDate, THING, type ArrangementKindState, type ArrangementState, type KindState, type RoleTemplate } from "./model";
 import { SCHEMA, stable } from "./store";
 
 /** Schema 1's kinds, by value: the default they became. */
@@ -66,30 +66,38 @@ function upgrade1to2(db: Database, now: number) {
 		rewrite(r, { ...s, kind: kinds.get(OLD_KINDS[s.kind] ?? "Other") ?? kinds.get("Person")! });
 	}
 
-	// Kinds of arrangement, with their roles; Other when an arrangement was one.
-	const kindsOf = new Map<string, { id: number; roles: Role[] }>();
+	// Kinds of arrangement, with their roles; Other when an arrangement was one. Arrangements name
+	// their kind's roles by id. A role whose kinds a 0.1.0 arrangement's thing doesn't fit takes
+	// any kind instead, so nothing is lost.
 	const typeRows = [
 		...DEFAULT_ARRANGEMENT_KINDS,
 		...(usedTypes.has("other") ? [{ name: "Other", verb: "", color: "stone" as const, icon: "link", roles: [{ name: "First party", participation: "participant" as const }, { name: "Second party", participation: "participant" as const }] }] : []),
 	];
-	typeRows.forEach((k, i) => {
-		const roles: Role[] = k.roles.map((r, j) => ({ id: j + 1, name: r.name, participation: r.participation, kinds: ("kinds" in r ? (r.kinds ?? []) : []).map((n) => kinds.get(n)!) }));
-		const state: ArrangementKindState = { name: k.name, verb: k.verb, color: k.color, icon: k.icon, order: i + 1, roles };
-		kindsOf.set(k.name, { id: add(ARRANGEMENT_KIND, state), roles });
-	});
-	for (const r of arrangements) {
+	const rolesOf = new Map<string, RoleTemplate[]>(typeRows.map((k) => [k.name, k.roles.map((r, j) => ({ id: j + 1, name: r.name, participation: r.participation, kinds: ("kinds" in r ? (r.kinds ?? []) : []).map((n) => kinds.get(n)!) }))]));
+	const kindOfThing = new Map<number, number>();
+	for (const r of revisions(THING)) kindOfThing.set(r.record, JSON.parse(r.state).kind);
+	const planned = arrangements.map((r) => {
 		const { type, a, b, ...rest } = JSON.parse(r.state);
 		const old = OLD_TYPES[type] ?? OLD_TYPES.other;
-		const kind = kindsOf.get(old.kind) ?? kindsOf.get("Ownership")!;
-		// Its own roles: the kind's, taking any kind of thing (what it held before still fits).
-		const roles = kind.roles.map((x) => ({ ...x, kinds: [] }));
-		const roleId = (name: string) => roles.find((x) => x.name === name)?.id ?? roles[0].id;
-		const added = localDate(r.created);
-		const assignments = [
-			...(a === null || a === undefined ? [] : [{ id: 1, role: roleId(old.a), thing: a, from: "", to: "", added }]),
-			...(b === null || b === undefined ? [] : [{ id: 2, role: roleId(old.b), thing: b, from: "", to: "", added }]),
+		const name = rolesOf.has(old.kind) ? old.kind : "Ownership";
+		const roles = rolesOf.get(name)!;
+		const role = (n: string) => roles.find((x) => x.name === n) ?? roles[0];
+		const parties = [
+			...(a === null || a === undefined ? [] : [{ id: 1, role: role(old.a), thing: a as number }]),
+			...(b === null || b === undefined ? [] : [{ id: 2, role: role(old.b), thing: b as number }]),
 		];
-		const state: ArrangementState = { ...rest, kind: kind.id, replaces: null, parent: null, roles, assignments };
+		for (const p of parties) if (p.role.kinds.length && !p.role.kinds.includes(kindOfThing.get(p.thing) ?? -1)) p.role.kinds = [];
+		return { r, rest, name, parties };
+	});
+	const kindIds = new Map<string, number>();
+	typeRows.forEach((k, i) => {
+		const state: ArrangementKindState = { name: k.name, verb: k.verb, color: k.color, icon: k.icon, order: i + 1, roles: rolesOf.get(k.name)! };
+		kindIds.set(k.name, add(ARRANGEMENT_KIND, state));
+	});
+	for (const { r, rest, name, parties } of planned) {
+		const added = localDate(r.created);
+		const assignments = parties.map((p) => ({ id: p.id, role: p.role.id, thing: p.thing, from: "", to: "", added }));
+		const state: ArrangementState = { ...rest, kind: kindIds.get(name)!, replaces: null, parent: null, assignments };
 		rewrite(r, state);
 	}
 	// Happenings: `things` becomes `involved`, which also takes arrangements.

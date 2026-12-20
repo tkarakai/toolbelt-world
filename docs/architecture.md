@@ -52,9 +52,9 @@ stays as it was.
 
 **Schema 1 → 2** (World 0.1.0 → the next version): the default kinds and kinds of arrangement become
 records (with Other, stone, only when a thing or an arrangement was "other"); each thing's and
-arrangement's `kind` holds the record's id; an arrangement's two parties (`type`, `a`, `b`) become
-its own roles, copied from its kind with no kind limits, with each party in the role it had and
-the record's creation day as `added`; `replaces` and `parent` start empty; a happening's `things`
+arrangement's `kind` holds the record's id; an arrangement's two parties (`type`, `a`, `b`) take
+their kind's roles of the same name, with the record's creation day as `added`, and a default role
+whose kinds wouldn't take a 0.1.0 party takes any kind; `replaces` and `parent` start empty; a happening's `things`
 become its `involved`. `seeded` is set, so the
 defaults aren't made again. `test/fixtures/world-0.1.0.sqlite`, made by World 0.1.0's own code,
 is what the tests and `verify-package.ts` upgrade.
@@ -63,25 +63,30 @@ is what the tests and `verify-package.ts` upgrade.
 
 `{ name, plural, color, icon, order }`: what a thing is. They are the person's: a new World
 starts with Person, Organization, Home, Vehicle, Pet, Device and Place (`DEFAULT_KINDS`, made once,
-`seed`), and the person adds, renames, recolors, reorders and deletes them on the Kinds screen, or
-adds one by typing a new name in a Kind field. A name is unique without case; `plural` names the
+`seed`), and the person adds, renames, recolors, reorders and deletes them on the Settings screen,
+or adds one by typing a new name in a Kind field. A name is unique without case; `plural` names the
 group on People & things (the name when empty); `color` is one of the SDK's `HUES` (a new kind gets
 the one fewest kinds use); `icon` is one of `ICONS`, a curated list of Lucide icons. Deleting a kind
-moves its things to another first (a revision each) and takes it out of the roles that took it;
-the last kind stays.
+moves its things to another first (a revision each) and puts that kind in its place in the roles
+that took it; the last kind stays. A thing's kind change is refused when a role it is in wouldn't
+take the new kind.
 
 ### Kinds of arrangement
 
-`{ name, verb, color, icon, order, roles }`: what an arrangement is, and the roles a new one starts
-with. The defaults (`DEFAULT_ARRANGEMENT_KINDS`): Ownership (Owner, Owned: "owns"), Insurance
+`{ name, verb, color, icon, order, roles }`: what an arrangement is, and the roles every
+arrangement of it has. The defaults (`DEFAULT_ARRANGEMENT_KINDS`): Ownership (Owner, Owned: "owns"), Insurance
 (Insurer, Insured, Policyholder), Care, Service, Employment, Lease, Membership, Subscription,
 Warranty and Loan. A role (`RoleTemplate`) is `{ id, name, participation, kinds }`: its name, unique
 in the kind; whether it is a participant (someone taking part) or the subject (what it's about);
 and the kinds it takes (any when empty). At most six roles (`MAX_ROLES`). `verb` (at most 60
 characters) reads the arrangement as "{first role} {verb} {second role}". A new kind, from
 Settings or typed as a new name, starts with Party (participant) and Subject (`World.NEW_ROLES`).
-Changing a kind's roles leaves the arrangements already made with their own. Deleting a used kind
-moves its arrangements to another first; they keep their own roles.
+Roles live only here: an arrangement points to its kind, and each assignment names a role by id,
+so renaming, reordering or adding a role (`addTemplate`, `changeTemplate`, `moveTemplate`) shows
+in every arrangement of the kind at once. Removing one (`removeTemplate`) removes the assignments
+in it (`templateUses` lists them first). A change to a role's kinds that would leave a thing in a
+role that doesn't take it is refused. Deleting a used kind moves its arrangements to another first,
+each assignment to the role of the same name there (`kindChange`); those with none leave.
 
 ### Things
 
@@ -98,11 +103,12 @@ its kind ("Jordan (Pet)"), else with its id too ("Jordan (Pet 12)").
 
 ### Arrangements
 
-`{ kind, name, starts, renews, ends, notes, replaces, parent, roles, assignments }`: a continuing
-relationship between things, each in a role (LifeOR2's arrangement, its role definitions and
-assignments, in one record). `roles` are its own, copied from its kind when it's made (`Role`,
-shaped as a kind's); the person renames them, adds more (a guarantor) and removes one nobody was
-ever in. An **assignment** is `{ id, role, thing, from, to, added }`: a thing in a role, with when
+`{ kind, name, starts, renews, ends, notes, replaces, parent, assignments }`: a continuing
+relationship between things, each in a role (LifeOR2's arrangement and its assignments; the role
+definitions are its kind's, `roles(a)`). Its kind is always one of the person's and can only be
+changed (`setArrangementKind`): each assignment moves to the new kind's role of the same name,
+without case, and one with none, or whose thing the role wouldn't take, is dropped, only when the
+caller says so (`drop`, after `kindChange` has named them); otherwise the change is refused. An **assignment** is `{ id, role, thing, from, to, added }`: a thing in a role, with when
 it was (`from`, `to`: local dates, "" for from the start and still) and the day World learned it
 (`added`). Several things can be in a role, and a thing in several roles. A thing must be of a
 kind its role takes. At most 200 assignments.
@@ -176,8 +182,8 @@ archived things are left out; with it, only they show. The Kind filter counts ea
 
 - Row actions: Archive (A) or Unarchive, both revertible from History; Delete, which asks first
   and takes the thing out of its arrangements (a record each). Me offers neither.
-- The drawer: the `thing` form (the name as the heading, Kind as one free-form tag over the
-  person's kinds, colored by them, where a new name adds a kind, Notes in Markdown), then
+- The drawer: the `thing` form (the name as the heading, Kind as a free-form combobox over the
+  `kind-names` vocabulary, where a new name adds a kind and empty is refused, Notes in Markdown), then
   **Arrangements**: each arrangement it is in, how it reads, its roles in it (with their dates once
   ended) and its next date (Renews, Ends or Ended), ended ones last. With `ui.list-open`, clicking one shows it on the
   Arrangements screen (`open-arrangement`). Then **What happened**: its ten newest happenings, each
@@ -201,17 +207,19 @@ counts each kind.
 
 - Row action: Delete, which asks first.
 - The drawer: the `arrangement` form: Name as the heading (its placeholder is how it reads
-  without one), Kind (a free-form tag: a new name adds a kind of arrangement and changes only what
-  this one is called), one tags field per role, labeled by it, with the things in it now as pills
-  over the `involved` vocabulary, Starts, Renews, Ends, Replaces and Part of (choices over the
-  `arrangements` vocabulary) and Notes. Then **People & things**: every assignment, its role and
-  dates, ended ones muted; Edit dates opens `assignment-edit`, Delete removes a mistake, and with
-  `ui.list-open` clicking one opens the thing (`open-party`). **Roles**: its own, each with how
-  many are in it now; Add role (`role-new`), Edit (`role-edit`) and Remove. **Linked arrangements**:
+  without one), Kind (a free-form combobox over `arrangement-kind-names`: a new name adds a kind of
+  arrangement with Party and Subject; empty is refused; a change that would drop anyone opens
+  `kind-change`, which names them, and `confirm-kind-change` makes it), one tags field per role of
+  its kind, labeled by it, with the things in it now as pills over the `involved` vocabulary,
+  Starts, Renews, Ends, Replaces and Part of (choices over the `arrangements` vocabulary) and
+  Notes. Then **Dates & history** (`dates`, collapsible and closed with `ui.collapsible-cards`):
+  every assignment, its role and dates, ended ones muted; Edit dates opens `assignment-edit`,
+  Delete removes a mistake, and with `ui.list-open` clicking one opens the thing (`open-party`).
+  **Linked arrangements**:
   Replaces, Replaced by, Part of and Includes, each opening the other (`open-linked`). **What
   happened**: as on a thing, with Log a happening involving the arrangement.
-- New arrangement starts as the first kind with Me in its first role; a Kind typed as a new name
-  shows a new kind's roles and adds the kind on Save.
+- New arrangement starts empty, Name first and no kind; choosing a kind shows its roles, and a
+  Kind typed as a new name shows a new kind's roles and adds the kind on Save.
 
 The form's role fields are six fixed slots (`role1`…`role6`), each shown only while the
 arrangement has that role (facts `role1`…), its label the role's name: a declared tags field's
@@ -231,20 +239,22 @@ newest first, grouped by month. Search matches what happened, who it involved an
   page's `things`, `arrangements` and `happenings` catalogs, with their icons, kinds and dates.
 - New happening starts today.
 
-**Kinds** (`screen:kinds`): the table `kinds`, Kind (with its icon), Group and Things, in the
-person's order. New kind (N) opens `kind-new` (Name, Group, Color, Icon). The drawer: the `kind`
-form (Name as the heading, Group, Color as the hues, Icon as a tag over `ICONS`, which with
-`ui.rich-tag-picker` shows each icon from the page's `icons` catalog). Row actions: Move up, Move
-down, and Delete: at once for an unused kind, else through `kind-delete`, which asks for the kind
-its things move to.
+**Settings** (`screen:settings`), as OnTrack keeps its labels: a page of two cards, each with its
+New action (`on: "page:settings"`) and table.
 
-**Arrangement kinds** (`screen:arrangement-kinds`): the table `arrangement-kinds`, Kind, Reads as
-and Arrangements. New kind of arrangement (N) opens `arrangement-kind-new` (Name, Reads as, Color,
-Icon). The drawer: the `arrangement-kind` form, then **Roles**, the ones new arrangements start
-with: Add role and Edit (`template-new`, `template-edit`: Name, Place, Takes), Move up and Remove.
-Row actions as on Kinds; a used kind's delete asks where its arrangements go
-(`arrangement-kind-delete`). Both screens are World's settings; until World's SDK pin can mark a
-screen as settings, they are ordinary tabs.
+- **Kinds of people & things**: the table `kinds`, Kind (with its icon), Group and Things, in the
+  person's order. New kind opens `kind-new` (Name, Group, Color, Icon). The drawer: the `kind`
+  form (Name as the heading, Group, Color as the hues, Icon as a tag whose values are the labels of
+  `ICONS`; with `ui.rich-tag-picker` the page's `icons` catalog, keyed by label, gives each its
+  icon). Emptying Icon is refused. Row actions: Move up, Move down, and Delete: at once for an
+  unused kind, else through `kind-delete`, which asks for the kind its things move to.
+- **Kinds of arrangement**: the table `arrangement-kinds`, Kind, Reads as and Arrangements. New kind
+  of arrangement opens `arrangement-kind-new` (Name, Reads as, Color, Icon). The drawer: the
+  `arrangement-kind` form, then **Roles**, which every arrangement of it has: Add role and Edit
+  (`template-new`, `template-edit`: Name, Place, Takes), Move up and Remove, which opens
+  `template-remove`, naming who leaves which arrangement, before `confirm-remove-template`. A used
+  kind's delete asks where its arrangements go (`arrangement-kind-delete`), naming who the chosen
+  kind has no place for.
 
 **Sandbox mode**: a sandboxed profile with only Me starts with `SAMPLE`, `SAMPLE_ARRANGEMENTS` and
 `SAMPLE_HAPPENINGS`, `SAMPLE_MEASUREMENTS` (dated back from today) and `SAMPLE_DOCUMENTS`, fictional,
@@ -316,10 +326,10 @@ The `things` vocabulary lists every thing by its label, and the person is Me. `i
 the same as flags, for an arrangement's roles; `involve-tag` and `about-tag` list things,
 arrangements and (for About) the newest 1,000 happenings by label, a key per type; an agent's value for
 a tags field replaces the list, so the descriptions say to name what stays too. `kinds` and
-`arrangement-kinds` list the kinds by id (for filters and moves), `kind-tag` and
-`arrangement-kind-tag` by name as one free-form key, `kind-flags` the kinds a role takes,
+`arrangement-kinds` list the kinds by id (for filters and moves), `kind-names` and
+`arrangement-kind-names` by name for the Kind comboboxes, `kind-flags` the kinds a role takes,
 `arrangements` every arrangement by its unique label (`arrangementLabels`) and `icon-tag` the
-icons. A vocabulary holds at most 500 entries (`DECLARED_LIMITS`), so the map names at most
+icons by label. A vocabulary holds at most 500 entries (`DECLARED_LIMITS`), so the map names at most
 500 things. The New dialog's Name says that something to do about a thing is a task in
 OnTrack. Following a link between screens (`open-arrangement`, `open-party`, `open-happening`,
 `open-involved`, `open-linked`) is the person's only.
@@ -331,16 +341,17 @@ item.
 
 `test/store.test.ts`: revisions and both times, unchanged changes, records by type, deletion and
 ids, stable JSON, the schema check. `test/model.test.ts`: Me, checks, labels, the default kinds and
-kinds of arrangement, editing, reordering and deleting them, roles copied from the kind and what
-they take, a role's pills and their dates, an arrangement's own roles, Replaces and Part of, how
+kinds of arrangement, editing, reordering and deleting them, roles that every arrangement of a
+kind shares and what they take, changing an arrangement's kind, keeping things' and roles' kinds in
+step, a role's pills and their dates, Replaces and Part of, how
 arrangements read (with plural verbs), ended, deleting a party; happenings' checks, order and
 deleting a thing; happenings that involve arrangements, and deleting one. `test/upgrade.test.ts` upgrades the 0.1.0 fixture: kinds, roles, every revision,
 and a failure that leaves it as it was. `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
 refusals, Make a task and Make a renewal task, a failed and a slow provider, not allowed, absent,
 and an older host. `test/plugin.test.ts` runs the plugin on the SDK's
 fake host: every render is checked against the declaration (`host.rejected`) and every message
-against the host's validators (`host.invalid`); it covers the five screens, their drawers, New
-dialogs and refusals, Log a happening from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
+against the host's validators (`host.invalid`); it covers the four screens (Settings with its two tables), their drawers, New
+dialogs and refusals, kind changes and role removals that ask first, Log a happening from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
 Archive and its revert, deletes, links between screens, search and filters, the sandbox sample
 measurements and documents (opening through an injected opener, the sandbox's refusal to open, the
 sample's relative paths), and hosts without `ui.history` or `ui.list-open`. `scripts/verify-package.ts` runs the built

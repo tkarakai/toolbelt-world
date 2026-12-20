@@ -78,14 +78,9 @@
       "title": "Happenings"
     },
     {
-      "id": "kinds",
-      "title": "Kinds",
-      "icon": "shapes"
-    },
-    {
-      "id": "arrangement-kinds",
-      "title": "Arrangement kinds",
-      "icon": "link"
+      "id": "settings",
+      "title": "Settings",
+      "icon": "settings"
     }
   ]
 }

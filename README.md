@@ -20,8 +20,9 @@ kind or notes in the details drawer; each change saves as you make it.
   changed. The drawer's **History** shows recent changes and can revert them.
 - **Me** is you: World keeps it from the start. Give it your name if you like; search still finds
   it by "me". It can't be archived or deleted.
-- **Kinds** are yours: on the **Kinds** tab, add, rename, reorder and delete them, and give each a
-  color and an icon. Deleting a kind that's in use asks where its things go.
+- **Kinds** are yours: on the **Settings** tab, add, rename, reorder and delete them, and give each a
+  color and an icon. Deleting a kind that's in use asks where its things go. A thing always has a
+  kind: its Kind field is one choice, never empty.
 
 **Arrangements** are the continuing relationships between them: who owns, insures, services,
 employs or cares for what, a lease, a membership, a subscription, a warranty, a loan. Each has its
@@ -32,9 +33,11 @@ and what it's part of. It reads as "Harbor Mutual insures Blue hatchback" until 
 of its own. Ended ones move to the bottom. A thing's drawer lists its arrangements; click one to go
 there, and an arrangement's people and things take you back.
 
-- **Arrangement kinds** are yours too: on its tab, set how each reads ("insures") and the roles a
-  new arrangement of it starts with, and what kinds each role takes. An arrangement can rename its
-  roles and add its own (a guarantor) without changing its kind.
+- **Arrangement kinds** are yours too, on the same **Settings** tab: how each reads ("insures"), its
+  roles and what kinds each role takes. Roles belong to the kind: every arrangement of it has them,
+  and renaming, adding, reordering or removing one changes them all (removing one that has people in
+  it asks first, naming them). Changing an arrangement's kind moves each person or thing to the
+  role of the same name; anyone the new kind has no place for is named first, and you choose.
 
 **Happenings** are what happened and when: an oil change, a vaccination, a purchase, a claim, with
 the people, things and arrangements it involved (pick the kind first, then which ones) and notes

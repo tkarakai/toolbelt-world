@@ -60,7 +60,7 @@ test("arrangements get their own roles from their kind, each party in the role i
 		expect(titles).toEqual(["Alex owns Blue hatchback", "Car insurance", "Alex is a member of Harbor Mutual", "Other: Alex and Lucky rock", "Care: Alex"]);
 		const [own, ins, member] = w.arrangements();
 		expect(own).toMatchObject({ starts: "2021-05-14", replaces: null, parent: null });
-		expect(own.roles.map((r) => [r.name, r.participation])).toEqual([
+		expect(w.roles(own).map((r) => [r.name, r.participation])).toEqual([
 			["Owner", "participant"],
 			["Owned", "subject"],
 		]);
@@ -68,12 +68,14 @@ test("arrangements get their own roles from their kind, each party in the role i
 			{ id: 1, role: 1, thing: w.selfId(), from: "", to: "", added: "2026-06-01" },
 			{ id: 2, role: 2, thing: w.things()[1].id, from: "", to: "", added: "2026-06-01" },
 		]);
-		// Insurance gains a Policyholder role nobody is in yet; what it held keeps fitting (no kind limits).
-		expect(ins.roles.map((r) => [r.name, r.kinds])).toEqual([
-			["Insurer", []],
+		// Its roles are its kind's (by id), with Policyholder nobody is in yet; Harbor Mutual fits Insurer's limit.
+		const kindIdOf = (n: string) => w.kindNamed(n)!.id;
+		expect(w.roles(ins).map((r) => [r.name, r.kinds])).toEqual([
+			["Insurer", [kindIdOf("Organization")]],
 			["Insured", []],
-			["Policyholder", []],
+			["Policyholder", [kindIdOf("Person"), kindIdOf("Organization")]],
 		]);
+		expect("roles" in ins).toBe(false);
 		expect(w.store.revisions<any>(ins.id).map((r) => [r.state.name, r.state.kind, r.state.assignments.length, "type" in r.state])).toEqual([
 			["", w.arrangementKindNamed("Insurance")!.id, 2, false],
 			["Car insurance", w.arrangementKindNamed("Insurance")!.id, 2, false],
