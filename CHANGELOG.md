@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.3.0 — 2026-12-20
 - **Changes show up at once between World and OnTrack.** With ToolBelt 0.47, a change in World (a thing renamed, a happening logged, a renewal date moved) shows in OnTrack straight away, and a change to OnTrack's tasks shows in World's details without waiting for the next check. With an older ToolBelt or OnTrack, World still checks every 30 seconds while it's open.
 - `subjects` API 1.3.0: World tells the plugins that use `subjects` which subjects changed (capability `services.changes`), with the ids of the things, arrangements and happenings whose answer changed, or no ids after a change to a kind or a kind of arrangement.
 
