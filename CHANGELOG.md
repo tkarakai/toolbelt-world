@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- **Kinds are yours.** The new **Kinds** tab lists the kinds of people and things, each with a color and an icon picked from a list: add, rename, reorder or delete them (a kind in use asks where its things go). A thing's Kind is a colored tag; type a new name to add a kind. There is no Other: World 0.1.0 data that used it keeps it as a kind you can rename or delete.
+- **Arrangement kinds** are yours as well, on their own tab: how each reads ("insures"), its color and icon, and the roles a new arrangement of it starts with, each a participant or the subject and taking any kind or only some (an Insurer is an organization).
+- **Arrangements have roles of their own.** Each role holds any number of people and things, added and removed like tags in the drawer and the New arrangement dialog; each keeps when it was in the arrangement (taking someone out on a later day ends their part yesterday; the same day, it's a correction). The drawer lists everyone with their dates (Edit dates, Delete for mistakes) and its roles (Add role, Edit, Remove). "Me and Sam own the house" reads right.
+- **Replaces** and **Part of** link an arrangement to the one it replaced and the one it belongs to; the drawer's Linked arrangements goes to them.
+- **Me** keeps your name if you give it one, and search finds it by "me" as well.
+- `subjects`: a subject's `kind` is now the id of your kind, as text, since kinds can be renamed; `kindLabel` is its name.
+- Updating from World 0.1.0 upgrades your data (schema 2): kinds and arrangement kinds become yours to edit, and each arrangement's two parties take their places in its roles. Every earlier version of every record is upgraded too.
 
 ## 0.1.0 — 2026-12-19
 - First version. **People & things** keeps the people, organizations, homes, vehicles, pets, devices and places in your life, grouped by kind, each with Markdown notes. Press N to add one; change its name, kind or notes in its drawer, where each change saves as you make it. Search finds words in names, kinds and notes, and the Kind filter narrows the list. Archive keeps something out of the way (the Archive filter shows it) and Delete removes it for good. World never overwrites anything: every change is kept as a new version with when it was made, and the drawer's History shows recent changes and reverts them. Agents you allow can read World and add or change things, each change asking you first. A sandboxed development profile starts with fictional people, things, arrangements, happenings, measurements and documents. Needs ToolBelt 0.41.0 or later.

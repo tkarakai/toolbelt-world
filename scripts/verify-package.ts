@@ -1,10 +1,10 @@
 // Runs the built archive the way Toolbelt does: extracted into a temporary folder with no source
 // checkout or node_modules and a fresh data directory. Its screen renders with Me only; New and
-// Save add a thing, which the next render shows and world.sqlite keeps; then a clean prepare and
-// shutdown.
+// Save add a thing of a kind, which the next render shows and world.sqlite keeps; then a clean
+// prepare and shutdown. Its migration then upgrades a World 0.1.0 database, as ToolBelt runs it.
 import { $ } from "bun";
 import { Database } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOST_VERSION } from "@toolbelt/sdk";
@@ -51,7 +51,7 @@ try {
 			}
 			if (msg.type === "result" && msg.id === "name") {
 				step = "kind";
-				event("kind", "field", { form: "thing-draft", field: "kind", value: "vehicle" });
+				event("kind", "field", { form: "thing-draft", field: "kind", value: [{ key: "kind", value: "Vehicle" }] });
 			}
 			if (msg.type === "result" && msg.id === "kind") {
 				step = "save";
@@ -72,10 +72,29 @@ try {
 	}
 	if ((await proc.exited) !== 0 || step !== "done") throw Error(`Package contract failed at ${step}`);
 	const db = new Database(join(data, "world.sqlite"), { readonly: true });
-	const kept = db.query<{ state: string }, []>("select v.state from record r join revision v on v.record = r.id where r.type = 'thing'").all().map((r) => JSON.parse(r.state));
+	const states = (type: string) => db.query<{ id: number; state: string }, [string]>("select r.id, v.state from record r join revision v on v.record = r.id where r.type = ?").all(type);
+	const vehicle = states("kind").find((k) => JSON.parse(k.state).name === "Vehicle")?.id;
+	const kept = states("thing").map((r) => JSON.parse(r.state));
 	db.close();
-	if (!kept.some((t) => t.name === "Blue hatchback" && t.kind === "vehicle")) throw Error(`Expected world.sqlite to keep the new thing, got ${JSON.stringify(kept)}`);
-	console.log("Clean package: screen, adding a thing, its revision in world.sqlite, prepare and shutdown pass.");
+	if (!vehicle || !kept.some((t) => t.name === "Blue hatchback" && t.kind === vehicle)) throw Error(`Expected world.sqlite to keep the new vehicle, got ${JSON.stringify(kept)}`);
+
+	// The migration, on a copy of a World 0.1.0 database in a staged folder.
+	if (!m.migration) throw Error("Expected the manifest to declare a migration");
+	const staged = join(root, "staged");
+	mkdirSync(staged);
+	copyFileSync("test/fixtures/world-0.1.0.sqlite", join(staged, "world.sqlite"));
+	const request = { type: "migrate", transactionId: "verify", fromVersion: "0.1.0", toVersion: m.version, fromSchema: 1, toSchema: m.data!.schema, sourceDir: data, targetDir: staged };
+	const migrate = Bun.spawn([process.execPath, join(pkg, m.migration.entry)], { cwd: root, env, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: 15000 });
+	migrate.stdin.write(`${JSON.stringify(request)}\n`);
+	migrate.stdin.end();
+	const said = (await new Response(migrate.stdout).text()).trim().split("\n").map((l) => JSON.parse(l));
+	if ((await migrate.exited) !== 0 || said.at(-1)?.type !== "migration-complete") throw Error(`Migration failed: ${JSON.stringify(said)}`);
+	const upgraded = new Database(join(staged, "world.sqlite"), { readonly: true });
+	const schema = upgraded.query<{ value: string }, []>("select value from meta where key = 'schema'").get()?.value;
+	const arrangement = upgraded.query<{ state: string }, []>("select v.state from record r join revision v on v.record = r.id where r.type = 'arrangement' order by r.id, v.rev limit 1").get();
+	upgraded.close();
+	if (schema !== String(m.data!.schema) || !JSON.parse(arrangement!.state).assignments) throw Error(`Expected the migration to upgrade to schema ${m.data!.schema}, got ${schema}`);
+	console.log("Clean package: screen, adding a thing, its revision in world.sqlite, prepare, shutdown and the 0.1.0 migration pass.");
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }

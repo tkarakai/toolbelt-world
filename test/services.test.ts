@@ -12,6 +12,11 @@ import { world } from "../src/plugin";
 import type { Task } from "../src/services";
 import { Store } from "../src/store";
 
+/** A kind's or an arrangement kind's id by its name. */
+const kindId = (w: World, name: string) => w.kindNamed(name)!.id;
+const akindId = (w: World, name: string) => w.arrangementKindNamed(name)!.id;
+
+
 const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "navigate", "ui.list-open", "ui.cell-suffix", "services"];
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
@@ -39,12 +44,12 @@ afterEach(() => {
 const ids = { me: 0, car: 0, insurer: 0, pepper: 0, insurance: 0 };
 function seed(w: World) {
 	ids.me = w.selfId();
-	ids.car = w.addThing({ name: "Blue hatchback", kind: "vehicle", notes: "Oil every 8,000 km." }).id;
-	ids.insurer = w.addThing({ name: "Harbor Mutual", kind: "organization" }).id;
-	ids.pepper = w.addThing({ name: "Pepper", kind: "pet", archived: true }).id;
-	w.addArrangement({ type: "ownership", a: ids.me, b: ids.car });
-	ids.insurance = w.addArrangement({ type: "insurance", a: ids.insurer, b: ids.car, name: "Car insurance", renews: "2027-03-01" }).id;
-	w.addArrangement({ type: "lease", a: ids.insurer, b: ids.me, ends: "2025-01-31" });
+	ids.car = w.addThing({ name: "Blue hatchback", kind: kindId(w, "Vehicle"), notes: "Oil every 8,000 km." }).id;
+	ids.insurer = w.addThing({ name: "Harbor Mutual", kind: kindId(w, "Organization") }).id;
+	ids.pepper = w.addThing({ name: "Pepper", kind: kindId(w, "Pet"), archived: true }).id;
+	w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[ids.me], [ids.car]] });
+	ids.insurance = w.addArrangement({ kind: akindId(w, "Insurance"), parties: [[ids.insurer], [ids.car]], name: "Car insurance", renews: "2027-03-01" }).id;
+	w.addArrangement({ kind: akindId(w, "Lease"), parties: [[ids.insurer], [ids.me]], ends: "2025-01-31" });
 	w.addDocument({ thing: ids.car, path: "/tmp/World test/policy.pdf", title: "Policy", expires: "2027-02-01" });
 }
 
@@ -66,16 +71,27 @@ const card = (r: any, title: string) => r.pane.find((n: any) => n.type === "card
 
 // ── subjects, as World provides it ──
 
+function withWorldKinds() {
+	const w = new World(new Store(file));
+	try {
+		return Object.fromEntries(["Person", "Organization", "Vehicle", "Pet"].map((n) => [n.toLowerCase(), String(kindId(w, n))]));
+	} finally {
+		w.store.close();
+	}
+}
+
 test("subjects.list answers the people and things in the screen's order, searched and limited", async () => {
 	await start();
 	const all = await host!.call("subjects", "list");
 	expect(all.ok).toBe(true);
 	const answer = (all as any).data;
 	expect(answer.total).toBe(3);
+	// A kind is named by its id: the person can rename it.
+	const kinds = withWorldKinds();
 	expect(answer.subjects).toEqual([
-		{ id: String(ids.me), name: "Me", label: "Me", kind: "person", kindLabel: "Person", archived: false, self: true },
-		{ id: String(ids.insurer), name: "Harbor Mutual", label: "Harbor Mutual", kind: "organization", kindLabel: "Organization", archived: false, self: false },
-		{ id: String(ids.car), name: "Blue hatchback", label: "Blue hatchback", kind: "vehicle", kindLabel: "Vehicle", archived: false, self: false },
+		{ id: String(ids.me), name: "Me", label: "Me", kind: kinds.person, kindLabel: "Person", archived: false, self: true },
+		{ id: String(ids.insurer), name: "Harbor Mutual", label: "Harbor Mutual", kind: kinds.organization, kindLabel: "Organization", archived: false, self: false },
+		{ id: String(ids.car), name: "Blue hatchback", label: "Blue hatchback", kind: kinds.vehicle, kindLabel: "Vehicle", archived: false, self: false },
 	]);
 	expect(((await host!.call("subjects", "list", { query: "8,000" })) as any).data.subjects.map((s: any) => s.name)).toEqual(["Blue hatchback"]);
 	expect(((await host!.call("subjects", "list", { archived: true, limit: 1 })) as any).data).toMatchObject({ total: 4, subjects: [{ name: "Me" }] });
@@ -160,13 +176,13 @@ test("an arrangement's Make a renewal task is due when it renews and about its p
 	const made: any[] = [];
 	await start({ tasks: ontrack(made) });
 	const insurance = row(A, "Car insurance");
-	expect(insurance.facts).toEqual({ tasks: true, dated: true });
+	expect(insurance.facts).toEqual({ tasks: true, dated: true, role1: true, role2: true, role3: true });
 	const tasks = card(insurance, "Tasks");
 	expect(tasks.actions.map((a: any) => a.id)).toEqual(["make-renewal-task"]);
 	expect(tasks.children[0].items[0].title).toBe("#42 Renew the car insurance");
 	// Without a date, there's nothing to renew by.
 	const owned = row(A, "Me owns Blue hatchback");
-	expect(owned.facts).toEqual({ tasks: true });
+	expect(owned.facts).toEqual({ tasks: true, role1: true, role2: true });
 	expect(card(owned, "Tasks").actions).toBeUndefined();
 
 	await host!.event(A, "make-renewal-task", { rowId: insurance.id });

@@ -11,8 +11,8 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-/** The data schema this code reads and writes (the manifest's `data.schema`). */
-export const SCHEMA = 1;
+/** The data schema this code reads and writes (the manifest's `data.schema`); upgrade.ts upgrades older data. */
+export const SCHEMA = 2;
 
 export class Invalid extends Error {}
 

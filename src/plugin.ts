@@ -2,15 +2,15 @@
 // happened to them, with notes and a permanent record of every change (store.ts, model.ts). Screens are drawn in ui.ts;
 // everything they offer is declared in declared.ts. Every change is written before its event
 // returns, so there's never pending work.
-import { dataDir, InvalidInput, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord } from "@toolbelt/sdk";
+import { dataDir, HUES, InvalidInput, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord } from "@toolbelt/sdk";
 import { join } from "node:path";
-import { ARRANGEMENTS, bindThings, HAPPENINGS, surface, THINGS, ui } from "./declared";
+import { ARRANGEMENT_KINDS, ARRANGEMENTS, bindIcons, bindLists, HAPPENINGS, KINDS, ROLE_SLOTS, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { arrangementTypeOf, isArrangementType, isKind, localDate, measured, World, type ArrangementState, type Document } from "./model";
+import { ARRANGEMENT_KIND, ICONS, isHue, isParticipation, KIND, localDate, measured, World, type ArrangementState, type Document } from "./model";
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS } from "./sample";
 import { Invalid, Store } from "./store";
 import { subjectsService, Tasks, TASKS_POLL_MS } from "./services";
-import { arrangementDraft, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, renewalAbout, taskDraft, thingDraft, thingsPage, type ArrangementDraft, type Draft, type TasksView } from "./ui";
+import { arrangementDraft, arrangementKindsPage, arrangementsPage, documentDraft, happeningDraft, happeningsPage, kindsPage, measurementDraft, renewalAbout, taskDraft, thingDraft, thingsPage, type AssignmentDraft, type Draft, type MoveDraft, type RoleDraft, type TasksView, type TemplateDraft } from "./ui";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
 export type Opener = (path: string, reveal: boolean) => void;
@@ -22,7 +22,8 @@ export type Options = { now?: () => number; file?: string; open?: Opener; pollMs
 /** What an archive or unarchive's record puts back. */
 type ArchiveRevert = { archived: boolean };
 
-const ARRANGEMENT_FIELDS = ["type", "a", "b", "name", "starts", "renews", "ends", "notes"] as const;
+/** An arrangement's text fields, in its drawer and its New dialog. */
+const ARRANGEMENT_TEXT = ["name", "starts", "renews", "ends", "notes"] as const;
 
 /** Turns `Invalid` from the model into `InvalidInput`, which the person and agents read. */
 function guard<T>(fn: () => T): T {
@@ -34,17 +35,30 @@ function guard<T>(fn: () => T): T {
 	}
 }
 
-/** A party field's value: a thing's id as text, or "" for none. */
-const partyOf = (value: unknown): number | null => (typeof value === "string" && /^\d+$/.test(value) ? Number(value) : null);
+/** A choice's value: a record's id as text, or "" for none. */
+const idOrNull = (value: unknown): number | null => (typeof value === "string" && /^\d+$/.test(value) ? Number(value) : null);
 
-/** An Involved field's value: tags keyed by things' ids. */
+/** An Involved or role field's value: tags keyed by things' ids. */
 function involvedOf(value: unknown): number[] {
-	if (!Array.isArray(value)) throw new InvalidInput("Choose who or what it involved.");
+	if (!Array.isArray(value)) throw new InvalidInput("Choose who or what.");
 	return value.map((t) => {
-		const id = partyOf(t?.key);
+		const id = idOrNull(t?.key);
 		if (id === null) throw new InvalidInput("That person or thing is no longer in World.");
 		return id;
 	});
+}
+
+/** A one-key tags field's value (Kind, Icon): the tag's value, or "" when it was taken off. */
+function tagValue(value: unknown, key: string): string {
+	if (!Array.isArray(value)) throw new InvalidInput("That isn't a value this field takes.");
+	const tag = value.find((t) => t?.key === key);
+	return typeof tag?.value === "string" ? tag.value.replace(/\s+/g, " ").trim() : "";
+}
+
+/** A Takes field's value: tags keyed by kinds' ids. */
+function kindsOf(value: unknown): number[] {
+	if (!Array.isArray(value)) throw new InvalidInput("Choose the kinds it takes.");
+	return value.map((t) => idOrNull(t?.key) ?? -1);
 }
 
 export function world(options: Options = {}): PluginDefinition {
@@ -157,34 +171,148 @@ export function world(options: Options = {}): PluginDefinition {
 		}
 	}
 
+	/** A Kind tag's kind: one of the person's, or a new one by that name (`create`). */
+	function kindFrom(value: unknown, create: boolean) {
+		const name = tagValue(value, "kind");
+		if (!name) throw new InvalidInput("Choose its kind.");
+		const kind = w().kindNamed(name);
+		if (kind) return kind;
+		if (!create) return undefined;
+		return guard(() => w().addKind({ name }));
+	}
+	function arrangementKindFrom(value: unknown, create: boolean) {
+		const name = tagValue(value, "kind");
+		if (!name) throw new InvalidInput("Choose its kind.");
+		const kind = w().arrangementKindNamed(name);
+		if (kind) return kind;
+		if (!create) return undefined;
+		return guard(() => w().addArrangementKind({ name }));
+	}
+	function iconFrom(value: unknown) {
+		const icon = tagValue(value, "icon");
+		if (!ICONS.some((i) => i.icon === icon)) throw new InvalidInput("Choose one of the icons.");
+		return icon;
+	}
+
 	function draftField(k: string, field: string, value: unknown, ctx: Context) {
 		const d = drafts.get(k);
 		if (!d) return false;
+		const text = String(value ?? "");
+		const set = (patch: object) => drafts.set(k, { ...d, ...patch, error: undefined } as Draft);
 		if (d.dialog === "happening-new") {
-			if (field === "title" || field === "date" || field === "notes") drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined });
-			else if (field === "things") drafts.set(k, { ...d, things: involvedOf(value), error: undefined });
+			if (field === "title" || field === "date" || field === "notes") set({ [field]: text });
+			else if (field === "things") set({ things: involvedOf(value) });
 			else return false;
 		} else if (d.dialog === "thing-new") {
-			if (field === "name" || field === "notes") drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined });
-			else if (field === "kind" && isKind(value)) drafts.set(k, { ...d, kind: value, error: undefined });
+			if (field === "name" || field === "notes") set({ [field]: text });
+			else if (field === "kind") set({ kind: tagValue(value, "kind") });
 			else return false;
 		} else if (d.dialog === "measurement-new") {
-			if (["quantity", "value", "unit", "date", "notes"].includes(field)) drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined });
+			if (["quantity", "value", "unit", "date", "notes"].includes(field)) set({ [field]: text });
 			else return false;
 		} else if (d.dialog === "document-new" || d.dialog === "document-edit") {
-			if (["path", "title", "expires", "notes"].includes(field)) drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined });
+			if (["path", "title", "expires", "notes"].includes(field)) set({ [field]: text });
 			else return false;
 		} else if (d.dialog === "task-new") {
-			if (field === "title" || field === "due" || field === "notes") drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined });
-			else if (field === "about") drafts.set(k, { ...d, about: involvedOf(value), error: undefined });
+			if (field === "title" || field === "due" || field === "notes") set({ [field]: text });
+			else if (field === "about") set({ about: involvedOf(value) });
 			else return false;
 		} else if (d.dialog === "arrangement-new") {
-			if (field === "type" && isArrangementType(value)) drafts.set(k, { ...d, type: value, error: undefined });
-			else if ((ARRANGEMENT_FIELDS as readonly string[]).includes(field) && field !== "type") drafts.set(k, { ...d, [field]: String(value ?? ""), error: undefined } as ArrangementDraft);
+			if (field === "kind") {
+				// A new name becomes a kind when the arrangement is saved; until then it has no roles.
+				const name = tagValue(value, "kind");
+				const kind = name ? w().arrangementKindNamed(name) : undefined;
+				set({ kind: kind?.id ?? 0, newKind: kind ? "" : name, roles: d.roles.slice(0, (kind?.roles ?? (name ? World.NEW_ROLES : [])).length) });
+			} else if (ROLE_SLOTS.includes(field)) {
+				const roles = [...d.roles];
+				roles[ROLE_SLOTS.indexOf(field)] = involvedOf(value);
+				set({ roles: Array.from(roles, (r) => r ?? []) });
+			} else if ((ARRANGEMENT_TEXT as readonly string[]).includes(field) || field === "replaces" || field === "parent") set({ [field]: text });
+			else return false;
+		} else if (d.dialog === "role-new" || d.dialog === "role-edit") {
+			if (field === "name") set({ name: text });
+			else if (field === "participation" && isParticipation(value)) set({ participation: value });
+			else return false;
+		} else if (d.dialog === "assignment-edit") {
+			if (field === "from" || field === "to") set({ [field]: text });
+			else return false;
+		} else if (d.dialog === "kind-new" || d.dialog === "arrangement-kind-new") {
+			if (field === "name" || field === "plural" || field === "verb") set({ [field]: text });
+			else if (field === "color" && isHue(value)) set({ color: value });
+			else if (field === "icon") set({ icon: iconFrom(value) });
+			else return false;
+		} else if (d.dialog === "kind-delete" || d.dialog === "arrangement-kind-delete") {
+			if (field === "to") set({ to: text });
+			else return false;
+		} else if (d.dialog === "template-new" || d.dialog === "template-edit") {
+			if (field === "name") set({ name: text });
+			else if (field === "participation" && isParticipation(value)) set({ participation: value });
+			else if (field === "kinds") set({ kinds: kindsOf(value) });
 			else return false;
 		} else return false;
 		ctx.invalidate();
 	}
+
+	/** Runs a dialog's change on its draft: closes it when it works, shows why in it when refused. */
+	function inDialog<D extends Draft>(k: string, is: (d: Draft) => d is D, ctx: Context, run: (d: D) => void) {
+		const d = drafts.get(k);
+		if (!d || !is(d)) return false;
+		try {
+			guard(() => run(d));
+			drafts.delete(k);
+			ctx.invalidate();
+		} catch (e) {
+			if (e instanceof InvalidInput) {
+				drafts.set(k, { ...d, error: e.message });
+				ctx.invalidate();
+			}
+			throw e;
+		}
+	}
+
+	/** The order a kind moves to: before the one above it (up), or before the one two below (down). */
+	function moveKind(type: typeof KIND | typeof ARRANGEMENT_KIND, rowId: unknown, up: boolean, ctx: Context) {
+		const list = type === KIND ? w().kinds() : w().arrangementKinds();
+		const at = list.findIndex((k) => k.id === idOf(rowId));
+		if (at < 0) throw new InvalidInput("That kind is no longer here.");
+		const target = up ? at - 1 : at + 1;
+		if (target < 0 || target >= list.length) return { unchanged: true };
+		const before = up ? list[target].id : (list[target + 1]?.id ?? null);
+		guard(() => w().reorder(type, list[at].id, before));
+		ctx.recorded({ row: String(list[at].id), field: "Order", from: String(at + 1), to: String(target + 1) });
+		ctx.invalidate();
+	}
+
+	function roleOf(rowId: unknown, item: unknown) {
+		const a = arrangementOf(rowId);
+		const role = a.roles.find((r) => r.id === idOf(item));
+		if (!role) throw new InvalidInput("That role is no longer here.");
+		return { a, role };
+	}
+	function assignmentOf(rowId: unknown, item: unknown) {
+		const a = arrangementOf(rowId);
+		const s = a.assignments.find((x) => x.id === idOf(item));
+		if (!s) throw new InvalidInput("That's no longer in the arrangement.");
+		return { a, s };
+	}
+	function arrangementKindOf(rowId: unknown) {
+		const k = w().arrangementKind(idOf(rowId));
+		if (!k) throw new InvalidInput("That kind of arrangement is no longer here.");
+		return k;
+	}
+	function templateOf(rowId: unknown, item: unknown) {
+		const k = arrangementKindOf(rowId);
+		const role = k.roles.find((r) => r.id === idOf(item));
+		if (!role) throw new InvalidInput("That role is no longer here.");
+		return { k, role };
+	}
+	function kindOfRow(rowId: unknown) {
+		const k = w().kind(idOf(rowId));
+		if (!k) throw new InvalidInput("That kind is no longer here.");
+		return k;
+	}
+	/** A thing's words in history records. */
+	const thingName = (id: number) => w().thing(id)?.name ?? "—";
 
 	return {
 		declared: ui,
@@ -199,20 +327,33 @@ export function world(options: Options = {}): PluginDefinition {
 		},
 		views: {
 			[surface(THINGS)]: { search: true, filters: { kind: [], archived: [] } },
-			[surface(ARRANGEMENTS)]: { search: true, filters: { type: [] } },
+			[surface(ARRANGEMENTS)]: { search: true, filters: { kind: [] } },
 			[surface(HAPPENINGS)]: { search: true },
+			[surface(KINDS)]: {},
+			[surface(ARRANGEMENT_KINDS)]: {},
 		},
 		start(ctx) {
 			live = ctx;
 			const world = w();
-			// The `things` vocabulary: every thing, by the name choices show for it.
-			bindThings(() => [...world.labels()].map(([id, label]) => ({ id: String(id), label })));
+			// The vocabularies: every thing by the name choices show for it, the kinds and the arrangements.
+			bindLists({
+				things: () => [...world.labels()].map(([id, label]) => ({ id: String(id), label })),
+				kinds: () => world.kinds().map((k) => ({ id: String(k.id), label: k.name })),
+				arrangementKinds: () => world.arrangementKinds().map((k) => ({ id: String(k.id), label: k.name })),
+				arrangements: () => [...world.arrangementLabels()].map(([id, label]) => ({ id: String(id), label })),
+			});
+			bindIcons(ICONS.map((i) => i.icon));
 			const self = world.selfId();
 			// A sandboxed profile starts with fictional people and things, so the screens have something to show.
 			if (ctx.sandbox && world.things().length === 1) {
-				const ids = new Map(SAMPLE.map((t) => [t.name, world.addThing(t).id]));
+				const ids = new Map(SAMPLE.map((t) => [t.name, world.addThing({ name: t.name, notes: t.notes, kind: world.kindNamed(t.kind)!.id }).id]));
 				const id = (name: string) => (name === "Me" ? self : ids.get(name)!);
-				for (const a of SAMPLE_ARRANGEMENTS) world.addArrangement({ ...a, a: id(a.a), b: id(a.b) });
+				const made = new Map<string, number>();
+				for (const a of SAMPLE_ARRANGEMENTS) {
+					const { kind, parties, replaces, ...rest } = a;
+					const added = world.addArrangement({ ...rest, kind: world.arrangementKindNamed(kind)!.id, parties: parties.map((names) => names.map(id)), ...(replaces && { replaces: made.get(replaces)! }) });
+					if (a.name) made.set(a.name, added.id);
+				}
 				const day = (ago: number) => localDate(now() - ago * 86_400_000);
 				for (const h of SAMPLE_HAPPENINGS) world.addHappening({ title: h.title, date: day(h.daysAgo), things: h.things.map(id), notes: h.notes ?? "" });
 				for (const m of SAMPLE_MEASUREMENTS) world.addMeasurement({ thing: id(m.thing), quantity: m.quantity, value: m.value, unit: m.unit, date: day(m.daysAgo) });
@@ -237,6 +378,8 @@ export function world(options: Options = {}): PluginDefinition {
 			[surface(THINGS)]: async (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), await tasksView(ctx)),
 			[surface(ARRANGEMENTS)]: async (ctx, view) => arrangementsPage(w(), view, ctx, drafts.get(key(surface(ARRANGEMENTS), view.instance)), await tasksView(ctx)),
 			[surface(HAPPENINGS)]: (ctx, view) => happeningsPage(w(), view, ctx, drafts.get(key(surface(HAPPENINGS), view.instance))),
+			[surface(KINDS)]: (ctx, view) => kindsPage(w(), ctx, drafts.get(key(surface(KINDS), view.instance))),
+			[surface(ARRANGEMENT_KINDS)]: (ctx, view) => arrangementKindsPage(w(), ctx, drafts.get(key(surface(ARRANGEMENT_KINDS), view.instance))),
 		},
 		onClose(s, _ctx, { instance }) {
 			drafts.delete(key(s, instance));
@@ -245,11 +388,11 @@ export function world(options: Options = {}): PluginDefinition {
 			const k = key(s, instance);
 			switch (name) {
 				case "new-thing":
-					drafts.set(k, thingDraft());
+					drafts.set(k, thingDraft((w().kindNamed("Person") ?? w().kinds()[0]).name));
 					ctx.invalidate();
 					return;
 				case "new-arrangement":
-					drafts.set(k, arrangementDraft(w().selfId()));
+					drafts.set(k, arrangementDraft(w().arrangementKinds()[0].id, w().selfId()));
 					ctx.invalidate();
 					return;
 				case "new-happening":
@@ -294,14 +437,17 @@ export function world(options: Options = {}): PluginDefinition {
 					if (drafts.get(k)?.dialog !== "thing-new") return false;
 					return save(k, instance, THINGS, ctx, (d) => {
 						if (d.dialog !== "thing-new") throw new Error("unreachable");
-						const t = w().addThing({ name: d.name, kind: d.kind, notes: d.notes });
+						const kind = kindFrom([{ key: "kind", value: d.kind }], true)!;
+						const t = w().addThing({ name: d.name, kind: kind.id, notes: d.notes });
 						return { id: t.id, title: t.name };
 					});
 				case "save-arrangement":
 					if (drafts.get(k)?.dialog !== "arrangement-new") return false;
 					return save(k, instance, ARRANGEMENTS, ctx, (d) => {
 						if (d.dialog !== "arrangement-new") throw new Error("unreachable");
-						const a = w().addArrangement({ type: d.type, a: partyOf(d.a), b: partyOf(d.b), name: d.name, starts: d.starts, renews: d.renews, ends: d.ends, notes: d.notes });
+						const kind = d.kind ? w().arrangementKind(d.kind) : d.newKind ? arrangementKindFrom([{ key: "kind", value: d.newKind }], true) : undefined;
+						if (!kind) throw new InvalidInput("Choose its kind.");
+						const a = w().addArrangement({ kind: kind.id, parties: d.roles, name: d.name, starts: d.starts, renews: d.renews, ends: d.ends, notes: d.notes, replaces: idOrNull(d.replaces), parent: idOrNull(d.parent) });
 						return { id: a.id, title: w().title(a) };
 					});
 				case "save-happening":
@@ -382,7 +528,7 @@ export function world(options: Options = {}): PluginDefinition {
 					const t = thingOf(payload?.rowId);
 					const gone = guard(() => w().deleteThing(t.id))!;
 					ctx.recorded({ row: String(t.id), kind: "remove" });
-					for (const a of gone.arrangements) ctx.recorded({ row: String(a.id), field: "Party", from: t.name, to: "—" });
+					for (const a of gone.arrangements) ctx.recorded({ row: String(a.id), field: "People & things", from: t.name, to: "—" });
 					for (const h of gone.happenings) ctx.recorded({ row: String(h.id), field: "Involved", from: t.name, to: "—" });
 					ctx.toast(`Deleted ${t.name}`);
 					ctx.invalidate();
@@ -391,8 +537,11 @@ export function world(options: Options = {}): PluginDefinition {
 				case "delete-arrangement": {
 					const a = arrangementOf(payload?.rowId);
 					const title = w().title(a);
+					const links = w().linkedTo(a.id);
 					w().deleteArrangement(a.id);
 					ctx.recorded({ row: String(a.id), kind: "remove" });
+					for (const x of links.replacedBy) ctx.recorded({ row: String(x.id), field: "Replaces", from: title, to: "—" });
+					for (const x of links.parts) ctx.recorded({ row: String(x.id), field: "Part of", from: title, to: "—" });
 					ctx.toast(`Deleted ${title}`);
 					ctx.invalidate();
 					return;
@@ -405,6 +554,168 @@ export function world(options: Options = {}): PluginDefinition {
 					ctx.invalidate();
 					return;
 				}
+				// ── an arrangement's roles and who is in them ──
+				case "add-role": {
+					const a = arrangementOf(payload?.rowId);
+					drafts.set(k, { dialog: "role-new", arrangement: a.id, name: "", participation: "participant" });
+					ctx.invalidate();
+					return;
+				}
+				case "edit-role": {
+					const { a, role } = roleOf(payload?.rowId, payload?.item);
+					drafts.set(k, { dialog: "role-edit", arrangement: a.id, role: role.id, name: role.name, participation: role.participation });
+					ctx.invalidate();
+					return;
+				}
+				case "save-role":
+					return inDialog(k, (d): d is RoleDraft => d.dialog === "role-new", ctx, (d) => {
+						w().addRole(d.arrangement, { name: d.name, participation: d.participation });
+						ctx.recorded({ row: String(d.arrangement), field: "Roles", to: d.name });
+					});
+				case "save-role-edit":
+					return inDialog(k, (d): d is RoleDraft => d.dialog === "role-edit", ctx, (d) => {
+						const before = w().arrangement(d.arrangement)?.roles.find((r) => r.id === d.role);
+						w().changeRole(d.arrangement, d.role!, { name: d.name, participation: d.participation });
+						ctx.recorded({ row: String(d.arrangement), field: "Role", from: before?.name ?? "—", to: d.name });
+					});
+				case "remove-role": {
+					const { a, role } = roleOf(payload?.rowId, payload?.item);
+					guard(() => w().removeRole(a.id, role.id));
+					ctx.recorded({ row: String(a.id), field: "Roles", from: role.name, to: "—" });
+					ctx.invalidate();
+					return;
+				}
+				case "edit-assignment": {
+					const { a, s: x } = assignmentOf(payload?.rowId, payload?.item);
+					drafts.set(k, { dialog: "assignment-edit", arrangement: a.id, assignment: x.id, from: x.from, to: x.to });
+					ctx.invalidate();
+					return;
+				}
+				case "save-assignment":
+					return inDialog(k, (d): d is AssignmentDraft => d.dialog === "assignment-edit", ctx, (d) => {
+						const changed = w().changeAssignment(d.arrangement, d.assignment, { from: d.from, to: d.to });
+						const x = changed?.after.assignments.find((y) => y.id === d.assignment);
+						if (x && changed!.before !== changed!.after) ctx.recorded({ row: String(d.arrangement), field: thingName(x.thing), to: `${x.from || "start"} – ${x.to || "still"}` });
+					});
+				case "delete-assignment": {
+					const { a, s: x } = assignmentOf(payload?.rowId, payload?.item);
+					guard(() => w().deleteAssignment(a.id, x.id));
+					ctx.recorded({ row: String(a.id), field: a.roles.find((r) => r.id === x.role)?.name ?? "People & things", from: thingName(x.thing), to: "—" });
+					ctx.invalidate();
+					return;
+				}
+				// ── settings: kinds ──
+				case "new-kind":
+					drafts.set(k, { dialog: "kind-new", name: "", plural: "", color: HUES[w().kinds().length % HUES.length], icon: "shapes" });
+					ctx.invalidate();
+					return;
+				case "save-kind":
+					if (drafts.get(k)?.dialog !== "kind-new") return false;
+					return save(k, instance, KINDS, ctx, (d) => {
+						if (d.dialog !== "kind-new") throw new Error("unreachable");
+						const kind = w().addKind({ name: d.name, plural: d.plural, color: d.color, icon: d.icon });
+						return { id: kind.id, title: kind.name };
+					});
+				case "delete-kind": {
+					const kind = kindOfRow(payload?.rowId);
+					guard(() => w().deleteKind(kind.id));
+					ctx.recorded({ row: String(kind.id), kind: "remove" });
+					ctx.toast(`Deleted ${kind.name}`);
+					ctx.invalidate();
+					return;
+				}
+				case "delete-used-kind":
+					drafts.set(k, { dialog: "kind-delete", id: kindOfRow(payload?.rowId).id, to: "" });
+					ctx.invalidate();
+					return;
+				case "confirm-delete-kind":
+					return inDialog(k, (d): d is MoveDraft => d.dialog === "kind-delete", ctx, (d) => {
+						if (!d.to) throw new InvalidInput("Choose the kind its things move to.");
+						if (Number(d.to) === d.id) throw new InvalidInput("Choose another kind for its things: this one is going.");
+						const gone = w().deleteKind(d.id, Number(d.to));
+						if (!gone) throw new InvalidInput("That kind is no longer here.");
+						ctx.recorded({ row: String(d.id), kind: "remove" });
+						for (const t of gone.moved) ctx.recorded({ row: String(t.id), field: "Kind", from: gone.kind.name, to: w().kindOf(t).name });
+						ctx.toast(`Deleted ${gone.kind.name}`);
+					});
+				case "move-up":
+				case "move-down":
+					return moveKind(KIND, payload?.rowId, name === "move-up", ctx);
+				// ── settings: kinds of arrangement ──
+				case "new-arrangement-kind":
+					drafts.set(k, { dialog: "arrangement-kind-new", name: "", verb: "", color: HUES[(w().arrangementKinds().length * 3) % HUES.length], icon: "link" });
+					ctx.invalidate();
+					return;
+				case "save-arrangement-kind":
+					if (drafts.get(k)?.dialog !== "arrangement-kind-new") return false;
+					return save(k, instance, ARRANGEMENT_KINDS, ctx, (d) => {
+						if (d.dialog !== "arrangement-kind-new") throw new Error("unreachable");
+						const kind = w().addArrangementKind({ name: d.name, verb: d.verb, color: d.color, icon: d.icon });
+						return { id: kind.id, title: kind.name };
+					});
+				case "delete-arrangement-kind": {
+					const kind = arrangementKindOf(payload?.rowId);
+					guard(() => w().deleteArrangementKind(kind.id));
+					ctx.recorded({ row: String(kind.id), kind: "remove" });
+					ctx.toast(`Deleted ${kind.name}`);
+					ctx.invalidate();
+					return;
+				}
+				case "delete-used-arrangement-kind":
+					drafts.set(k, { dialog: "arrangement-kind-delete", id: arrangementKindOf(payload?.rowId).id, to: "" });
+					ctx.invalidate();
+					return;
+				case "confirm-delete-arrangement-kind":
+					return inDialog(k, (d): d is MoveDraft => d.dialog === "arrangement-kind-delete", ctx, (d) => {
+						if (!d.to) throw new InvalidInput("Choose the kind its arrangements move to.");
+						if (Number(d.to) === d.id) throw new InvalidInput("Choose another kind for its arrangements: this one is going.");
+						const gone = w().deleteArrangementKind(d.id, Number(d.to));
+						if (!gone) throw new InvalidInput("That kind of arrangement is no longer here.");
+						ctx.recorded({ row: String(d.id), kind: "remove" });
+						for (const a of gone.moved) ctx.recorded({ row: String(a.id), field: "Kind", from: gone.kind.name, to: w().arrangementKindOf(a).name });
+						ctx.toast(`Deleted ${gone.kind.name}`);
+					});
+				case "move-arrangement-kind-up":
+				case "move-arrangement-kind-down":
+					return moveKind(ARRANGEMENT_KIND, payload?.rowId, name === "move-arrangement-kind-up", ctx);
+				case "add-template":
+					drafts.set(k, { dialog: "template-new", kind: arrangementKindOf(payload?.rowId).id, name: "", participation: "participant", kinds: [] });
+					ctx.invalidate();
+					return;
+				case "edit-template": {
+					const { k: kind, role } = templateOf(payload?.rowId, payload?.item);
+					drafts.set(k, { dialog: "template-edit", kind: kind.id, role: role.id, name: role.name, participation: role.participation, kinds: role.kinds });
+					ctx.invalidate();
+					return;
+				}
+				case "save-template":
+					return inDialog(k, (d): d is TemplateDraft => d.dialog === "template-new", ctx, (d) => {
+						w().addTemplate(d.kind, { name: d.name, participation: d.participation, kinds: d.kinds });
+						ctx.recorded({ row: String(d.kind), field: "Roles", to: d.name });
+					});
+				case "save-template-edit":
+					return inDialog(k, (d): d is TemplateDraft => d.dialog === "template-edit", ctx, (d) => {
+						const before = w().arrangementKind(d.kind)?.roles.find((r) => r.id === d.role);
+						w().changeTemplate(d.kind, d.role!, { name: d.name, participation: d.participation, kinds: d.kinds });
+						ctx.recorded({ row: String(d.kind), field: "Role", from: before?.name ?? "—", to: d.name });
+					});
+				case "move-template-up": {
+					const { k: kind, role } = templateOf(payload?.rowId, payload?.item);
+					const at = kind.roles.findIndex((r) => r.id === role.id);
+					if (at === 0) return { unchanged: true };
+					guard(() => w().moveTemplate(kind.id, role.id, kind.roles[at - 1].id));
+					ctx.recorded({ row: String(kind.id), field: "Roles", from: kind.roles.map((r) => r.name).join(", "), to: w().arrangementKind(kind.id)!.roles.map((r) => r.name).join(", ") });
+					ctx.invalidate();
+					return;
+				}
+				case "remove-template": {
+					const { k: kind, role } = templateOf(payload?.rowId, payload?.item);
+					guard(() => w().removeTemplate(kind.id, role.id));
+					ctx.recorded({ row: String(kind.id), field: "Roles", from: role.name, to: "—" });
+					ctx.invalidate();
+					return;
+				}
+				// ── going around ──
 				case "open-happening":
 					ctx.navigate(HAPPENINGS, { select: String(happeningOf(payload?.item ?? payload?.rowId).id) });
 					return;
@@ -417,35 +728,57 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				}
 				case "open-party": {
-					const t = thingOf(payload?.item ?? payload?.rowId);
-					ctx.navigate(THINGS, { select: String(t.id) });
+					const { s: x } = assignmentOf(payload?.rowId, payload?.item);
+					ctx.navigate(THINGS, { select: String(thingOf(String(x.thing)).id) });
 					return;
 				}
+				case "open-linked":
+					ctx.navigate(ARRANGEMENTS, { select: String(arrangementOf(payload?.item).id) });
+					return;
 				case "field": {
 					const { form, field, value, rowId } = payload ?? {};
 					if (typeof form === "string" && form.endsWith("-draft")) return draftField(k, field, value, ctx);
+					const done = (r: { before: unknown; after: unknown } | undefined) => {
+						ctx.invalidate();
+						return r && r.before === r.after ? { unchanged: true } : undefined;
+					};
 					if (form === "thing") {
 						const t = thingOf(rowId);
-						if (field !== "name" && field !== "kind" && field !== "notes") return false;
-						const { before, after } = guard(() => w().changeThing(t.id, { [field]: String(value ?? "") }))!;
-						ctx.invalidate();
-						return before === after ? { unchanged: true } : undefined;
+						if (field === "name" || field === "notes") return done(guard(() => w().changeThing(t.id, { [field]: String(value ?? "") })));
+						if (field === "kind") return done(guard(() => w().changeThing(t.id, { kind: kindFrom(value, true)!.id })));
+						return false;
 					}
 					if (form === "happening") {
 						const h = happeningOf(rowId);
 						if (field !== "title" && field !== "date" && field !== "things" && field !== "notes") return false;
-						const { before, after } = guard(() => w().changeHappening(h.id, field === "things" ? { things: involvedOf(value) } : { [field]: String(value ?? "") }))!;
-						ctx.invalidate();
-						return before === after ? { unchanged: true } : undefined;
+						return done(guard(() => w().changeHappening(h.id, field === "things" ? { things: involvedOf(value) } : { [field]: String(value ?? "") })));
 					}
 					if (form === "arrangement") {
 						const a = arrangementOf(rowId);
-						if (!(ARRANGEMENT_FIELDS as readonly string[]).includes(field)) return false;
-						const patch: Partial<ArrangementState> = field === "a" || field === "b" ? { [field]: partyOf(value) } : { [field]: String(value ?? "") };
-						if ((field === "a" || field === "b") && patch[field as "a" | "b"] === null) throw new InvalidInput(`Choose its ${arrangementTypeOf(a.type)[field as "a" | "b"]}.`);
-						const { before, after } = guard(() => w().changeArrangement(a.id, patch))!;
-						ctx.invalidate();
-						return before === after ? { unchanged: true } : undefined;
+						if ((ARRANGEMENT_TEXT as readonly string[]).includes(field)) return done(guard(() => w().changeArrangement(a.id, { [field]: String(value ?? "") } as Partial<ArrangementState>)));
+						if (field === "kind") return done(guard(() => w().changeArrangement(a.id, { kind: arrangementKindFrom(value, true)!.id })));
+						if (field === "replaces" || field === "parent") return done(guard(() => w().changeArrangement(a.id, { [field]: idOrNull(value) })));
+						const slot = ROLE_SLOTS.indexOf(field);
+						if (slot >= 0) {
+							const role = a.roles[slot];
+							if (!role) throw new InvalidInput("That role is no longer here.");
+							return done(guard(() => w().setRole(a.id, role.id, involvedOf(value))));
+						}
+						return false;
+					}
+					if (form === "kind") {
+						const kind = kindOfRow(rowId);
+						if (field === "name" || field === "plural") return done(guard(() => w().changeKind(kind.id, { [field]: String(value ?? "") })));
+						if (field === "color") return done(guard(() => w().changeKind(kind.id, { color: value as never })));
+						if (field === "icon") return done(guard(() => w().changeKind(kind.id, { icon: iconFrom(value) })));
+						return false;
+					}
+					if (form === "arrangement-kind") {
+						const kind = arrangementKindOf(rowId);
+						if (field === "name" || field === "verb") return done(guard(() => w().changeArrangementKind(kind.id, { [field]: String(value ?? "") })));
+						if (field === "color") return done(guard(() => w().changeArrangementKind(kind.id, { color: value as never })));
+						if (field === "icon") return done(guard(() => w().changeArrangementKind(kind.id, { icon: iconFrom(value) })));
+						return false;
 					}
 					return false;
 				}
