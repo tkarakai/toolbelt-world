@@ -51,6 +51,8 @@ export const isParticipation = (v: unknown): v is Participation => v === "partic
  * empty). Its arrangements name it by `id`, so a change here shows in every one of them.
  */
 export type RoleTemplate = { id: number; name: string; participation: Participation; kinds: number[] };
+/** A role as an editor sends it: with the id of one the kind has, or none for a new one. */
+export type RoleEdit = Omit<RoleTemplate, "id"> & { id?: number };
 
 /**
  * A kind of arrangement (Insurance, Lease): its roles, which every arrangement of it has, and
@@ -457,6 +459,55 @@ export class World {
 			}
 		}
 		return this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles }, this.now());
+	}
+
+	/**
+	 * What saving a kind's roles as `roles` would take away: everyone, now or before, in a role the
+	 * list leaves out, on each arrangement of the kind.
+	 */
+	roleLosses(kindId: number, roles: RoleEdit[]): { arrangement: Arrangement; assignment: Assignment; role: string }[] {
+		const k = this.arrangementKind(kindId);
+		if (!k) return [];
+		const kept = new Set(roles.map((r) => r.id).filter((id) => id !== undefined));
+		return k.roles.filter((r) => !kept.has(r.id)).flatMap((r) => this.templateUses(kindId, r.id).map((u) => ({ ...u, role: r.name })));
+	}
+
+	/**
+	 * Sets a kind of arrangement's roles, in order, as its editor sends them: one with an `id` the
+	 * kind has is that role (renamed, its place or kinds changed), one without is new, and a role
+	 * left out is removed with everyone in it (`roleLosses` says who first). Every arrangement of
+	 * the kind has them at once. Refused when someone in a role wouldn't fit the kinds it takes.
+	 */
+	setRoles(kindId: number, edits: RoleEdit[]): { kind: ArrangementKind; touched: Arrangement[] } {
+		const k = this.arrangementKind(kindId);
+		if (!k) throw new Invalid("That kind of arrangement is no longer here.");
+		if (!edits.length) throw new Invalid("A kind of arrangement has at least one role.");
+		let next = Math.max(0, ...k.roles.map((r) => r.id));
+		const roles = this.checkRoles(edits.map(({ id, ...r }) => ({ ...r, id: id !== undefined && k.roles.some((x) => x.id === id) ? id : ++next })));
+		for (const role of roles) {
+			if (!role.kinds.length) continue;
+			const misfit = this.templateUses(kindId, role.id).find((u) => !role.kinds.includes(this.thing(u.assignment.thing)?.kind ?? -1));
+			if (misfit) {
+				const t = this.thing(misfit.assignment.thing)!;
+				throw new Invalid(`${t.name} is ${role.name} in ${this.title(misfit.arrangement)} and is ${this.kindOf(t).name.toLowerCase()}: ${role.name} has to take ${this.kindOf(t).name.toLowerCase()} too, or take ${t.name} out first.`);
+			}
+		}
+		const ids = new Set(roles.map((r) => r.id));
+		return this.store.transaction(() => {
+			const touched = this.arrangementsOfKind(kindId)
+				.filter((a) => a.assignments.some((s) => !ids.has(s.role)))
+				.map((a) => this.store.change<ArrangementState>(ARRANGEMENT, a.id, { assignments: a.assignments.filter((s) => ids.has(s.role)) }, this.now())!.after);
+			const changed = this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles }, this.now());
+			return { kind: changed?.after ?? this.arrangementKind(kindId)!, touched };
+		});
+	}
+
+	/** The kind of arrangement dialog's Save: its fields and its roles (`setRoles`), together or not at all. */
+	saveArrangementKind(id: number, patch: Partial<Omit<ArrangementKindState, "order" | "roles">>, roles: RoleEdit[]) {
+		return this.store.transaction(() => {
+			this.changeArrangementKind(id, patch);
+			return this.setRoles(id, roles);
+		});
 	}
 
 	/** Who or what is or was in a kind's role, on each arrangement of the kind. */

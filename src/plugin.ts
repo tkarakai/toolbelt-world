@@ -6,11 +6,11 @@ import { dataDir, DECLARED_LIMITS, HUES, InvalidInput, PERSON, type Context, typ
 import { join } from "node:path";
 import { ARRANGEMENTS, bindIcons, bindLists, HAPPENINGS, ROLE_SLOTS, SETTINGS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { ARRANGEMENT_KIND, ICONS, isHue, isParticipation, KIND, listWords, localDate, measured, World, type ArrangementState, type Document, type SubjectType } from "./model";
+import { ARRANGEMENT_KIND, ICONS, isHue, isParticipation, KIND, listWords, localDate, measured, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType } from "./model";
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS } from "./sample";
 import { Invalid, Store } from "./store";
 import { subjectsService, Tasks, TASKS_POLL_MS } from "./services";
-import { arrangementDraft, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingsPage, type AssignmentDraft, type Draft, type KindChangeDraft, type MoveDraft, type TasksView, type TemplateDraft, type TemplateRemoveDraft } from "./ui";
+import { arrangementDraft, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView } from "./ui";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
 export type Opener = (path: string, reveal: boolean) => void;
@@ -219,6 +219,21 @@ export function world(options: Options = {}): PluginDefinition {
 		return icon.icon;
 	}
 
+	/** A new role's key in the kind of arrangement dialog. */
+	let roleKeys = 0;
+	/**
+	 * The roles list as its options field sends it: an item with a key is that role (renamed or
+	 * moved), one without is a new participant, and one left out is gone.
+	 */
+	function rolesFrom(roles: RoleDraft[], value: unknown): RoleDraft[] {
+		if (!Array.isArray(value)) throw new InvalidInput("Send the roles as a list.");
+		return value.map((item) => {
+			const text = String((item as { text?: unknown })?.text ?? "").replace(/\s+/g, " ").trim();
+			const known = roles.find((r) => r.key === (item as { key?: unknown })?.key);
+			return known ? { ...known, name: text || known.name } : { key: `new${++roleKeys}`, name: text, participation: "participant" as const, kinds: [] };
+		});
+	}
+
 	function draftField(k: string, field: string, value: unknown, ctx: Context) {
 		const d = drafts.get(k);
 		if (!d) return false;
@@ -257,18 +272,23 @@ export function world(options: Options = {}): PluginDefinition {
 		} else if (d.dialog === "assignment-edit") {
 			if (field === "from" || field === "to") set({ [field]: text });
 			else return false;
-		} else if (d.dialog === "kind-new" || d.dialog === "arrangement-kind-new") {
+		} else if (d.dialog === "kind" || d.dialog === "arrangement-kind") {
 			if (field === "name" || field === "plural" || field === "verb") set({ [field]: text });
 			else if (field === "color" && isHue(value)) set({ color: value });
 			else if (field === "icon") set({ icon: iconFrom(value) });
-			else return false;
+			else if (d.dialog === "arrangement-kind" && field === "roles") set({ roles: rolesFrom(d.roles, value) });
+			else if (d.dialog === "arrangement-kind" && /^(place|takes)[1-9]$/.test(field)) {
+				const at = Number(field.slice(5)) - 1;
+				if (!d.roles[at]) throw new InvalidInput("That role is no longer here.");
+				const roles = [...d.roles];
+				if (field.startsWith("place")) {
+					if (!isParticipation(value)) throw new InvalidInput("A role is a participant or the subject.");
+					roles[at] = { ...roles[at], participation: value };
+				} else roles[at] = { ...roles[at], kinds: kindsOf(value) };
+				set({ roles });
+			} else return false;
 		} else if (d.dialog === "kind-delete" || d.dialog === "arrangement-kind-delete") {
 			if (field === "to") set({ to: text });
-			else return false;
-		} else if (d.dialog === "template-new" || d.dialog === "template-edit") {
-			if (field === "name") set({ name: text });
-			else if (field === "participation" && isParticipation(value)) set({ participation: value });
-			else if (field === "kinds") set({ kinds: kindsOf(value) });
 			else return false;
 		} else return false;
 		ctx.invalidate();
@@ -315,11 +335,19 @@ export function world(options: Options = {}): PluginDefinition {
 		if (!k) throw new InvalidInput("That kind of arrangement is no longer here.");
 		return k;
 	}
-	function templateOf(rowId: unknown, item: unknown) {
-		const k = arrangementKindOf(rowId);
-		const role = k.roles.find((r) => r.id === idOf(item));
-		if (!role) throw new InvalidInput("That role is no longer here.");
-		return { k, role };
+	/** Records what a kind's dialog changed on its row, field by field, as History shows them. */
+	function recordKind(row: string, before: Partial<ArrangementKindState & KindState>, after: Partial<ArrangementKindState & KindState>, ctx: Context) {
+		const icon = (id: string | undefined) => ICONS.find((i) => i.icon === id)?.label ?? id ?? "";
+		const roles = (r: ArrangementKindState["roles"] | undefined) => (r ?? []).map((x) => `${x.name}${x.participation === "subject" ? " (subject)" : ""}${x.kinds.length ? ` [${x.kinds.map((k) => w().kind(k)?.name ?? "—").join(", ")}]` : ""}`).join(", ");
+		const fields: [string, string, string][] = [
+			["Name", before.name ?? "", after.name ?? ""],
+			["Group", before.plural ?? "", after.plural ?? ""],
+			["Reads as", before.verb ?? "", after.verb ?? ""],
+			["Color", before.color ?? "", after.color ?? ""],
+			["Icon", icon(before.icon), icon(after.icon)],
+			["Roles", roles(before.roles), roles(after.roles)],
+		];
+		for (const [field, from, to] of fields) if (from !== to) ctx.recorded({ row, field, from: from || "—", to: to || "—" });
 	}
 	function kindOfRow(rowId: unknown) {
 		const k = w().kind(idOf(rowId));
@@ -606,16 +634,28 @@ export function world(options: Options = {}): PluginDefinition {
 				}
 				// ── settings: kinds ──
 				case "new-kind":
-					drafts.set(k, { dialog: "kind-new", name: "", plural: "", color: HUES[w().kinds().length % HUES.length], icon: "shapes" });
+					drafts.set(k, { dialog: "kind", name: "", plural: "", color: HUES[w().kinds().length % HUES.length], icon: "shapes" });
 					ctx.invalidate();
 					return;
-				case "save-kind":
-					if (drafts.get(k)?.dialog !== "kind-new") return false;
-					return save(k, instance, SETTINGS, ctx, (d) => {
-						if (d.dialog !== "kind-new") throw new Error("unreachable");
-						const kind = w().addKind({ name: d.name, plural: d.plural, color: d.color, icon: d.icon });
-						return { id: kind.id, title: kind.name };
+				case "edit-kind": {
+					const kind = kindOfRow(payload?.rowId);
+					drafts.set(k, { dialog: "kind", id: kind.id, name: kind.name, plural: kind.plural, color: kind.color, icon: kind.icon });
+					ctx.invalidate();
+					return;
+				}
+				case "save-kind": {
+					const d = drafts.get(k);
+					if (d?.dialog !== "kind") return false;
+					if (d.id === undefined)
+						return save(k, instance, SETTINGS, ctx, () => {
+							const kind = w().addKind({ name: d.name, plural: d.plural, color: d.color, icon: d.icon });
+							return { id: kind.id, title: kind.name };
+						});
+					return inDialog(k, (x): x is KindDraft => x === d, ctx, () => {
+						const changed = w().changeKind(d.id!, { name: d.name, plural: d.plural, color: d.color, icon: d.icon });
+						if (changed && changed.before !== changed.after) recordKind(String(d.id), changed.before, changed.after, ctx);
 					});
+				}
 				case "delete-kind": {
 					const kind = kindOfRow(payload?.rowId);
 					guard(() => w().deleteKind(kind.id));
@@ -643,16 +683,38 @@ export function world(options: Options = {}): PluginDefinition {
 					return moveKind(KIND, payload?.rowId, name === "move-up", ctx);
 				// ── settings: kinds of arrangement ──
 				case "new-arrangement-kind":
-					drafts.set(k, { dialog: "arrangement-kind-new", name: "", verb: "", color: HUES[(w().arrangementKinds().length * 3) % HUES.length], icon: "link" });
+					drafts.set(k, { dialog: "arrangement-kind", name: "", verb: "", color: HUES[(w().arrangementKinds().length * 3) % HUES.length], icon: "link", roles: World.NEW_ROLES.map((r) => ({ ...r, key: `new${++roleKeys}` })) });
 					ctx.invalidate();
 					return;
+				case "edit-arrangement-kind": {
+					const kind = arrangementKindOf(payload?.rowId);
+					drafts.set(k, { dialog: "arrangement-kind", id: kind.id, name: kind.name, verb: kind.verb, color: kind.color, icon: kind.icon, roles: kind.roles.map((r) => ({ key: `r${r.id}`, id: r.id, name: r.name, participation: r.participation, kinds: r.kinds })) });
+					ctx.invalidate();
+					return;
+				}
 				case "save-arrangement-kind":
-					if (drafts.get(k)?.dialog !== "arrangement-kind-new") return false;
-					return save(k, instance, SETTINGS, ctx, (d) => {
-						if (d.dialog !== "arrangement-kind-new") throw new Error("unreachable");
-						const kind = w().addArrangementKind({ name: d.name, verb: d.verb, color: d.color, icon: d.icon });
-						return { id: kind.id, title: kind.name };
+				case "save-arrangement-kind-losing": {
+					const d = drafts.get(k);
+					if (d?.dialog !== "arrangement-kind") return false;
+					const roles = d.roles.map(({ id, name, participation, kinds }) => ({ ...(id !== undefined && { id }), name, participation, kinds }));
+					if (d.id === undefined)
+						return save(k, instance, SETTINGS, ctx, () => {
+							const kind = w().addArrangementKind({ name: d.name, verb: d.verb, color: d.color, icon: d.icon, roles });
+							return { id: kind.id, title: kind.name };
+						});
+					// Saving takes people out with the roles removed: only the Save that asks first does that.
+					const losses = w().roleLosses(d.id, roles);
+					if (losses.length && name !== "save-arrangement-kind-losing") throw new InvalidInput("Roles you removed have people or things in them: save again to take them out.");
+					return inDialog(k, (x): x is ArrangementKindDraft => x === d, ctx, () => {
+						const before = w().arrangementKind(d.id!)!;
+						const done = w().saveArrangementKind(d.id!, { name: d.name, verb: d.verb, color: d.color, icon: d.icon }, roles);
+						recordKind(String(d.id), before, done.kind, ctx);
+						for (const a of done.touched) {
+							const gone = losses.filter((l) => l.arrangement.id === a.id);
+							for (const role of new Set(gone.map((l) => l.role))) ctx.recorded({ row: String(a.id), field: role, from: listWords(gone.filter((l) => l.role === role).map((l) => thingName(l.assignment.thing))), to: "—" });
+						}
 					});
+				}
 				case "delete-arrangement-kind": {
 					const kind = arrangementKindOf(payload?.rowId);
 					guard(() => w().deleteArrangementKind(kind.id));
@@ -678,52 +740,6 @@ export function world(options: Options = {}): PluginDefinition {
 				case "move-arrangement-kind-up":
 				case "move-arrangement-kind-down":
 					return moveKind(ARRANGEMENT_KIND, payload?.rowId, name === "move-arrangement-kind-up", ctx);
-				case "add-template":
-					drafts.set(k, { dialog: "template-new", kind: arrangementKindOf(payload?.rowId).id, name: "", participation: "participant", kinds: [] });
-					ctx.invalidate();
-					return;
-				case "edit-template": {
-					const { k: kind, role } = templateOf(payload?.rowId, payload?.item);
-					drafts.set(k, { dialog: "template-edit", kind: kind.id, role: role.id, name: role.name, participation: role.participation, kinds: role.kinds });
-					ctx.invalidate();
-					return;
-				}
-				case "save-template":
-					return inDialog(k, (d): d is TemplateDraft => d.dialog === "template-new", ctx, (d) => {
-						w().addTemplate(d.kind, { name: d.name, participation: d.participation, kinds: d.kinds });
-						ctx.recorded({ row: String(d.kind), field: "Roles", to: d.name });
-					});
-				case "save-template-edit":
-					return inDialog(k, (d): d is TemplateDraft => d.dialog === "template-edit", ctx, (d) => {
-						const before = w().arrangementKind(d.kind)?.roles.find((r) => r.id === d.role);
-						w().changeTemplate(d.kind, d.role!, { name: d.name, participation: d.participation, kinds: d.kinds });
-						ctx.recorded({ row: String(d.kind), field: "Role", from: before?.name ?? "—", to: d.name });
-					});
-				case "move-template-up": {
-					const { k: kind, role } = templateOf(payload?.rowId, payload?.item);
-					const at = kind.roles.findIndex((r) => r.id === role.id);
-					if (at === 0) return { unchanged: true };
-					guard(() => w().moveTemplate(kind.id, role.id, kind.roles[at - 1].id));
-					ctx.recorded({ row: String(kind.id), field: "Roles", from: kind.roles.map((r) => r.name).join(", "), to: w().arrangementKind(kind.id)!.roles.map((r) => r.name).join(", ") });
-					ctx.invalidate();
-					return;
-				}
-				case "remove-template": {
-					const { k: kind, role } = templateOf(payload?.rowId, payload?.item);
-					drafts.set(k, { dialog: "template-remove", kind: kind.id, role: role.id });
-					ctx.invalidate();
-					return;
-				}
-				case "confirm-remove-template":
-					return inDialog(k, (d): d is TemplateRemoveDraft => d.dialog === "template-remove", ctx, (d) => {
-						const role = w().arrangementKind(d.kind)?.roles.find((r) => r.id === d.role);
-						if (!role) throw new InvalidInput("That role is no longer here.");
-						const uses = w().templateUses(d.kind, d.role);
-						const done = w().removeTemplate(d.kind, d.role);
-						ctx.recorded({ row: String(d.kind), field: "Roles", from: role.name, to: "—" });
-						for (const a of done.touched) ctx.recorded({ row: String(a.id), field: role.name, from: listWords(uses.filter((u) => u.arrangement.id === a.id).map((u) => thingName(u.assignment.thing))), to: "—" });
-						ctx.toast(`Removed ${role.name} from ${done.kind.name}`);
-					});
 				// ── going around ──
 				case "open-happening":
 					ctx.navigate(HAPPENINGS, { select: String(happeningOf(payload?.item ?? payload?.rowId).id) });
@@ -749,7 +765,7 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				case "field": {
 					const { form, field, value, rowId } = payload ?? {};
-					if (typeof form === "string" && form.endsWith("-draft")) return draftField(k, field, value, ctx);
+					if (typeof form === "string" && (form.endsWith("-draft") || form === "arrangement-kind-roles")) return draftField(k, field, value, ctx);
 					const done = (r: { before: unknown; after: unknown } | undefined) => {
 						ctx.invalidate();
 						return r && r.before === r.after ? { unchanged: true } : undefined;
@@ -787,20 +803,6 @@ export function world(options: Options = {}): PluginDefinition {
 							if (!role) throw new InvalidInput("That role is no longer here.");
 							return done(guard(() => w().setRole(a.id, role.id, involvedOf(value))));
 						}
-						return false;
-					}
-					if (form === "kind") {
-						const kind = kindOfRow(rowId);
-						if (field === "name" || field === "plural") return done(guard(() => w().changeKind(kind.id, { [field]: String(value ?? "") })));
-						if (field === "color") return done(guard(() => w().changeKind(kind.id, { color: value as never })));
-						if (field === "icon") return done(guard(() => w().changeKind(kind.id, { icon: iconFrom(value) })));
-						return false;
-					}
-					if (form === "arrangement-kind") {
-						const kind = arrangementKindOf(rowId);
-						if (field === "name" || field === "verb") return done(guard(() => w().changeArrangementKind(kind.id, { [field]: String(value ?? "") })));
-						if (field === "color") return done(guard(() => w().changeArrangementKind(kind.id, { color: value as never })));
-						if (field === "icon") return done(guard(() => w().changeArrangementKind(kind.id, { icon: iconFrom(value) })));
 						return false;
 					}
 					return false;

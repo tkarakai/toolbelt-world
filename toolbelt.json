@@ -26,7 +26,8 @@
       "ui.row-pane",
       "ui.action-key",
       "agent.lists",
-      "ui.tag-multiple"
+      "ui.tag-multiple",
+      "ui.options-field"
     ],
     "optional": [
       "event.unchanged",

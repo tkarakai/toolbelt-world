@@ -241,21 +241,29 @@ newest first, grouped by month. Search matches what happened, who it involved an
 - New happening starts today.
 
 **Settings** (`screen:settings`), as OnTrack keeps its labels: a page of two cards, each with its
-New action (`on: "page:settings"`) and table.
+New action (`on: "page:settings"`) and a table without drawers. Each row offers Edit (E, inline),
+which opens the same dialog as New with the row's values, Delete, Move up and Move down. A dialog
+changes nothing until Save, which records each field it changed on the row.
 
-- **Kinds of people & things**: the table `kinds`, Kind (with its icon), Group and Things, in the
-  person's order. New kind opens `kind-new` (Name, Group, Color, Icon). The drawer: the `kind`
-  form (Name as the heading, Group, Color as the hues, Icon as a tag whose values are the labels of
-  `ICONS`; with `ui.rich-tag-picker` the page's `icons` catalog, keyed by label, gives each its
-  icon). Emptying Icon is refused. Row actions: Move up, Move down, and Delete: at once for an
-  unused kind, else through `kind-delete`, which asks for the kind its things move to.
-- **Kinds of arrangement**: the table `arrangement-kinds`, Kind, Reads as and Arrangements. New kind
-  of arrangement opens `arrangement-kind-new` (Name, Reads as, Color, Icon). The drawer: the
-  `arrangement-kind` form, then **Roles**, which every arrangement of it has: Add role and Edit
-  (`template-new`, `template-edit`: Name, Place, Takes), Move up and Remove, which opens
-  `template-remove`, naming who leaves which arrangement, before `confirm-remove-template`. A used
-  kind's delete asks where its arrangements go (`arrangement-kind-delete`), naming who the chosen
-  kind has no place for.
+- **Kinds of people & things**: the table `kinds`: Kind (its icon and its color as a dot), Group,
+  Only for roles (the roles of kinds of arrangement whose kinds include it, "Insurer (Insurance)")
+  and Things, in the person's order. The `kind` dialog ("New kind" or "Edit Home", form
+  `kind-draft`): Name, Group, Color as the hues and Icon as a tag whose values are the labels of
+  `ICONS` (with `ui.rich-tag-picker` the page's `icons` catalog, keyed by label, gives each its
+  icon); emptying Icon is refused. Delete is at once for an unused kind, else through
+  `kind-delete`, which asks for the kind its things move to.
+- **Kinds of arrangement**: the table `arrangement-kinds`: Kind, Reads as, Roles (a pill each, and
+  under them the subject and what each role takes) and Arrangements. The `arrangement-kind` dialog:
+  `arrangement-kind-draft` (Name, Reads as, Color, Icon), then `arrangement-kind-roles`: Roles as
+  an `options` field (`ui.options-field`: renamed in place, added, removed, dragged; each item
+  counts who is in it now), and for each role in the list, Place (`placeN`) and Takes (`takesN`),
+  labeled by its name. The draft keeps each role by a key (`r<id>` for the kind's, `new<n>` for
+  added ones), and Save sends them to `World.saveArrangementKind` (`setRoles`): ids keep their
+  roles, new ones get the next ids, and a role left out is removed with whoever was in it. While a
+  removed role has people or things in it (`roleLosses`), the dialog lists them and its fact
+  `loses` makes Save `save-arrangement-kind-losing`, which asks first; the plain Save is refused.
+  A used kind's delete asks where its arrangements go (`arrangement-kind-delete`), naming who the
+  chosen kind has no place for.
 
 **Sandbox mode**: a sandboxed profile with only Me starts with `SAMPLE`, `SAMPLE_ARRANGEMENTS` and
 `SAMPLE_HAPPENINGS`, `SAMPLE_MEASUREMENTS` (dated back from today) and `SAMPLE_DOCUMENTS`, fictional,
@@ -351,7 +359,7 @@ and a failure that leaves it as it was. `test/services.test.ts` calls `subjects`
 refusals, Make a task and Make a renewal task, a failed and a slow provider, not allowed, absent,
 and an older host. `test/plugin.test.ts` runs the plugin on the SDK's
 fake host: every render is checked against the declaration (`host.rejected`) and every message
-against the host's validators (`host.invalid`); it covers the four screens (Settings with its two tables), their drawers, New
+against the host's validators (`host.invalid`); it covers the four screens (Settings with its two tables and their dialogs), their drawers, New
 dialogs and refusals, kind changes and role removals that ask first, Log a happening from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
 Archive and its revert, deletes, links between screens, search and filters, the sandbox sample
 measurements and documents (opening through an injected opener, the sandbox's refusal to open, the
