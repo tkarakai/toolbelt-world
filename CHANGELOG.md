@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.2.0 — 2026-12-20
 - **World's settings live in ToolBelt's Settings.** With ToolBelt 0.46, the kinds of people, things and arrangements are under Settings → Plugin settings → World, also reached by the cog in World's header. Older ToolBelts keep them as a tab.
 - **Tasks open in OnTrack.** Click a task in a person's, thing's, arrangement's or happening's details and OnTrack shows it, selected; Back (⌘[) returns to World. Needs ToolBelt 0.46 and an OnTrack that supports it.
 - `subjects` API 1.2.0: each subject says which World screen shows it (`screen`), so another plugin can open it there with ToolBelt's `navigate.plugins`.
