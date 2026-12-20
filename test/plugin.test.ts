@@ -464,6 +464,8 @@ test("Kinds has no drawers: its columns say each kind's group, the roles only fo
 	const icon = dialog.children.at(-1).fields.find((f: any) => f.id === "icon");
 	expect(icon.value).toEqual([{ key: "icon", value: "Shapes" }]);
 	expect(icon.keys).toHaveLength(1);
+	// It always has one: its pill has no × (hosts that know `required`).
+	expect(icon.required).toBe(true);
 	expect(icon.keys[0]).toMatchObject({ key: "icon", catalog: "icons" });
 	await event(K, "field", { form: "kind-draft", field: "name", value: "Boat" });
 	await event(K, "field", { form: "kind-draft", field: "plural", value: "Boats" });
@@ -556,10 +558,10 @@ test("Kinds of arrangement has no drawers: its columns say how each reads, its r
 	expect(ins.pane).toBeUndefined();
 	expect(ins.cells).toMatchObject({ name: { text: "Insurance", icon: "shield", dot: "blue" }, reads: "Insurer insures Insured", count: 1 });
 	expect(ins.cells.roles.tags.map((t: any) => t.text)).toEqual(["Insurer", "Insured", "Policyholder"]);
-	expect(ins.cells.roles.tags.map((t: any) => [t.color, t.tooltip])).toEqual([
-		["blue", "Participant · takes organization"],
-		["muted", "Subject, what it's about · takes any kind"],
-		["blue", "Participant · takes person or organization"],
+	expect(ins.cells.roles.tags).toEqual([
+		{ text: "Insurer", tooltip: "Participant · takes organization" },
+		{ text: "Insured", tooltip: "Subject, what it's about · takes any kind" },
+		{ text: "Policyholder", tooltip: "Participant · takes person or organization" },
 	]);
 	expect(ins.actions).toEqual(["edit-arrangement-kind", "delete-used-arrangement-kind", "move-arrangement-kind-up", "move-arrangement-kind-down"]);
 });

@@ -71,7 +71,7 @@ const KIND_FIELDS = {
 	name: { label: "Name", type: "text" as const, describe: "The kind's name (Vehicle), as a thing's Kind reads." },
 	plural: { label: "Group", type: "text" as const, describe: "What People & things calls a group of them (Vehicles); the name when empty." },
 	color: { label: "Color", type: "color" as const },
-	icon: { label: "Icon", type: "tags" as const, keys: { vocabulary: "icon-tag" }, describe: 'Its icon, as the "icon" tag: one of the icons in Vocabulary "icon-tag", by name. It always has one.' },
+	icon: { label: "Icon", type: "tags" as const, keys: { vocabulary: "icon-tag" }, required: true, describe: 'Its icon, as the "icon" tag: one of the icons in Vocabulary "icon-tag", by name. It always has one.' },
 };
 const ARRANGEMENT_KIND_FIELDS = {
 	name: { label: "Name", type: "text" as const, describe: "The kind's name (Insurance)." },
