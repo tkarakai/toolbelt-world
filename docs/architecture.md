@@ -250,10 +250,11 @@ changes nothing until Save, which records each field it changed on the row.
   and Things, in the person's order. The `kind` dialog ("New kind" or "Edit Home", form
   `kind-draft`): Name, Group, Color as the hues and Icon as a tag whose values are the labels of
   `ICONS` (with `ui.rich-tag-picker` the page's `icons` catalog, keyed by label, gives each its
-  icon); emptying Icon is refused. Delete is at once for an unused kind, else through
+  icon). Icon is declared `required` (both dialogs): hosts that know it give its pill no ×, and
+  emptying it is refused either way. Delete is at once for an unused kind, else through
   `kind-delete`, which asks for the kind its things move to.
-- **Kinds of arrangement**: the table `arrangement-kinds`: Kind, Reads as, Roles (a pill each, and
-  under them the subject and what each role takes) and Arrangements. The `arrangement-kind` dialog:
+- **Kinds of arrangement**: the table `arrangement-kinds`: Kind, Reads as, Roles (a plain pill each,
+  in no color of its own; hovering one says its place and what it takes) and Arrangements. The `arrangement-kind` dialog:
   `arrangement-kind-draft` (Name, Reads as, Color, Icon), then `arrangement-kind-roles`: Roles as
   an `options` field (`ui.options-field`: renamed in place, added, removed, dragged; each item
   counts who is in it now), and for each role in the list, Place (`placeN`) and Takes (`takesN`),

@@ -747,8 +747,8 @@ function arrangementKindRow(w: World, k: ArrangementKind, facts: ReturnType<type
 		cells: {
 			name: { text: k.name, icon: k.icon, dot: k.color },
 			reads: readsAs(k),
-			// Each role a pill in the kind's color, the subject's gray; hovering one says what it takes.
-			roles: { text: "", tags: k.roles.map((r) => ({ text: r.name, color: r.participation === "subject" ? ("muted" as const) : k.color, tooltip: roleWords(w, r) })) },
+			// Each role a plain pill; hovering one says its place and what it takes.
+			roles: { text: "", tags: k.roles.map((r) => ({ text: r.name, tooltip: roleWords(w, r) })) },
 			count,
 		},
 	});
@@ -763,7 +763,7 @@ function kindDialog(w: World, d: KindDraft, ctx: Context) {
 			...errorText(d.error),
 			ui.form("kind-draft", {
 				values: { name: d.name, plural: d.plural, color: d.color, icon: iconValue(d.icon) },
-				fields: { name: { placeholder: "Boat, Bank account, School…", autofocus: true }, plural: { placeholder: d.name || "Boats" }, icon: { keys: iconKeys(ctx) } },
+				fields: { name: { placeholder: "Boat, Bank account, School…", autofocus: true }, plural: { placeholder: d.name || "Boats" }, icon: { keys: iconKeys(ctx), required: true } },
 			}),
 		],
 	});
@@ -796,7 +796,7 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 			...errorText(d.error),
 			ui.form("arrangement-kind-draft", {
 				values: { name: d.name, verb: d.verb, color: d.color, icon: iconValue(d.icon) },
-				fields: { name: { placeholder: "Guardianship, Partnership…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: { keys: iconKeys(ctx) } },
+				fields: { name: { placeholder: "Guardianship, Partnership…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: { keys: iconKeys(ctx), required: true } },
 			}),
 			ui.form("arrangement-kind-roles", {
 				facts,
