@@ -6,7 +6,7 @@ import type { Context, Facts, Hue, Node, Row, TagCatalog, TagKey, View } from "@
 import { existsSync } from "node:fs";
 import { ARCHIVED, arrangementFacts, ARRANGEMENTS, HAPPENINGS, kindFacts, roleFacts, ROLE_SLOTS, SUBJECT_TYPES, THINGS, thingFacts, ui } from "./declared";
 import type { Task } from "./services";
-import { dateWords, fileName, ICONS, listWords, measured, ME_WORDS, monthWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Happening, type HappeningState, type Kind, type Participation, type RoleTemplate, type SubjectType, type Thing, World } from "./model";
+import { dateWords, fileName, ICONS, listWords, measured, ME_WORDS, monthWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Happening, type HappeningState, type Kind, type Participation, roleColor, type RoleTemplate, type SubjectType, type Thing, World } from "./model";
 
 /** A New dialog's draft, per instance, until Save or Cancel. */
 export type ThingDraft = { dialog: "thing-new"; name: string; kind: string; notes: string; error?: string };
@@ -26,7 +26,7 @@ export type AssignmentDraft = { dialog: "assignment-edit"; arrangement: number; 
 /** The kind dialog's draft: a new kind, or the kind `id` being edited, until Save. */
 export type KindDraft = { dialog: "kind"; id?: number; name: string; plural: string; color: Hue; icon: string; error?: string };
 /** A role in the kind of arrangement dialog: `key` keeps it through renames and moves; `id` is the kind's role it edits (none: new). */
-export type RoleDraft = { key: string; id?: number; name: string; participation: Participation; kinds: number[] };
+export type RoleDraft = { key: string; id?: number; name: string; participation: Participation; kinds: number[]; color?: Hue };
 /** The kind of arrangement dialog's draft: a new kind, or the kind `id` being edited, with its roles, until Save. */
 export type ArrangementKindDraft = { dialog: "arrangement-kind"; id?: number; name: string; verb: string; color: Hue; icon: string; roles: RoleDraft[]; error?: string };
 /** Deleting a kind (or kind of arrangement) something is of: where those go. */
@@ -747,8 +747,8 @@ function arrangementKindRow(w: World, k: ArrangementKind, facts: ReturnType<type
 		cells: {
 			name: { text: k.name, icon: k.icon, dot: k.color },
 			reads: readsAs(k),
-			// Each role a plain pill; hovering one says its place and what it takes.
-			roles: { text: "", tags: k.roles.map((r) => ({ text: r.name, tooltip: roleWords(w, r) })) },
+			// Each role a pill in its color (picked in the dialog); hovering one says its place and what it takes.
+			roles: { text: "", tags: k.roles.map((r) => ({ text: r.name, color: roleColor(k, r), tooltip: roleWords(w, r) })) },
 			count,
 		},
 	});
@@ -800,9 +800,9 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 			}),
 			ui.form("arrangement-kind-roles", {
 				facts,
-				values: { roles: d.roles.map((r) => ({ key: r.key, text: r.name, ...(kind && { count: r.id !== undefined ? (counts.get(r.id) ?? 0) : 0 }) })), ...slots },
+				values: { roles: d.roles.map((r) => ({ key: r.key, text: r.name, color: roleColor(d, r), ...(kind && { count: r.id !== undefined ? (counts.get(r.id) ?? 0) : 0 }) })), ...slots },
 				fields: {
-					roles: { reorder: true, placeholder: "Add role", description: `Every ${d.name.trim().toLowerCase() || "such"} arrangement has these, in this order: it reads between the first two.${kind ? " Renaming one renames it on all of them; the number is who is in it now." : ""}` },
+					roles: { colors: true, reorder: true, placeholder: "Add role", description: `Every ${d.name.trim().toLowerCase() || "such"} arrangement has these, in this order: it reads between the first two.${kind ? " Renaming one renames it on all of them; the number is who is in it now." : ""}` },
 					...slotFields,
 				},
 			}),

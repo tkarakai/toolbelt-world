@@ -6,7 +6,7 @@ import { dataDir, DECLARED_LIMITS, HUES, InvalidInput, PERSON, type Context, typ
 import { join } from "node:path";
 import { ARRANGEMENTS, bindIcons, bindLists, HAPPENINGS, ROLE_SLOTS, SETTINGS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { ARRANGEMENT_KIND, ICONS, isHue, isParticipation, KIND, listWords, localDate, measured, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType } from "./model";
+import { ARRANGEMENT_KIND, ICONS, isHue, isParticipation, KIND, listWords, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType } from "./model";
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS } from "./sample";
 import { Invalid, Store } from "./store";
 import { subjectsService, Tasks, TASKS_POLL_MS } from "./services";
@@ -230,7 +230,10 @@ export function world(options: Options = {}): PluginDefinition {
 		return value.map((item) => {
 			const text = String((item as { text?: unknown })?.text ?? "").replace(/\s+/g, " ").trim();
 			const known = roles.find((r) => r.key === (item as { key?: unknown })?.key);
-			return known ? { ...known, name: text || known.name } : { key: `new${++roleKeys}`, name: text, participation: "participant" as const, kinds: [] };
+			// The host gives a new item the color the list uses least; a picked dot sends its hue.
+			const sent = (item as { color?: unknown })?.color;
+			const color = isHue(sent) ? sent : known?.color;
+			return known ? { ...known, name: text || known.name, ...(color && { color }) } : { key: `new${++roleKeys}`, name: text, participation: "participant" as const, kinds: [], ...(color && { color }) };
 		});
 	}
 
@@ -339,6 +342,12 @@ export function world(options: Options = {}): PluginDefinition {
 	function recordKind(row: string, before: Partial<ArrangementKindState & KindState>, after: Partial<ArrangementKindState & KindState>, ctx: Context) {
 		const icon = (id: string | undefined) => ICONS.find((i) => i.icon === id)?.label ?? id ?? "";
 		const roles = (r: ArrangementKindState["roles"] | undefined) => (r ?? []).map((x) => `${x.name}${x.participation === "subject" ? " (subject)" : ""}${x.kinds.length ? ` [${x.kinds.map((k) => w().kind(k)?.name ?? "—").join(", ")}]` : ""}`).join(", ");
+		// A kept role whose color changed, as "Insured slate" → "Insured green".
+		const hue = (k: Partial<ArrangementKindState>, x: ArrangementKindState["roles"][number]) => roleColor({ color: k.color ?? "slate" }, x);
+		const recolored = (after.roles ?? []).flatMap((x) => {
+			const was = before.roles?.find((r) => r.id === x.id);
+			return was && hue(before, was) !== hue(after, x) ? [[`${x.name} ${hue(before, was)}`, `${x.name} ${hue(after, x)}`]] : [];
+		});
 		const fields: [string, string, string][] = [
 			["Name", before.name ?? "", after.name ?? ""],
 			["Group", before.plural ?? "", after.plural ?? ""],
@@ -346,6 +355,7 @@ export function world(options: Options = {}): PluginDefinition {
 			["Color", before.color ?? "", after.color ?? ""],
 			["Icon", icon(before.icon), icon(after.icon)],
 			["Roles", roles(before.roles), roles(after.roles)],
+			["Role colors", recolored.map((c) => c[0]).join(", "), recolored.map((c) => c[1]).join(", ")],
 		];
 		for (const [field, from, to] of fields) if (from !== to) ctx.recorded({ row, field, from: from || "—", to: to || "—" });
 	}
@@ -688,7 +698,7 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				case "edit-arrangement-kind": {
 					const kind = arrangementKindOf(payload?.rowId);
-					drafts.set(k, { dialog: "arrangement-kind", id: kind.id, name: kind.name, verb: kind.verb, color: kind.color, icon: kind.icon, roles: kind.roles.map((r) => ({ key: `r${r.id}`, id: r.id, name: r.name, participation: r.participation, kinds: r.kinds })) });
+					drafts.set(k, { dialog: "arrangement-kind", id: kind.id, name: kind.name, verb: kind.verb, color: kind.color, icon: kind.icon, roles: kind.roles.map((r) => ({ key: `r${r.id}`, id: r.id, name: r.name, participation: r.participation, kinds: r.kinds, ...(r.color && { color: r.color }) })) });
 					ctx.invalidate();
 					return;
 				}
@@ -696,7 +706,8 @@ export function world(options: Options = {}): PluginDefinition {
 				case "save-arrangement-kind-losing": {
 					const d = drafts.get(k);
 					if (d?.dialog !== "arrangement-kind") return false;
-					const roles = d.roles.map(({ id, name, participation, kinds }) => ({ ...(id !== undefined && { id }), name, participation, kinds }));
+					// Every role saves the color its dot shows, picked or not.
+					const roles = d.roles.map(({ id, name, participation, kinds, ...r }) => ({ ...(id !== undefined && { id }), name, participation, kinds, color: roleColor(d, { participation, ...r }) }));
 					if (d.id === undefined)
 						return save(k, instance, SETTINGS, ctx, () => {
 							const kind = w().addArrangementKind({ name: d.name, verb: d.verb, color: d.color, icon: d.icon, roles });

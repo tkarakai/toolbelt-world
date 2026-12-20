@@ -559,9 +559,10 @@ test("Kinds of arrangement has no drawers: its columns say how each reads, its r
 	expect(ins.cells).toMatchObject({ name: { text: "Insurance", icon: "shield", dot: "blue" }, reads: "Insurer insures Insured", count: 1 });
 	expect(ins.cells.roles.tags.map((t: any) => t.text)).toEqual(["Insurer", "Insured", "Policyholder"]);
 	expect(ins.cells.roles.tags).toEqual([
-		{ text: "Insurer", tooltip: "Participant · takes organization" },
-		{ text: "Insured", tooltip: "Subject, what it's about · takes any kind" },
-		{ text: "Policyholder", tooltip: "Participant · takes person or organization" },
+		// Its own color, else the kind's (a subject's slate) until one is picked.
+		{ text: "Insurer", color: "blue", tooltip: "Participant · takes organization" },
+		{ text: "Insured", color: "slate", tooltip: "Subject, what it's about · takes any kind" },
+		{ text: "Policyholder", color: "blue", tooltip: "Participant · takes person or organization" },
 	]);
 	expect(ins.actions).toEqual(["edit-arrangement-kind", "delete-used-arrangement-kind", "move-arrangement-kind-up", "move-arrangement-kind-down"]);
 });
@@ -574,11 +575,12 @@ test("Edit opens a kind of arrangement with its roles: renamed, added, moved and
 	await event(AK, "edit-arrangement-kind", { rowId: ins });
 	const roles = () => tree(AK).dialog.children.find((n: any) => n.type === "form" && n.id === "arrangement-kind-roles");
 	expect(tree(AK).dialog).toMatchObject({ id: "arrangement-kind", title: "Edit Insurance" });
-	// The list counts who is in each role now.
+	// The list counts who is in each role now, each with its color's dot to pick another.
+	expect(roles().fields[0]).toMatchObject({ colors: true, reorder: true });
 	expect(roles().fields[0].value).toEqual([
-		{ key: "r1", text: "Insurer", count: 1 },
-		{ key: "r2", text: "Insured", count: 1 },
-		{ key: "r3", text: "Policyholder", count: 0 },
+		{ key: "r1", text: "Insurer", color: "blue", count: 1 },
+		{ key: "r2", text: "Insured", color: "slate", count: 1 },
+		{ key: "r3", text: "Policyholder", color: "blue", count: 0 },
 	]);
 	expect(roles().fields.slice(1).map((f: any) => [f.id, f.label, f.value])).toEqual([
 		["place1", "Insurer", "participant"],
@@ -606,6 +608,40 @@ test("Edit opens a kind of arrangement with its roles: renamed, added, moved and
 		["Policyholder", 0],
 	]);
 	expect(row(AK, "Insurance").cells.reads).toBe("Insurer insures Beneficiary");
+});
+
+test("a role's dot picks its color: a new role comes with the host's, and Save keeps and records them", async () => {
+	await start(insured, { caps: [...CAPS, "ui.options-field"] });
+	await host!.open(S);
+	const ins = row(AK, "Insurance").id;
+	await event(AK, "edit-arrangement-kind", { rowId: ins });
+	const roles = () => tree(AK).dialog.children.find((n: any) => n.type === "form" && n.id === "arrangement-kind-roles");
+	// Insured's dot picks green; a new Beneficiary comes with the color the host gave it.
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "roles", value: [{ key: "r1", text: "Insurer", color: "blue" }, { key: "r2", text: "Insured", color: "green" }, { key: "r3", text: "Policyholder", color: "blue" }, { text: "Beneficiary", color: "amber" }] });
+	expect(roles().fields[0].value.map((o: any) => [o.text, o.color])).toEqual([
+		["Insurer", "blue"],
+		["Insured", "green"],
+		["Policyholder", "blue"],
+		["Beneficiary", "amber"],
+	]);
+	// A color that isn't one keeps the role's.
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "roles", value: [{ key: "r1", text: "Insurer", color: "plaid" }, { key: "r2", text: "Insured", color: "green" }, { key: "r3", text: "Policyholder" }, { key: roles().fields[0].value[3].key, text: "Beneficiary", color: "amber" }] });
+	expect(roles().fields[0].value.map((o: any) => o.color)).toEqual(["blue", "green", "blue", "amber"]);
+	const result = await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" });
+	expect(result.error).toBeUndefined();
+	expect(result.records).toContainEqual({ row: ins, field: "Role colors", from: "Insured slate", to: "Insured green" });
+	expect(row(AK, "Insurance").cells.roles.tags.map((t: any) => [t.text, t.color])).toEqual([
+		["Insurer", "blue"],
+		["Insured", "green"],
+		["Policyholder", "blue"],
+		["Beneficiary", "amber"],
+	]);
+	// Changing the kind's color later leaves the roles' own colors as they are.
+	await event(AK, "edit-arrangement-kind", { rowId: ins });
+	await event(AK, "field", { form: "arrangement-kind-draft", field: "color", value: "red" });
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBeUndefined();
+	expect(row(AK, "Insurance").cells.roles.tags.map((t: any) => t.color)).toEqual(["blue", "green", "blue", "amber"]);
+	expect(withWorld((w) => w.arrangementKindNamed("Insurance")!.roles.map((r) => r.color))).toEqual(["blue", "green", "blue", "amber"]);
 });
 
 test("removing a role someone is in names who leaves, and only the Save that asks first takes them out", async () => {
