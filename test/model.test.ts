@@ -260,22 +260,40 @@ test("deleting a thing takes it out of its arrangements, each with a revision", 
 test("happenings are past facts, newest first, about things that exist", () => {
 	const me = w.selfId();
 	const pepper = w.addThing({ name: "Pepper", kind: kindId(w, "Pet") }).id;
-	const today = w.addHappening({ title: "  Vet   visit ", things: [pepper, pepper, me] });
-	expect(today).toMatchObject({ title: "Vet visit", date: "2026-12-19", things: [pepper, me], notes: "" });
-	w.addHappening({ title: "Adopted Pepper", date: "2023-04-02", things: [me, pepper] });
+	const today = w.addHappening({ title: "  Vet   visit ", involved: [pepper, pepper, me] });
+	expect(today).toMatchObject({ title: "Vet visit", date: "2026-12-19", involved: [pepper, me], notes: "" });
+	w.addHappening({ title: "Adopted Pepper", date: "2023-04-02", involved: [me, pepper] });
 	expect(w.happenings().map((h) => h.title)).toEqual(["Vet visit", "Adopted Pepper"]);
 	expect(w.happeningsOf(pepper)).toHaveLength(2);
-	expect(w.involved(today)).toEqual(["Pepper", "Me"]);
+	expect(w.involvedLabels(today)).toEqual(["Pepper", "Me"]);
 	expect(() => w.addHappening({ title: "Future", date: "2026-12-20" })).toThrow("can't be after today");
 	expect(() => w.addHappening({ title: "", date: "2026-12-01" })).toThrow("What happened can't be empty.");
 	expect(() => w.addHappening({ title: "x", date: "2026-02-30" })).toThrow("isn't a date");
-	expect(() => w.addHappening({ title: "x", things: [9999] })).toThrow(Invalid);
+	expect(() => w.addHappening({ title: "x", involved: [9999] })).toThrow(Invalid);
 	expect(() => w.changeHappening(today.id, { date: "" })).toThrow("Say when it happened.");
 	expect(w.store.revisions(today.id)[0].validFrom).toBe("2026-12-19");
 	const gone = w.deleteThing(pepper)!;
-	expect(gone.happenings.map((h) => h.things)).toEqual([[me], [me]]);
+	expect(gone.happenings.map((h) => h.involved)).toEqual([[me], [me]]);
 	expect(w.deleteHappening(today.id)!.title).toBe("Vet visit");
 	expect(w.happenings()).toHaveLength(1);
+});
+
+test("a happening can involve arrangements too; deleting one takes it out", () => {
+	const me = w.selfId();
+	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
+	const harbor = w.addThing({ name: "Harbor Mutual", kind: kindId(w, "Organization") }).id;
+	const ins = w.addArrangement({ kind: akindId(w, "Insurance"), parties: [[harbor], [car], [me]], name: "Car insurance" });
+	const claim = w.addHappening({ title: "Windshield claim", date: "2026-11-02", involved: [car, ins.id] });
+	expect(w.happeningsOf(ins.id).map((h) => h.id)).toEqual([claim.id]);
+	expect(w.involvedLabels(claim)).toEqual(["Car", "Car insurance"]);
+	expect(w.involvedOf(claim)).toEqual({ things: [car], arrangements: [ins.id] });
+	expect(w.typeOf(ins.id)).toBe("arrangement");
+	expect(w.typeOf(claim.id)).toBe("happening");
+	expect(w.happeningLabels().get(claim.id)).toBe("Windshield claim, Nov 2, 2026");
+	// A happening can't involve another happening.
+	expect(() => w.addHappening({ title: "Follow-up", involved: [claim.id] })).toThrow("no longer in World");
+	const gone = w.deleteArrangement(ins.id)!;
+	expect(gone.happenings.map((h) => h.involved)).toEqual([[car]]);
 });
 
 test("measurements: numbers as people write them, units kept per quantity, past days only", () => {

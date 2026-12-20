@@ -36,9 +36,10 @@ there, and an arrangement's people and things take you back.
   new arrangement of it starts with, and what kinds each role takes. An arrangement can rename its
   roles and add its own (a guarantor) without changing its kind.
 
-**Happenings** are what happened and when: an oil change, a vaccination, a purchase, with who and
-what it involved and notes (mileage, cost, who did it). Only the past: something to do later is a
-task in OnTrack. A thing's drawer shows what happened to it, newest first, with Log a happening.
+**Happenings** are what happened and when: an oil change, a vaccination, a purchase, a claim, with
+the people, things and arrangements it involved (pick the kind first, then which ones) and notes
+(mileage, cost, who did it). Only the past: something to do later is a task in OnTrack. A thing's
+and an arrangement's drawers show what happened to them, newest first, with Log a happening.
 
 **Measurements and documents** live in a thing's drawer. A measurement is a reading on a day (the
 car's odometer, the cat's weight): the drawer shows the latest of each and every reading. A
@@ -47,8 +48,9 @@ expires: World opens it or shows it in Finder, says when it's missing, and never
 changes it.
 
 - **OnTrack's tasks**: with OnTrack installed and World allowed to use its tasks (Settings →
-  Plugins → Services), a thing's drawer lists the open tasks about it and offers Make a task, and
-  an arrangement with a renewal or end date offers Make a renewal task, due then. A change in
+  Plugins → Services), the drawers of things, arrangements and happenings list the open tasks
+  about them and offer Make a task, and an arrangement with a renewal or end date offers Make a
+  renewal task, due then. A change in
   OnTrack shows when you open World, and within 30 seconds while it's open. World keeps no
   tasks and reminds of nothing itself: OnTrack does. OnTrack, allowed to use World's people and
   things, can say what a task is about and record what happened.
@@ -59,16 +61,17 @@ Your data stays on your Mac, in World's data folder. World never touches your fi
 
 ## For plugin authors
 
-World provides `subjects`, the person's people, things and places, so a plugin can say what
-something is about and record what happened. Declare it in `toolbelt.json` and call it through
+World provides `subjects`, the person's people, things and places (and, since API 1.1, their
+arrangements and happenings), so a plugin can say what something is about and record what
+happened. Declare it in `toolbelt.json` and call it through
 ToolBelt:
 
 ```json
-"services": { "uses": [{ "id": "subjects", "api": "1.0", "purpose": "Say which of your people and things a task is about." }] }
+"services": { "uses": [{ "id": "subjects", "api": "1.1", "purpose": "Say which of your people, things and arrangements a task is about." }] }
 ```
 
 ```ts
-const { subjects } = await ctx.services.call("subjects", "list", { query: "car" });
+const { subjects } = await ctx.services.call("subjects", "list", { query: "car", types: ["thing", "arrangement"] });
 await ctx.services.call("subjects", "recordHappening", { title: "Oil change", subjects: [subjects[0].id] });
 ```
 

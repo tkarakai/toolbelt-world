@@ -54,7 +54,8 @@ stays as it was.
 records (with Other, stone, only when a thing or an arrangement was "other"); each thing's and
 arrangement's `kind` holds the record's id; an arrangement's two parties (`type`, `a`, `b`) become
 its own roles, copied from its kind with no kind limits, with each party in the role it had and
-the record's creation day as `added`; `replaces` and `parent` start empty. `seeded` is set, so the
+the record's creation day as `added`; `replaces` and `parent` start empty; a happening's `things`
+become its `involved`. `seeded` is set, so the
 defaults aren't made again. `test/fixtures/world-0.1.0.sqlite`, made by World 0.1.0's own code,
 is what the tests and `verify-package.ts` upgrade.
 
@@ -123,10 +124,13 @@ date. Ownership shares come later, with money.
 
 ### Happenings
 
-`{ title, date, things, notes }`: something that happened, on a day, to the things it involved (an
-oil change, a vaccination, a purchase). A past fact, never a plan: its date is needed and can't be
-after today (something to do later is a task in OnTrack). `things` are thing ids, each once, at
-most 50; a deleted thing leaves them (a revision of each happening). A new happening's first
+`{ title, date, involved, notes }`: something that happened, on a day, to the things and
+arrangements it involved (an oil change, a vaccination, a purchase, a claim). A past fact, never a
+plan: its date is needed and can't be after today (something to do later is a task in OnTrack).
+`involved` holds thing and arrangement ids (one id sequence covers every type, so an id says which
+it is: `typeOf`), each once, at most 50; a deleted thing or arrangement leaves them (a revision of
+each happening). **Labels** (`happeningLabels`): what happened and its date ("Oil change, Dec 7,
+2026"), with the id too when two match. A new happening's first
 revision holds from its date (`valid_from`); later changes are corrections, recorded when made.
 
 ### Measurements
@@ -204,7 +208,8 @@ counts each kind.
   dates, ended ones muted; Edit dates opens `assignment-edit`, Delete removes a mistake, and with
   `ui.list-open` clicking one opens the thing (`open-party`). **Roles**: its own, each with how
   many are in it now; Add role (`role-new`), Edit (`role-edit`) and Remove. **Linked arrangements**:
-  Replaces, Replaced by, Part of and Includes, each opening the other (`open-linked`).
+  Replaces, Replaced by, Part of and Includes, each opening the other (`open-linked`). **What
+  happened**: as on a thing, with Log a happening involving the arrangement.
 - New arrangement starts as the first kind with Me in its first role; a Kind typed as a new name
   shows a new kind's roles and adds the kind on Save.
 
@@ -216,9 +221,14 @@ keys must be its whole vocabulary, so a field per role can't take a set of its o
 newest first, grouped by month. Search matches what happened, who it involved and its notes.
 
 - Row action: Delete, which asks first.
-- The drawer: the `happening` form (What happened as the heading, When, Involved as tags over the
-  `involved` vocabulary, Notes), then **Involved**, which with `ui.list-open` opens the thing
-  (`open-involved`).
+- The drawer: the `happening` form (What happened as the heading, When, Involved, Notes), then
+  **Tasks** (as on a thing) and **Involved**, which with `ui.list-open` opens the thing or the
+  arrangement (`open-involved`).
+- **Involved** (and Make a task's About) is a tags field with a key per type of record, picked
+  first, then which one by its label: `thing` (Person or thing) and `arrangement`, and for About
+  `happening` too (`subjectKeys`, vocabularies `involve-tag` and `about-tag`). Each key holds
+  several (`ui.tag-multiple`, required). With `ui.rich-tag-picker` the values come from the
+  page's `things`, `arrangements` and `happenings` catalogs, with their icons, kinds and dates.
 - New happening starts today.
 
 **Kinds** (`screen:kinds`): the table `kinds`, Kind (with its icon), Group and Things, in the
@@ -246,19 +256,23 @@ without stays missing, to show that state.
 The contracts are public and versioned: a new major `api` for anything that breaks callers, a new
 minor for additions. Both need capability `services` (optional: without it, World works alone).
 
-### `subjects` (World provides, API 1.0.0)
+### `subjects` (World provides, API 1.1.0)
 
-A subject is one of World's things: `{ id, name, label, kind, kindLabel, archived, self }`. `id`
-is World's id as text and stays when the person renames it; `label` is the name as World's choices
-show it, unique (`labels`); `kind` is the id of the person's kind, as text (`kindLabel` its name: the person can rename it);
-`self` marks Me, the person. Every caller
+A subject is one of World's things, arrangements or happenings: `{ id, type, typeLabel, name,
+label, kind, kindLabel, archived, self, date? }`. `id` is World's id as text and stays when the
+person renames it; `type` is `thing`, `arrangement` or `happening` (1.1; `typeLabel` "Person or
+thing", "Arrangement", "Happening"); `label` is the name as World's choices show it, unique. A
+thing's `kind` is the id of the person's kind, as text (`kindLabel` its name: the person can rename
+it), and `self` marks Me, the person. An arrangement's `name` is how it reads, its `kind` its kind
+of arrangement's, and it is `archived` once it has ended. A happening's `kind` is "" (`kindLabel`
+"Happening") and `date` its day. Every caller
 sees the same subjects: they are the person's, not the caller's.
 
 | Method | Params | Answer |
 | --- | --- | --- |
-| `list` | `{ query?, limit?, archived? }`: `query` matches every word in a name, kind or notes; `limit` 1–500 (200); archived ones only with `archived: true` | `{ subjects, total }`, in People & things' order; `total` counts all that matched |
-| `get` | `{ ids: [...] }`, at most 500 | `{ subjects }`, each with `dates`: `[{ what, date }]`, its arrangements' renewals and ends and its documents' expiries from today on, soonest first; ids World doesn't have are left out |
-| `recordHappening` | `{ title, date?, subjects?, notes? }`: as New happening takes them, `date` today or earlier (today) | `{ id }` of the happening |
+| `list` | `{ query?, limit?, archived?, types? }`: `types` (1.1) some of `thing`, `arrangement`, `happening` (`thing` alone when left out, as 1.0 answered); `query` matches every word in a name, kind or notes (an arrangement's people and things too); `limit` 1–500 (200); archived things and ended arrangements only with `archived: true` | `{ subjects, total }`: things in People & things' order, then arrangements in Arrangements' order, then happenings newest first; `total` counts all that matched |
+| `get` | `{ ids: [...] }`, at most 500 | `{ subjects }`, each with `dates`: `[{ what, date }]` from today on, soonest first: a thing's arrangements' renewals and ends and its documents' expiries, an arrangement's own, none for a happening; ids World doesn't have are left out |
+| `recordHappening` | `{ title, date?, subjects?, notes? }`: as New happening takes them, `date` today or earlier (today); `subjects` things or (1.1) arrangements | `{ id }` of the happening |
 
 Params World would refuse (a bad id, a future date, an empty title) answer `invalid` with words
 people can read. `forget` deletes nothing: a happening a caller recorded is the person's.
@@ -280,12 +294,13 @@ instead of the tasks. A change of the service's state (`onServiceState`) drops t
 OnTrack doesn't say when its tasks change, so World learns of it by asking: with `in-view`, when
 one of its screens comes into view (`onInView`) and every `TASKS_POLL_MS` (30 s) while one stays
 there (`Tasks.check`), drawing again only when the answer differs. Out of view it doesn't ask. While
-`tasks` is available, a thing's and an arrangement's facts say so (`tasks`), and their drawers
-show **Tasks**: the open tasks about the thing, or about the arrangement's parties but Me
-(`renewalAbout`), as `#42 Renew the car insurance` with the state and due date. While World isn't
+`tasks` is available, a thing's, an arrangement's and a happening's facts say so (`tasks`), and
+their drawers show **Tasks**: the open tasks about it, as `#42 Renew the car insurance` with the
+state and due date. While World isn't
 allowed yet, the card says ToolBelt's reason; without OnTrack, or on older hosts, there is no card.
-Make a task (things) and Make a renewal task (arrangements with a renewal or end date: titled
-"Renew …", due then) open the Make a task dialog (`task-draft`: Task, Due, About, Notes); its Save
+Make a task (all three) and Make a renewal task (arrangements with a renewal or end date: titled
+"Renew …", due then, about the arrangement) open the Make a task dialog (`task-draft`: Task, Due,
+About, Notes); its Save
 (`save-task`, `external`) calls `create`, and OnTrack's refusal shows in the dialog. World records
 nothing: the task is OnTrack's. ToolBelt can't yet show another plugin's screen, so a task isn't a
 link.
@@ -297,7 +312,8 @@ screens' only source of actions and forms; ToolBelt refuses a render that doesn'
 Opening a New dialog is `view`; its Save is the one change, so adding a record costs one approval.
 Fields are set in drawers (`write` forms), each edit one approval unless the person allows more.
 The `things` vocabulary lists every thing by its label, and the person is Me. `involved` lists
-the same as flags, for a happening's Involved tags and an arrangement's roles; an agent's value for
+the same as flags, for an arrangement's roles; `involve-tag` and `about-tag` list things,
+arrangements and (for About) the newest 1,000 happenings by label, a key per type; an agent's value for
 a tags field replaces the list, so the descriptions say to name what stays too. `kinds` and
 `arrangement-kinds` list the kinds by id (for filters and moves), `kind-tag` and
 `arrangement-kind-tag` by name as one free-form key, `kind-flags` the kinds a role takes,
@@ -317,7 +333,7 @@ ids, stable JSON, the schema check. `test/model.test.ts`: Me, checks, labels, th
 kinds of arrangement, editing, reordering and deleting them, roles copied from the kind and what
 they take, a role's pills and their dates, an arrangement's own roles, Replaces and Part of, how
 arrangements read (with plural verbs), ended, deleting a party; happenings' checks, order and
-deleting a thing. `test/upgrade.test.ts` upgrades the 0.1.0 fixture: kinds, roles, every revision,
+deleting a thing; happenings that involve arrangements, and deleting one. `test/upgrade.test.ts` upgrades the 0.1.0 fixture: kinds, roles, every revision,
 and a failure that leaves it as it was. `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
 refusals, Make a task and Make a renewal task, a failed and a slow provider, not allowed, absent,
 and an older host. `test/plugin.test.ts` runs the plugin on the SDK's
