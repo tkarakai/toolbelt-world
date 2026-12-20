@@ -20,7 +20,7 @@ export const TYPES = ["thing", "arrangement", "happening"] as const satisfies re
  * name. An arrangement (1.1): its kind of arrangement's, and `archived` once it has ended. A
  * happening (1.1): `kind` "", `kindLabel` "Happening" and its `date`.
  */
-export type Subject = { id: string; type: SubjectType; typeLabel: string; name: string; label: string; kind: string; kindLabel: string; archived: boolean; self: boolean; date?: string };
+export type Subject = { id: string; type: SubjectType; typeLabel: string; name: string; label: string; kind: string; kindLabel: string; icon: string; archived: boolean; self: boolean; date?: string };
 /** What's coming up about a subject: an arrangement's renewal or end, a document's expiry. */
 export type SubjectDate = { what: string; date: string };
 
@@ -53,6 +53,7 @@ export function subjectsService(w: () => World): ServiceDefinition {
 		label: labels.get(t.id) ?? t.name,
 		kind: String(t.kind),
 		kindLabel: w().kindOf(t).name,
+		icon: w().kindOf(t).icon,
 		archived: t.archived,
 		self: w().isSelf(t),
 	});
@@ -64,6 +65,7 @@ export function subjectsService(w: () => World): ServiceDefinition {
 		label: arrangements.get(a.id) ?? w().title(a, labels),
 		kind: String(a.kind),
 		kindLabel: w().arrangementKindOf(a).name,
+		icon: w().arrangementKindOf(a).icon,
 		archived: w().ended(a),
 		self: false,
 	});
@@ -75,6 +77,7 @@ export function subjectsService(w: () => World): ServiceDefinition {
 		label: happenings.get(h.id) ?? h.title,
 		kind: "",
 		kindLabel: "Happening",
+		icon: "history",
 		archived: false,
 		self: false,
 		date: h.date,

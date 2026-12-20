@@ -259,13 +259,14 @@ minor for additions. Both need capability `services` (optional: without it, Worl
 ### `subjects` (World provides, API 1.1.0)
 
 A subject is one of World's things, arrangements or happenings: `{ id, type, typeLabel, name,
-label, kind, kindLabel, archived, self, date? }`. `id` is World's id as text and stays when the
+label, kind, kindLabel, icon, archived, self, date? }`. `id` is World's id as text and stays when the
 person renames it; `type` is `thing`, `arrangement` or `happening` (1.1; `typeLabel` "Person or
 thing", "Arrangement", "Happening"); `label` is the name as World's choices show it, unique. A
 thing's `kind` is the id of the person's kind, as text (`kindLabel` its name: the person can rename
 it), and `self` marks Me, the person. An arrangement's `name` is how it reads, its `kind` its kind
 of arrangement's, and it is `archived` once it has ended. A happening's `kind` is "" (`kindLabel`
-"Happening") and `date` its day. Every caller
+"Happening") and `date` its day. `icon` is a Lucide icon name: its kind's, the person's choice
+(a happening's `history`), for a picker's rows. Every caller
 sees the same subjects: they are the person's, not the caller's.
 
 | Method | Params | Answer |
