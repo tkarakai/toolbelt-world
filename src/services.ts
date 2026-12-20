@@ -1,18 +1,26 @@
-// World's services. It provides `subjects` (the people, things and places, for other plugins to say
-// what something is about, and to record what happened) and uses `tasks` (OnTrack's tasks about
+// World's services. It provides `subjects` (the people, things and places, and since 1.1 the
+// arrangements and happenings, for other plugins to say what something is about, and to record
+// what happened) and uses `tasks` (OnTrack's tasks about
 // them). Both contracts are public and versioned: README "For plugin authors" and
 // docs/architecture.md "Services".
 import { InvalidInput, ServiceCallError, type Context, type ServiceDefinition } from "@toolbelt/sdk";
-import { DATES, localDate, type Thing, type World } from "./model";
+import { SUBJECT_TYPES } from "./declared";
+import { DATES, localDate, type Arrangement, type Happening, type SubjectType, type Thing, type World } from "./model";
 import { Invalid } from "./store";
 import { matches } from "./ui";
 
 /** The API World provides `subjects` at. */
-export const SUBJECTS_API = "1.0.0";
+export const SUBJECTS_API = "1.1.0";
 export const SUBJECTS_LIMIT = 500;
+/** The types a subject can be (1.1); 1.0 callers only ever see things. */
+export const TYPES = ["thing", "arrangement", "happening"] as const satisfies readonly SubjectType[];
 
-/** A person, thing or place as `subjects` answers it; `kind` is its kind's id in World, `kindLabel` its name. */
-export type Subject = { id: string; name: string; label: string; kind: string; kindLabel: string; archived: boolean; self: boolean };
+/**
+ * A subject as `subjects` answers it. A thing: `kind` is its kind's id in World, `kindLabel` its
+ * name. An arrangement (1.1): its kind of arrangement's, and `archived` once it has ended. A
+ * happening (1.1): `kind` "", `kindLabel` "Happening" and its `date`.
+ */
+export type Subject = { id: string; type: SubjectType; typeLabel: string; name: string; label: string; kind: string; kindLabel: string; archived: boolean; self: boolean; date?: string };
 /** What's coming up about a subject: an arrangement's renewal or end, a document's expiry. */
 export type SubjectDate = { what: string; date: string };
 
@@ -29,11 +37,18 @@ const text = (v: unknown, field: string, required = false): string => {
 	if (typeof v !== "string") throw new InvalidInput(`${field} must be text.`);
 	return v;
 };
+const types = (v: unknown): SubjectType[] => {
+	if (v === undefined) return ["thing"];
+	if (!Array.isArray(v) || !v.length || !v.every((x) => (TYPES as readonly string[]).includes(x))) throw new InvalidInput(`types must be a list of ${TYPES.join(", ")}.`);
+	return TYPES.filter((t) => v.includes(t));
+};
 
 /** The subjects service, over the running plugin's World. */
 export function subjectsService(w: () => World): ServiceDefinition {
-	const subject = (t: Thing, labels: Map<number, string>): Subject => ({
+	const thingSubject = (t: Thing, labels: Map<number, string>): Subject => ({
 		id: String(t.id),
+		type: "thing",
+		typeLabel: SUBJECT_TYPES.thing,
 		name: t.name,
 		label: labels.get(t.id) ?? t.name,
 		kind: String(t.kind),
@@ -41,15 +56,38 @@ export function subjectsService(w: () => World): ServiceDefinition {
 		archived: t.archived,
 		self: w().isSelf(t),
 	});
-	/** What's coming up about a thing, soonest first: its arrangements' renewals and ends, its documents' expiries. */
-	const dates = (t: Thing, labels: Map<number, string>): SubjectDate[] => {
+	const arrangementSubject = (a: Arrangement, labels: Map<number, string>, arrangements: Map<number, string>): Subject => ({
+		id: String(a.id),
+		type: "arrangement",
+		typeLabel: SUBJECT_TYPES.arrangement,
+		name: w().title(a, labels),
+		label: arrangements.get(a.id) ?? w().title(a, labels),
+		kind: String(a.kind),
+		kindLabel: w().arrangementKindOf(a).name,
+		archived: w().ended(a),
+		self: false,
+	});
+	const happeningSubject = (h: Happening, happenings: Map<number, string>): Subject => ({
+		id: String(h.id),
+		type: "happening",
+		typeLabel: SUBJECT_TYPES.happening,
+		name: h.title,
+		label: happenings.get(h.id) ?? h.title,
+		kind: "",
+		kindLabel: "Happening",
+		archived: false,
+		self: false,
+		date: h.date,
+	});
+	/** What's coming up, soonest first: renewals and ends of the arrangements, expiries of the documents. */
+	const dates = (arrangements: Arrangement[], documents: { title: string; expires: string }[], labels: Map<number, string>): SubjectDate[] => {
 		const today = localDate(w().now());
 		const out: SubjectDate[] = [];
-		for (const a of w().arrangementsOf(t.id)) {
+		for (const a of arrangements) {
 			const title = w().title(a, labels);
 			for (const d of DATES) if (d !== "starts" && a[d] && a[d] >= today) out.push({ what: `${title} ${d === "renews" ? "renews" : "ends"}`, date: a[d] });
 		}
-		for (const d of w().documentsOf(t.id)) if (d.expires && d.expires >= today) out.push({ what: `${d.title} expires`, date: d.expires });
+		for (const d of documents) if (d.expires && d.expires >= today) out.push({ what: `${d.title} expires`, date: d.expires });
 		return out.sort((x, y) => x.date.localeCompare(y.date) || x.what.localeCompare(y.what));
 	};
 	return {
@@ -60,32 +98,55 @@ export function subjectsService(w: () => World): ServiceDefinition {
 				const limit = p.limit === undefined ? 200 : p.limit;
 				if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > SUBJECTS_LIMIT) throw new InvalidInput(`limit must be a whole number from 1 to ${SUBJECTS_LIMIT}.`);
 				if (p.archived !== undefined && typeof p.archived !== "boolean") throw new InvalidInput("archived must be true or false.");
+				const wanted = types(p.types);
 				const world = w();
-				const self = world.selfId();
-				const labels = world.labels();
-				const order = new Map(world.kinds().map((k, i) => [k.id, i]));
-				const at = (t: Thing) => order.get(t.kind) ?? order.size;
-				const found = world
-					.things()
-					.filter((t) => (p.archived || !t.archived) && matches(t, world.kindOf(t).name, query, t.id === self))
-					.sort((a, b) => at(a) - at(b) || Number(b.id === self) - Number(a.id === self) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id - b.id);
-				return { subjects: found.slice(0, limit).map((t) => subject(t, labels)), total: found.length };
+				const { thing: labels, arrangement: arrangementLabels, happening: happeningLabels } = world.subjectLabels();
+				const found: Subject[] = [];
+				if (wanted.includes("thing")) {
+					const self = world.selfId();
+					const order = new Map(world.kinds().map((k, i) => [k.id, i]));
+					const at = (t: Thing) => order.get(t.kind) ?? order.size;
+					const things = world
+						.things()
+						.filter((t) => (p.archived || !t.archived) && matches(t, world.kindOf(t).name, query, t.id === self))
+						.sort((a, b) => at(a) - at(b) || Number(b.id === self) - Number(a.id === self) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id - b.id);
+					found.push(...things.map((t) => thingSubject(t, labels)));
+				}
+				if (wanted.includes("arrangement")) {
+					const order = new Map(world.arrangementKinds().map((k, i) => [k.id, i]));
+					const at = (a: Arrangement) => order.get(a.kind) ?? order.size;
+					const all = world
+						.arrangements()
+						.filter((a) => (p.archived || !world.ended(a)) && hasWords(`${arrangementLabels.get(a.id)}\n${world.arrangementKindOf(a).name}\n${a.assignments.map((x) => labels.get(x.thing) ?? "").join("\n")}\n${a.notes}`, query))
+						.sort((x, y) => at(x) - at(y) || (arrangementLabels.get(x.id) ?? "").localeCompare(arrangementLabels.get(y.id) ?? "") || x.id - y.id);
+					found.push(...all.map((a) => arrangementSubject(a, labels, arrangementLabels)));
+				}
+				if (wanted.includes("happening")) {
+					const all = world.happenings().filter((h) => hasWords(`${h.title}\n${h.notes}`, query));
+					found.push(...all.map((h) => happeningSubject(h, happeningLabels)));
+				}
+				return { subjects: found.slice(0, limit), total: found.length };
 			},
 			get(params) {
 				const p = object(params);
 				const world = w();
-				const labels = world.labels();
+				const { thing: labels, arrangement: arrangementLabels, happening: happeningLabels } = world.subjectLabels();
 				return {
 					subjects: ids(p.ids, "ids").flatMap((id) => {
 						const t = world.thing(id);
-						return t ? [{ ...subject(t, labels), dates: dates(t, labels) }] : [];
+						if (t) return [{ ...thingSubject(t, labels), dates: dates(world.arrangementsOf(t.id), world.documentsOf(t.id), labels) }];
+						const a = world.arrangement(id);
+						if (a) return [{ ...arrangementSubject(a, labels, arrangementLabels), dates: dates([a], [], labels) }];
+						const h = world.happening(id);
+						if (h) return [{ ...happeningSubject(h, happeningLabels), dates: [] }];
+						return [];
 					}),
 				};
 			},
 			recordHappening(params, _call, ctx) {
 				const p = object(params);
 				try {
-					const h = w().addHappening({ title: text(p.title, "title", true), ...(p.date !== undefined && { date: text(p.date, "date") }), things: ids(p.subjects ?? [], "subjects"), notes: text(p.notes, "notes") });
+					const h = w().addHappening({ title: text(p.title, "title", true), ...(p.date !== undefined && { date: text(p.date, "date") }), involved: ids(p.subjects ?? [], "subjects"), notes: text(p.notes, "notes") });
 					ctx.invalidate();
 					return { id: String(h.id) };
 				} catch (e) {
@@ -98,6 +159,12 @@ export function subjectsService(w: () => World): ServiceDefinition {
 		forget: () => {},
 	};
 }
+
+/** Whether every word of `query` is in `text`, ignoring case. */
+const hasWords = (text: string, query: string) => {
+	const lower = text.toLowerCase();
+	return query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => lower.includes(w));
+};
 
 // ── OnTrack's tasks ─────────────────────────────────────────────────────
 

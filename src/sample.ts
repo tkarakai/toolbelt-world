@@ -26,12 +26,13 @@ export const SAMPLE_ARRANGEMENTS: { kind: string; parties: string[][]; name?: st
 ];
 
 /** What happened to them, by how many days ago and who was involved, by name. */
-export const SAMPLE_HAPPENINGS: { title: string; daysAgo: number; things: string[]; notes?: string }[] = [
+export const SAMPLE_HAPPENINGS: { title: string; daysAgo: number; things: string[]; arrangements?: string[]; notes?: string }[] = [
 	{ title: "Oil change", daysAgo: 12, things: ["Blue hatchback", "Northside Garage"], notes: "At 84,200 km. Next one around 92,000 km." },
 	{ title: "Annual checkup", daysAgo: 40, things: ["Me", "Dr. Mira Okafor", "Lakeside Clinic"], notes: "All fine; bloodwork next year." },
 	{ title: "Rabies vaccination", daysAgo: 75, things: ["Pepper"], notes: "Valid three years." },
 	{ title: "Furnace serviced", daysAgo: 70, things: ["Maple Street house"] },
 	{ title: "Winter tyres on", daysAgo: 30, things: ["Blue hatchback", "Northside Garage"] },
+	{ title: "Windshield claim", daysAgo: 95, things: ["Blue hatchback"], arrangements: ["Car insurance"], notes: "Chip repaired; no excess." },
 	{ title: "Bought the work laptop", daysAgo: 280, things: ["Work laptop"], notes: "Receipt in the laptop folder." },
 ];
 

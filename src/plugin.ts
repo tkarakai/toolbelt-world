@@ -2,15 +2,15 @@
 // happened to them, with notes and a permanent record of every change (store.ts, model.ts). Screens are drawn in ui.ts;
 // everything they offer is declared in declared.ts. Every change is written before its event
 // returns, so there's never pending work.
-import { dataDir, HUES, InvalidInput, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord } from "@toolbelt/sdk";
+import { dataDir, DECLARED_LIMITS, HUES, InvalidInput, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord } from "@toolbelt/sdk";
 import { join } from "node:path";
-import { ARRANGEMENT_KINDS, ARRANGEMENTS, bindIcons, bindLists, HAPPENINGS, KINDS, ROLE_SLOTS, surface, THINGS, ui } from "./declared";
+import { ARRANGEMENT_KINDS, ARRANGEMENTS, bindIcons, bindLists, HAPPENINGS, KINDS, ROLE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { ARRANGEMENT_KIND, ICONS, isHue, isParticipation, KIND, localDate, measured, World, type ArrangementState, type Document } from "./model";
+import { ARRANGEMENT_KIND, ICONS, isHue, isParticipation, KIND, listWords, localDate, measured, World, type ArrangementState, type Document, type SubjectType } from "./model";
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS } from "./sample";
 import { Invalid, Store } from "./store";
 import { subjectsService, Tasks, TASKS_POLL_MS } from "./services";
-import { arrangementDraft, arrangementKindsPage, arrangementsPage, documentDraft, happeningDraft, happeningsPage, kindsPage, measurementDraft, renewalAbout, taskDraft, thingDraft, thingsPage, type AssignmentDraft, type Draft, type MoveDraft, type RoleDraft, type TasksView, type TemplateDraft } from "./ui";
+import { arrangementDraft, arrangementKindsPage, arrangementsPage, documentDraft, happeningDraft, happeningsPage, kindsPage, measurementDraft, taskDraft, thingDraft, thingsPage, type AssignmentDraft, type Draft, type MoveDraft, type RoleDraft, type TasksView, type TemplateDraft } from "./ui";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
 export type Opener = (path: string, reveal: boolean) => void;
@@ -54,6 +54,26 @@ function tagValue(value: unknown, key: string): string {
 	const tag = value.find((t) => t?.key === key);
 	return typeof tag?.value === "string" ? tag.value.replace(/\s+/g, " ").trim() : "";
 }
+
+/**
+ * A field over subject types' value (Involved, About): tags keyed by type, each by its label, as
+ * ids. `types` are the keys it takes.
+ */
+function subjectsOf(w: World, value: unknown, types: readonly SubjectType[]): number[] {
+	if (!Array.isArray(value)) throw new InvalidInput("Choose who or what.");
+	const labels = w.subjectLabels();
+	const ids = value.map((t) => {
+		const type = t?.key as SubjectType;
+		if (!types.includes(type)) throw new InvalidInput(`Choose ${listWords(types.map((x) => SUBJECT_TYPES[x].toLowerCase()), "or")}.`);
+		const name = typeof t?.value === "string" ? t.value.trim().toLowerCase() : "";
+		const found = [...labels[type]].find(([, label]) => label.toLowerCase() === name);
+		if (!found) throw new InvalidInput(`World has no ${SUBJECT_TYPES[type].toLowerCase()} called "${t?.value ?? ""}".`);
+		return found[0];
+	});
+	return [...new Set(ids)];
+}
+const INVOLVES = ["thing", "arrangement"] as const;
+const ABOUT = ["thing", "arrangement", "happening"] as const;
 
 /** A Takes field's value: tags keyed by kinds' ids. */
 function kindsOf(value: unknown): number[] {
@@ -201,7 +221,7 @@ export function world(options: Options = {}): PluginDefinition {
 		const set = (patch: object) => drafts.set(k, { ...d, ...patch, error: undefined } as Draft);
 		if (d.dialog === "happening-new") {
 			if (field === "title" || field === "date" || field === "notes") set({ [field]: text });
-			else if (field === "things") set({ things: involvedOf(value) });
+			else if (field === "involved") set({ involved: subjectsOf(w(), value, INVOLVES) });
 			else return false;
 		} else if (d.dialog === "thing-new") {
 			if (field === "name" || field === "notes") set({ [field]: text });
@@ -215,7 +235,7 @@ export function world(options: Options = {}): PluginDefinition {
 			else return false;
 		} else if (d.dialog === "task-new") {
 			if (field === "title" || field === "due" || field === "notes") set({ [field]: text });
-			else if (field === "about") set({ about: involvedOf(value) });
+			else if (field === "about") set({ about: subjectsOf(w(), value, ABOUT) });
 			else return false;
 		} else if (d.dialog === "arrangement-new") {
 			if (field === "kind") {
@@ -341,6 +361,8 @@ export function world(options: Options = {}): PluginDefinition {
 				kinds: () => world.kinds().map((k) => ({ id: String(k.id), label: k.name })),
 				arrangementKinds: () => world.arrangementKinds().map((k) => ({ id: String(k.id), label: k.name })),
 				arrangements: () => [...world.arrangementLabels()].map(([id, label]) => ({ id: String(id), label })),
+				// The newest happenings, as many as a vocabulary entry's values hold.
+				happenings: () => [...world.happeningLabels(world.happenings().slice(0, DECLARED_LIMITS.values))].map(([id, label]) => ({ id: String(id), label })),
 			});
 			bindIcons(ICONS.map((i) => i.icon));
 			const self = world.selfId();
@@ -355,7 +377,7 @@ export function world(options: Options = {}): PluginDefinition {
 					if (a.name) made.set(a.name, added.id);
 				}
 				const day = (ago: number) => localDate(now() - ago * 86_400_000);
-				for (const h of SAMPLE_HAPPENINGS) world.addHappening({ title: h.title, date: day(h.daysAgo), things: h.things.map(id), notes: h.notes ?? "" });
+				for (const h of SAMPLE_HAPPENINGS) world.addHappening({ title: h.title, date: day(h.daysAgo), involved: [...h.things.map(id), ...(h.arrangements ?? []).map((n) => made.get(n)!)], notes: h.notes ?? "" });
 				for (const m of SAMPLE_MEASUREMENTS) world.addMeasurement({ thing: id(m.thing), quantity: m.quantity, value: m.value, unit: m.unit, date: day(m.daysAgo) });
 				// Sample files live in World's own data folder: the person's files are never touched.
 				const folder = join(dataDir(), "Sample documents");
@@ -377,7 +399,7 @@ export function world(options: Options = {}): PluginDefinition {
 		render: {
 			[surface(THINGS)]: async (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), await tasksView(ctx)),
 			[surface(ARRANGEMENTS)]: async (ctx, view) => arrangementsPage(w(), view, ctx, drafts.get(key(surface(ARRANGEMENTS), view.instance)), await tasksView(ctx)),
-			[surface(HAPPENINGS)]: (ctx, view) => happeningsPage(w(), view, ctx, drafts.get(key(surface(HAPPENINGS), view.instance))),
+			[surface(HAPPENINGS)]: async (ctx, view) => happeningsPage(w(), view, ctx, drafts.get(key(surface(HAPPENINGS), view.instance)), await tasksView(ctx)),
 			[surface(KINDS)]: (ctx, view) => kindsPage(w(), ctx, drafts.get(key(surface(KINDS), view.instance))),
 			[surface(ARRANGEMENT_KINDS)]: (ctx, view) => arrangementKindsPage(w(), ctx, drafts.get(key(surface(ARRANGEMENT_KINDS), view.instance))),
 		},
@@ -400,7 +422,7 @@ export function world(options: Options = {}): PluginDefinition {
 					ctx.invalidate();
 					return;
 				case "log-happening":
-					drafts.set(k, happeningDraft(localDate(now()), [thingOf(payload?.rowId).id]));
+					drafts.set(k, happeningDraft(localDate(now()), [(s === surface(ARRANGEMENTS) ? arrangementOf(payload?.rowId) : thingOf(payload?.rowId)).id]));
 					ctx.invalidate();
 					return;
 				case "add-measurement":
@@ -418,12 +440,12 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				}
 				case "make-task":
-					drafts.set(k, taskDraft([thingOf(payload?.rowId).id]));
+					drafts.set(k, taskDraft([(s === surface(ARRANGEMENTS) ? arrangementOf(payload?.rowId) : s === surface(HAPPENINGS) ? happeningOf(payload?.rowId) : thingOf(payload?.rowId)).id]));
 					ctx.invalidate();
 					return;
 				case "make-renewal-task": {
 					const a = arrangementOf(payload?.rowId);
-					drafts.set(k, taskDraft(renewalAbout(w(), a), `Renew ${w().title(a)}`, a.renews || a.ends));
+					drafts.set(k, taskDraft([a.id], `Renew ${w().title(a)}`, a.renews || a.ends));
 					ctx.invalidate();
 					return;
 				}
@@ -452,10 +474,10 @@ export function world(options: Options = {}): PluginDefinition {
 					});
 				case "save-happening":
 					if (drafts.get(k)?.dialog !== "happening-new") return false;
-					// From a thing's drawer, the person stays with the thing.
+					// From a thing's or an arrangement's drawer, the person stays with it.
 					return save(k, instance, s === surface(HAPPENINGS) ? HAPPENINGS : null, ctx, (d) => {
 						if (d.dialog !== "happening-new") throw new Error("unreachable");
-						const h = w().addHappening({ title: d.title, date: d.date, things: d.things, notes: d.notes });
+						const h = w().addHappening({ title: d.title, date: d.date, involved: d.involved, notes: d.notes });
 						return { id: h.id, title: h.title };
 					});
 				case "save-measurement":
@@ -538,8 +560,9 @@ export function world(options: Options = {}): PluginDefinition {
 					const a = arrangementOf(payload?.rowId);
 					const title = w().title(a);
 					const links = w().linkedTo(a.id);
-					w().deleteArrangement(a.id);
+					const gone = w().deleteArrangement(a.id);
 					ctx.recorded({ row: String(a.id), kind: "remove" });
+					for (const h of gone?.happenings ?? []) ctx.recorded({ row: String(h.id), field: "Involved", from: title, to: "—" });
 					for (const x of links.replacedBy) ctx.recorded({ row: String(x.id), field: "Replaces", from: title, to: "—" });
 					for (const x of links.parts) ctx.recorded({ row: String(x.id), field: "Part of", from: title, to: "—" });
 					ctx.toast(`Deleted ${title}`);
@@ -719,9 +742,12 @@ export function world(options: Options = {}): PluginDefinition {
 				case "open-happening":
 					ctx.navigate(HAPPENINGS, { select: String(happeningOf(payload?.item ?? payload?.rowId).id) });
 					return;
-				case "open-involved":
-					ctx.navigate(THINGS, { select: String(thingOf(payload?.item ?? payload?.rowId).id) });
+				case "open-involved": {
+					const id = idOf(payload?.item);
+					if (w().arrangement(id)) ctx.navigate(ARRANGEMENTS, { select: String(id) });
+					else ctx.navigate(THINGS, { select: String(thingOf(payload?.item).id) });
 					return;
+				}
 				case "open-arrangement": {
 					const a = arrangementOf(payload?.item ?? payload?.rowId);
 					ctx.navigate(ARRANGEMENTS, { select: String(a.id) });
@@ -750,8 +776,8 @@ export function world(options: Options = {}): PluginDefinition {
 					}
 					if (form === "happening") {
 						const h = happeningOf(rowId);
-						if (field !== "title" && field !== "date" && field !== "things" && field !== "notes") return false;
-						return done(guard(() => w().changeHappening(h.id, field === "things" ? { things: involvedOf(value) } : { [field]: String(value ?? "") })));
+						if (field !== "title" && field !== "date" && field !== "involved" && field !== "notes") return false;
+						return done(guard(() => w().changeHappening(h.id, field === "involved" ? { involved: subjectsOf(w(), value, INVOLVES) } : { [field]: String(value ?? "") })));
 					}
 					if (form === "arrangement") {
 						const a = arrangementOf(rowId);

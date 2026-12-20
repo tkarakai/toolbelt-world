@@ -2,10 +2,11 @@
 // failure leaves it as it was and a retry starts over. Schema 1 (World 0.1.0) → 2: kinds and kinds
 // of arrangement become records the person edits (the defaults, plus "Other" when something was
 // one); a thing's `kind` and an arrangement's `kind` hold their ids, and an arrangement's two
-// parties (`a`, `b`) become its own roles, copied from its kind, with one thing in each. Every
+// parties (`a`, `b`) become its own roles, copied from its kind, with one thing in each; a
+// happening's `things` become its `involved`, which can also name arrangements. Every
 // revision is rewritten into the new shape: what was true and when stays as it was.
 import { Database } from "bun:sqlite";
-import { ARRANGEMENT, ARRANGEMENT_KIND, DEFAULT_ARRANGEMENT_KINDS, DEFAULT_KINDS, KIND, localDate, THING, type ArrangementKindState, type ArrangementState, type KindState, type Role } from "./model";
+import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, DEFAULT_ARRANGEMENT_KINDS, DEFAULT_KINDS, KIND, localDate, THING, type ArrangementKindState, type ArrangementState, type KindState, type Role } from "./model";
 import { SCHEMA, stable } from "./store";
 
 /** Schema 1's kinds, by value: the default they became. */
@@ -90,6 +91,11 @@ function upgrade1to2(db: Database, now: number) {
 		];
 		const state: ArrangementState = { ...rest, kind: kind.id, replaces: null, parent: null, roles, assignments };
 		rewrite(r, state);
+	}
+	// Happenings: `things` becomes `involved`, which also takes arrangements.
+	for (const r of revisions(HAPPENING)) {
+		const { things, ...rest } = JSON.parse(r.state);
+		rewrite(r, { ...rest, involved: things ?? [] });
 	}
 	db.run("insert into meta(key, value) values ('seeded', '1') on conflict(key) do update set value = excluded.value");
 	db.run("update meta set value = ? where key = 'schema'", [String(SCHEMA)]);

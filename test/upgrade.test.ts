@@ -83,7 +83,7 @@ test("arrangements get their own roles from their kind, each party in the role i
 		// The upgraded World is seeded once: nothing is added a second time.
 		expect(w.kinds()).toHaveLength(8);
 		// Everything else is as it was.
-		expect(w.happenings().map((h) => h.title)).toEqual(["Oil change"]);
+		expect(w.happenings().map((h) => [h.title, h.involved, "things" in h])).toEqual([["Oil change", [w.things()[1].id], false]]);
 		expect(w.quantities(w.things()[1].id)[0].latest.value).toBe(84000);
 		expect(w.documentsOf(w.things()[1].id).map((d) => d.title)).toEqual(["Policy"]);
 	} finally {

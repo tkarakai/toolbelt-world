@@ -17,7 +17,7 @@ const kindId = (w: World, name: string) => w.kindNamed(name)!.id;
 const akindId = (w: World, name: string) => w.arrangementKindNamed(name)!.id;
 
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "ui.cell-suffix"];
+const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "ui.cell-suffix"];
 const AGENT = "agent-1";
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
@@ -522,9 +522,9 @@ function happened(w: World) {
 	const me = w.selfId();
 	const car = w.addThing({ name: "Blue hatchback", kind: kindId(w, "Vehicle") }).id;
 	const garage = w.addThing({ name: "Northside Garage", kind: kindId(w, "Organization") }).id;
-	w.addHappening({ title: "Bought the car", date: "2021-05-14", things: [me, car] });
-	w.addHappening({ title: "Oil change", date: "2026-12-07", things: [car, garage], notes: "At 84,200 km." });
-	w.addHappening({ title: "Winter tyres on", date: "2026-11-19", things: [car, garage] });
+	w.addHappening({ title: "Bought the car", date: "2021-05-14", involved: [me, car] });
+	w.addHappening({ title: "Oil change", date: "2026-12-07", involved: [car, garage], notes: "At 84,200 km." });
+	w.addHappening({ title: "Winter tyres on", date: "2026-11-19", involved: [car, garage] });
 	w.addThing({ name: "Pepper", kind: kindId(w, "Pet") });
 }
 
@@ -541,7 +541,16 @@ test("happenings are newest first, grouped by month, with who was involved", asy
 	const oil = row(H, "Oil change");
 	expect(oil.cells).toMatchObject({ involved: "Blue hatchback, Northside Garage", date: "Dec 7, 2026" });
 	const form = oil.pane[0];
-	expect(form.fields.find((f: any) => f.id === "things").value).toEqual([{ key: row(T, "Blue hatchback").id }, { key: row(T, "Northside Garage").id }]);
+	const involved = form.fields.find((f: any) => f.id === "involved");
+	expect(involved.value).toEqual([
+		{ key: "thing", value: "Blue hatchback" },
+		{ key: "thing", value: "Northside Garage" },
+	]);
+	// Two steps: what kind of record, then which one, several of each.
+	expect(involved.keys.map((k: any) => [k.key, k.label, k.multiple])).toEqual([
+		["thing", "Person or thing", true],
+		["arrangement", "Arrangement", true],
+	]);
 	expect(nodeIn(oil.pane, "card", "Involved").children[0].items.map((i: any) => i.title)).toEqual(["Blue hatchback", "Northside Garage"]);
 	expect(nodeIn(oil.pane, "card", "History")).toBeDefined();
 	// Search reaches who was involved and the notes.
@@ -573,7 +582,7 @@ test("a thing's drawer shows what happened to it; opening one goes there, and ba
 test("a thing's drawer lists its ten newest happenings and counts the rest", async () => {
 	await start((w) => {
 		const pepper = w.addThing({ name: "Pepper", kind: kindId(w, "Pet") }).id;
-		for (let i = 1; i <= 12; i++) w.addHappening({ title: `Walk ${i}`, date: `2026-11-${String(i).padStart(2, "0")}`, things: [pepper] });
+		for (let i = 1; i <= 12; i++) w.addHappening({ title: `Walk ${i}`, date: `2026-11-${String(i).padStart(2, "0")}`, involved: [pepper] });
 	});
 	const card = nodeIn(row(T, "Pepper").pane, "card", "What happened");
 	expect(card.children[0].items).toHaveLength(10);
@@ -592,7 +601,7 @@ test("New happening starts today; Save adds it, selects it and records the add",
 	await event(H, "field", { form: "happening-draft", field: "date", value: "2027-01-02" });
 	expect((await event(H, "save-happening", { dialog: "happening-new" })).error).toContain("can't be after today");
 	await event(H, "field", { form: "happening-draft", field: "date", value: "2026-12-18" });
-	await event(H, "field", { form: "happening-draft", field: "things", value: [{ key: row(T, "Blue hatchback").id }] });
+	await event(H, "field", { form: "happening-draft", field: "involved", value: [{ key: "thing", value: "Blue hatchback" }] });
 	const result = await event(H, "save-happening", { dialog: "happening-new" });
 	expect(result.error).toBeUndefined();
 	expect(result.records).toEqual([{ row: (result.data as any).id, kind: "add" }]);
@@ -609,7 +618,7 @@ test("Log a happening from a thing's drawer involves it, and the person stays wi
 	await event(T, "log-happening", { rowId: car });
 	const dialog = tree(T).dialog;
 	expect(dialog.id).toBe("happening-new");
-	expect(dialog.children.at(-1).fields.find((f: any) => f.id === "things").value).toEqual([{ key: car }]);
+	expect(dialog.children.at(-1).fields.find((f: any) => f.id === "involved").value).toEqual([{ key: "thing", value: "Blue hatchback" }]);
 	await event(T, "field", { form: "happening-draft", field: "title", value: "Washed it" });
 	const navigations = host!.messages.filter((m: any) => m.type === "navigate").length;
 	const result = await event(T, "save-happening", { dialog: "happening-new" });
@@ -637,10 +646,11 @@ test("a happening's fields save as they change, and deleting things and happenin
 	const garage = row(T, "Northside Garage").id;
 	await event(H, "field", { form: "happening", field: "title", value: "Oil and filter change", rowId: id });
 	expect((await event(H, "field", { form: "happening", field: "title", value: "Oil and filter change", rowId: id })).unchanged).toBe(true);
-	await event(H, "field", { form: "happening", field: "things", value: [{ key: garage }], rowId: id });
+	await event(H, "field", { form: "happening", field: "involved", value: [{ key: "thing", value: "Northside Garage" }], rowId: id });
 	expect(row(H, "Oil and filter change").cells.involved).toBe("Northside Garage");
 	expect((await event(H, "field", { form: "happening", field: "date", value: "", rowId: id })).error).toContain("Say when it happened.");
-	expect((await event(H, "field", { form: "happening", field: "things", value: [{ key: "9999" }], rowId: id })).error).toContain("no longer in World");
+	expect((await event(H, "field", { form: "happening", field: "involved", value: [{ key: "thing", value: "Nobody" }], rowId: id })).error).toContain('World has no person or thing called "Nobody".');
+	expect((await event(H, "field", { form: "happening", field: "involved", value: [{ key: "happening", value: "Bought the car" }], rowId: id })).error).toContain("Choose person or thing or arrangement.");
 	expect(withWorld((w) => w.store.revisions(Number(id))).length).toBe(3);
 	// Deleting the garage takes it out of the happenings it was in.
 	const gone = await event(T, "delete", { rowId: garage });
@@ -648,6 +658,46 @@ test("a happening's fields save as they change, and deleting things and happenin
 	expect(row(H, "Oil and filter change").cells.involved).toBeNull();
 	expect((await event(H, "delete-happening", { rowId: id })).records).toEqual([{ row: id, kind: "remove" }]);
 	expect(titles(H)).toEqual(["Winter tyres on", "Bought the car"]);
+});
+
+test("a happening can involve arrangements, picked by name; an arrangement's drawer shows what happened to it", async () => {
+	await start((w) => {
+		insured(w);
+		w.addThing({ name: "Northside Garage", kind: kindId(w, "Organization") });
+	});
+	const ins = row(A, "Harbor Mutual insures Blue hatchback").id;
+	const card = nodeIn(row(A, "Harbor Mutual insures Blue hatchback").pane, "card", "What happened");
+	expect(card.actions.map((a: any) => a.id)).toEqual(["log-happening"]);
+	await event(A, "log-happening", { rowId: ins });
+	const field = tree(A).dialog.children.at(-1).fields.find((f: any) => f.id === "involved");
+	expect(field.value).toEqual([{ key: "arrangement", value: "Harbor Mutual insures Blue hatchback" }]);
+	await event(A, "field", { form: "happening-draft", field: "title", value: "Windshield claim" });
+	await event(A, "field", { form: "happening-draft", field: "involved", value: [...field.value, { key: "thing", value: "Northside Garage" }] });
+	expect((await event(A, "save-happening", { dialog: "happening-new" })).error).toBeUndefined();
+	expect(nodeIn(row(A, "Harbor Mutual insures Blue hatchback").pane, "card", "What happened").children[0].items.map((i: any) => [i.title, i.subtitle])).toEqual([["Windshield claim", "Northside Garage"]]);
+	const claim = row(H, "Windshield claim");
+	expect(claim.cells.involved).toBe("Harbor Mutual insures Blue hatchback, Northside Garage");
+	const involved = nodeIn(claim.pane, "card", "Involved").children[0];
+	expect(involved.items.map((i: any) => [i.title, i.subtitle])).toEqual([
+		["Harbor Mutual insures Blue hatchback", "Insurance"],
+		["Northside Garage", "Organization"],
+	]);
+	await event(H, "open-involved", { list: "involved", item: ins, rowId: claim.id });
+	expect(host!.messages.some((m: any) => m.type === "navigate" && m.screen === ARRANGEMENTS && m.select === ins)).toBe(true);
+	// Deleting the arrangement takes it out, with a record.
+	const gone = await event(A, "delete-arrangement", { rowId: ins });
+	expect(gone.records).toContainEqual({ row: claim.id, field: "Involved", from: "Harbor Mutual insures Blue hatchback", to: "—" });
+	expect(row(H, "Windshield claim").cells.involved).toBe("Northside Garage");
+});
+
+test("with the rich picker, Involved's values come from catalogs with their icons", async () => {
+	await start(insured, { caps: [...CAPS, "ui.rich-tag-picker"] });
+	await event(H, "new-happening", {});
+	const keys = tree(H).dialog.children.at(-1).fields.find((f: any) => f.id === "involved").keys;
+	expect(keys.map((k: any) => k.catalog)).toEqual(["things", "arrangements"]);
+	const catalogs = tree(H).tagCatalogs;
+	expect(catalogs.things.details["Blue hatchback"]).toMatchObject({ icon: "car", sub: "Vehicle" });
+	expect(catalogs.arrangements.details["Harbor Mutual rents to Me"]).toMatchObject({ icon: expect.any(String), sub: "Lease", meta: "Ended" });
 });
 
 // ── Measurements and documents ──

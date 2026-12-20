@@ -25,7 +25,8 @@
       "ui.rich-fields",
       "ui.row-pane",
       "ui.action-key",
-      "agent.lists"
+      "agent.lists",
+      "ui.tag-multiple"
     ],
     "optional": [
       "event.unchanged",
@@ -49,9 +50,9 @@
     "provides": [
       {
         "id": "subjects",
-        "api": "1.0.0",
-        "title": "People & things",
-        "description": "The people, things and places in your life, so other plugins can say what something is about (a task about your car), and record what happened to them."
+        "api": "1.1.0",
+        "title": "People, things & arrangements",
+        "description": "The people, things and places in your life, their arrangements and what happened, so other plugins can say what something is about (a task about your car, or your car insurance), and record what happened to them."
       }
     ],
     "uses": [
