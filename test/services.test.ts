@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PERSON, ServiceCallError, type PluginMessage } from "@toolbelt/sdk";
 import { fakeHost, type FakeService } from "@toolbelt/sdk/testing";
-import { ARRANGEMENTS, HAPPENINGS, surface, THINGS } from "../src/declared";
+import { ARRANGEMENTS, HAPPENINGS, SETTINGS, surface, THINGS } from "../src/declared";
 import { World } from "../src/model";
 import { world } from "../src/plugin";
 import type { Task } from "../src/services";
@@ -73,6 +73,16 @@ const row = (s: string, title: string) => tree(s).children[0].rows.find((r: any)
 const card = (r: any, title: string) => r.pane.find((n: any) => n.type === "card" && n.title === title);
 
 // ── subjects, as World provides it ──
+
+/** Runs `fn` over World's database beside the running plugin. */
+function withWorld<T>(fn: (w: World) => T): T {
+	const w = new World(new Store(file));
+	try {
+		return fn(w);
+	} finally {
+		w.store.close();
+	}
+}
 
 function withWorldKinds() {
 	const w = new World(new Store(file));
@@ -372,4 +382,165 @@ test("while a World screen is in view, World asks OnTrack again and draws what c
 	const asked = host.serviceCalls.length;
 	await Bun.sleep(120);
 	expect(host.serviceCalls.length).toBe(asked);
+});
+
+// ── Change signals (capability `services.changes`) ──
+
+const SIGNALS = [...CAPS, "in-view", "services.changes"];
+const S = surface(SETTINGS);
+/** The signals World sent as `subjects`' provider, their ids sorted. */
+const notified = () => host!.serviceNotifies.map(({ service, ids, answering }) => ({ service, ...(ids && { ids: [...ids].sort() }), ...(answering && { answering: answering.plugin }) }));
+const sorted = (...xs: number[]) => xs.map(String).sort();
+
+test("a change to a thing, an arrangement or a happening tells subjects' consumers its id, once it's written", async () => {
+	await start({}, SIGNALS);
+	expect(notified()).toEqual([]);
+	await host!.event(T, "field", { form: "thing", field: "notes", value: "Oil every 10,000 km.", rowId: String(ids.car) });
+	expect(notified()).toEqual([{ service: "subjects", ids: [String(ids.car)] }]);
+	// Renaming a thing renames the arrangements it's in that have no name of their own, and the
+	// words `list` finds the named ones by.
+	const owns = withWorld((w) => w.arrangementsOf(ids.car).find((a) => !a.name)!.id);
+	await host!.event(T, "field", { form: "thing", field: "name", value: "Blue Civic", rowId: String(ids.car) });
+	expect(notified()[1]).toEqual({ service: "subjects", ids: sorted(ids.car, owns, ids.insurance) });
+	await host!.event(A, "field", { form: "arrangement", field: "renews", value: "2027-04-01", rowId: String(ids.insurance) });
+	// The insurer's and the car's dates are the insurance's renewal too.
+	expect(notified()[2]).toEqual({ service: "subjects", ids: sorted(ids.car, ids.insurer, ids.insurance) });
+	await host!.event(H, "field", { form: "happening", field: "title", value: "Windshield replaced", rowId: String(ids.claim) });
+	expect(notified()[3]).toEqual({ service: "subjects", ids: [String(ids.claim)] });
+	// An edit that changes nothing writes nothing and says nothing.
+	await host!.event(H, "field", { form: "happening", field: "title", value: "Windshield replaced", rowId: String(ids.claim) });
+	// A measurement isn't in a subject's answer.
+	await host!.event(T, "add-measurement", { rowId: String(ids.car) });
+	await host!.event(T, "field", { form: "measurement-draft", field: "quantity", value: "Odometer" });
+	await host!.event(T, "field", { form: "measurement-draft", field: "value", value: "84,200" });
+	expect((await host!.event(T, "save-measurement", { dialog: "measurement-new" })).error).toBeUndefined();
+	expect(notified()).toHaveLength(4);
+	// Deleting a thing: it, and the arrangements it leaves.
+	await host!.event(T, "delete", { rowId: String(ids.car) });
+	expect(notified()[4].ids).toEqual(expect.arrayContaining([String(ids.car), String(ids.insurance), String(ids.claim)]));
+});
+
+test("a change to a kind says anything may have changed", async () => {
+	await start({}, SIGNALS);
+	await host!.open(S);
+	const kinds = withWorldKinds();
+	await host!.event(S, "move-up", { rowId: kinds.vehicle });
+	expect(notified()).toEqual([{ service: "subjects" }]);
+});
+
+test("a happening recorded answering a consumer's call reaches that consumer as its own", async () => {
+	await start({}, SIGNALS);
+	const answer = await host!.call("subjects", "recordHappening", { title: "Oil change", subjects: [String(ids.car)] }, { caller: { plugin: "ontrack" } });
+	expect(answer.ok).toBe(true);
+	await host!.idle();
+	expect(notified()).toEqual([{ service: "subjects", ids: [(answer as any).data.id], answering: "ontrack" }]);
+	// The person's own change isn't anyone's call.
+	await host!.event(T, "archive", { rowId: String(ids.insurer) });
+	expect(notified()[1]).toEqual({ service: "subjects", ids: [String(ids.insurer)] });
+});
+
+test("without services.changes World sends no signals and works as before", async () => {
+	await start({}, [...CAPS, "in-view"]);
+	await host!.event(T, "field", { form: "thing", field: "name", value: "Blue Civic", rowId: String(ids.car) });
+	expect((await host!.call("subjects", "recordHappening", { title: "Oil change" })).ok).toBe(true);
+	await host!.idle();
+	expect(host!.serviceNotifies).toEqual([]);
+	expect(host!.invalid).toEqual([]);
+	expect(((await host!.call("subjects", "get", { ids: [String(ids.car)] })) as any).data.subjects[0].name).toBe("Blue Civic");
+});
+
+/** OnTrack from `tasks` 1.2, which says when its tasks change. */
+const signalling = (service: FakeService): FakeService => ({ ...service, state: { state: "available", provider: { id: "ontrack", name: "OnTrack", version: "0.9.0", api: "1.2.0" } } });
+
+test("OnTrack says its tasks changed: World asks again and draws again only when they differ", async () => {
+	let tasks = [{ ...TASKS[0], subjects: [String(ids.car)] }];
+	await start({ tasks: signalling({ methods: { about: () => ({ tasks }) } }) }, SIGNALS);
+	const titles = (name: string) => card(row(T, name), "Tasks").children[0].items?.map((i: any) => i.title) ?? [];
+	expect(titles("Blue hatchback")).toEqual(["#42 Renew the car insurance"]);
+	const asked = () => host!.serviceCalls.filter((c) => c.method === "about").length;
+	const renders = () => host!.messages.filter((m) => m.type === "render" && m.surface === T).length;
+
+	// The same tasks: asked, not drawn again.
+	clock += 10_000;
+	let before = { asked: asked(), renders: renders() };
+	await host!.serviceChange("tasks", { ids: ["t42"] });
+	await host!.idle();
+	expect(asked()).toBe(before.asked + 1);
+	expect(renders()).toBe(before.renders);
+
+	// The task moved to Harbor Mutual: drawn again.
+	tasks = [{ ...TASKS[0], subjects: [String(ids.insurer)] }];
+	before = { asked: asked(), renders: renders() };
+	await host!.serviceChange("tasks", { all: true });
+	await Bun.sleep(10);
+	await host!.idle();
+	expect(asked()).toBe(before.asked + 1);
+	expect(titles("Blue hatchback")).toEqual([]);
+	expect(titles("Harbor Mutual")).toEqual(["#42 Renew the car insurance"]);
+
+	// World's own change is checked too: the answer says whether anything differs.
+	await host!.serviceChange("tasks", { ids: ["t42"], yours: true });
+	await host!.idle();
+	expect(asked()).toBe(before.asked + 2);
+	// Other services' changes aren't World's concern.
+	await host!.serviceChange("people", { all: true });
+	expect(asked()).toBe(before.asked + 2);
+});
+
+test("a change while an answer is on its way asks once more after it", async () => {
+	let answer: (() => void)[] = [];
+	let tasks: Task[] = [];
+	const slow = signalling({ methods: { about: () => new Promise((resolve) => answer.push(() => resolve({ tasks }))) } });
+	const w = new World(new Store(file), () => clock);
+	seed(w);
+	w.store.close();
+	host = fakeHost(world({ file, now: () => ++clock }), { services: { tasks: slow } });
+	await host.hello(SIGNALS);
+	await host.inView({ plugin: "world", screen: "things" });
+	expect(answer).toHaveLength(1);
+	// OnTrack changed a task after it was asked: the answer on its way may not have it.
+	tasks = [{ ...TASKS[0], subjects: [String(ids.car)] }];
+	await host.serviceChange("tasks", { ids: ["t42"] });
+	answer.shift()!();
+	await Bun.sleep(10);
+	expect(answer).toHaveLength(1);
+	answer.shift()!();
+	await Bun.sleep(10);
+	await host.open(T);
+	expect(card(row(T, "Blue hatchback"), "Tasks").children[0].items.map((i: any) => i.title)).toEqual(["#42 Renew the car insurance"]);
+});
+
+test("with change signals World doesn't ask on a timer; without them, or from an older OnTrack, it does", async () => {
+	const about = () => ({ tasks: [] });
+	const seeded = () => {
+		const w = new World(new Store(file), () => clock);
+		seed(w);
+		w.store.close();
+	};
+	const asking = async (service: FakeService, caps: string[]) => {
+		host?.close();
+		host = fakeHost(world({ file, now: () => ++clock, pollMs: 30 }), { services: { tasks: service } });
+		await host.hello(caps);
+		await host.inView({ plugin: "world", screen: "things" });
+		await Bun.sleep(10);
+		const asked = host.serviceCalls.length;
+		// A screen in view asks once when it comes into view.
+		expect(asked).toBe(1);
+		await Bun.sleep(150);
+		return host.serviceCalls.length > asked;
+	};
+	seeded();
+	expect(await asking(signalling({ methods: { about } }), SIGNALS)).toBe(false);
+	expect(await asking(signalling({ methods: { about } }), [...CAPS, "in-view"])).toBe(true);
+	expect(await asking({ methods: { about } }, SIGNALS)).toBe(true);
+
+	// OnTrack stops and starts again as an older version: World asks on a timer again.
+	host!.close();
+	host = fakeHost(world({ file, now: () => ++clock, pollMs: 30 }), { services: { tasks: signalling({ methods: { about } }) } });
+	await host.hello(SIGNALS);
+	await host.inView({ plugin: "world", screen: "things" });
+	await host.serviceState("tasks", { state: "available", provider: { id: "ontrack", name: "OnTrack", version: "0.8.0", api: "1.1.0" } });
+	const asked = host.serviceCalls.length;
+	await Bun.sleep(150);
+	expect(host.serviceCalls.length).toBeGreaterThan(asked);
 });

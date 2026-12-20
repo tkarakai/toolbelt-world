@@ -30,6 +30,11 @@ type Row = { id: number; created: number; state: string; recorded_at: number };
 
 export class Store {
 	readonly db: Database;
+	/**
+	 * Called with each record a change writes (added, given a revision or deleted), inside its
+	 * transaction: act on it once that has committed, such as on a later tick.
+	 */
+	onWrite?: (type: string, id: number) => void;
 
 	constructor(readonly file: string) {
 		mkdirSync(dirname(file), { recursive: true });
@@ -82,6 +87,7 @@ export class Store {
 		return this.db.transaction(() => {
 			const id = Number(this.db.run("insert into record(type, created) values (?, ?)", [type, now]).lastInsertRowid);
 			this.db.run("insert into revision(record, rev, state, valid_from, recorded_at) values (?, 1, ?, ?, ?)", [id, stable(state), validFrom, now]);
+			this.onWrite?.(type, id);
 			return this.get<S>(type, id)!;
 		})();
 	}
@@ -100,6 +106,7 @@ export class Store {
 			if (next === stable(state)) return { before, after: before };
 			const rev = this.db.query<{ n: number }, [number]>("select max(rev) as n from revision where record = ?").get(id)!.n + 1;
 			this.db.run("insert into revision(record, rev, state, valid_from, recorded_at) values (?, ?, ?, ?, ?)", [id, rev, next, validFrom, now]);
+			this.onWrite?.(type, id);
 			return { before, after: this.get<S>(type, id)! };
 		})();
 	}
@@ -108,7 +115,10 @@ export class Store {
 	delete<S>(type: string, id: number): Current<S> | undefined {
 		return this.db.transaction(() => {
 			const before = this.get<S>(type, id);
-			if (before) this.db.run("delete from record where id = ?", [id]);
+			if (before) {
+				this.db.run("delete from record where id = ?", [id]);
+				this.onWrite?.(type, id);
+			}
 			return before;
 		})();
 	}

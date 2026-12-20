@@ -54,8 +54,9 @@ changes it.
 - **OnTrack's tasks**: with OnTrack installed and World allowed to use its tasks (Settings →
   Plugins → Services), the drawers of things, arrangements and happenings list the open tasks
   about them and offer Make a task, and an arrangement with a renewal or end date offers Make a
-  renewal task, due then. A change in
-  OnTrack shows when you open World, and within 30 seconds while it's open. World keeps no
+  renewal task, due then. With ToolBelt 0.47 and an OnTrack that says when its tasks change, a
+  change in OnTrack shows in World at once, and a change in World shows in OnTrack at once;
+  otherwise a change in OnTrack shows when you open World, and within 30 seconds while it's open. World keeps no
   tasks and reminds of nothing itself: OnTrack does. OnTrack, allowed to use World's people and
   things, can say what a task is about and record what happened.
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
@@ -82,8 +83,16 @@ await ctx.services.call("subjects", "recordHappening", { title: "Oil change", su
 Each subject says which World screen shows it (`screen`, API 1.2): with `navigate.plugins`,
 `ctx.navigate(subject.screen, { plugin: "world", select: subject.id })` opens it there.
 
+Since API 1.3, World says when its subjects change (capability `services.changes`, ToolBelt 0.47):
+declare `services.changes` and `onServiceChange("subjects", change, ctx)` hears the ids of the
+things, arrangements and happenings whose answer changed (`change.ids`, the same ids `subjects`
+answers with, including ones a change reached indirectly and ones deleted), or `change.all` after
+a change to a kind or a kind of arrangement, or when more than 100 changed. Ask again with `get` or
+`list`. A happening you record with `recordHappening` comes back as `yours`.
+
 World uses `tasks` (API 1.0), which OnTrack provides; when a task says the screen that shows it
-(`screen`, `tasks` 1.1), World's drawers open it there. The methods, their limits and answers of
+(`screen`, `tasks` 1.1), World's drawers open it there, and from `tasks` 1.2, which says when its
+tasks change, World stops asking on a timer. The methods, their limits and answers of
 both are in [docs/architecture.md](docs/architecture.md#services). Check `ctx.services.state` and
 keep a fallback: the person decides whether a provider is there.
 
