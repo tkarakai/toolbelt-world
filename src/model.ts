@@ -46,11 +46,14 @@ export const PARTICIPATIONS: { value: Participation; label: string }[] = [
 ];
 export const isParticipation = (v: unknown): v is Participation => v === "participant" || v === "subject";
 
-/** A role an arrangement of a kind starts with: its name, its place, and the kinds of thing it takes (any when empty). */
+/**
+ * A role of a kind of arrangement: its name, its place, and the kinds of thing it takes (any when
+ * empty). Its arrangements name it by `id`, so a change here shows in every one of them.
+ */
 export type RoleTemplate = { id: number; name: string; participation: Participation; kinds: number[] };
 
 /**
- * A kind of arrangement (Insurance, Lease): its roles, copied into each new arrangement of it, and
+ * A kind of arrangement (Insurance, Lease): its roles, which every arrangement of it has, and
  * `verb`, how it reads ("insures": its first role's things insure its second's).
  */
 export type ArrangementKindState = { name: string; verb: string; color: Hue; icon: string; order: number; roles: RoleTemplate[] };
@@ -101,17 +104,18 @@ const checkNotes = (notes: string) => {
 
 // ── arrangements ────────────────────────────────────────────────────────
 
-/** An arrangement's own role: copied from its kind, then its own (renamed, added, removed). */
-export type Role = { id: number; name: string; participation: Participation; kinds: number[] };
+/** An arrangement's role: its kind's (`RoleTemplate`), which it names by id and never copies. */
+export type Role = RoleTemplate;
 /**
- * A thing in a role, from `from` to `to` (local dates, both days included; "" for the
- * arrangement's own start, or for still), and the day World learned of it (`added`).
+ * A thing in a role of the arrangement's kind (`role`, the role's id), from `from` to `to` (local
+ * dates, both days included; "" for the arrangement's own start, or for still), and the day World
+ * learned of it (`added`).
  */
 export type Assignment = { id: number; role: number; thing: number; from: string; to: string; added: string };
 
 /**
- * A continuing relationship between people and things: its kind, its own roles and who or what is
- * in each, its dates, and the arrangement it replaces or is part of.
+ * A continuing relationship between people and things: its kind (whose roles it has), who or what
+ * is in each role, its dates, and the arrangement it replaces or is part of.
  */
 export type ArrangementState = {
 	kind: number;
@@ -122,7 +126,6 @@ export type ArrangementState = {
 	notes: string;
 	replaces: number | null;
 	parent: number | null;
-	roles: Role[];
 	assignments: Assignment[];
 };
 export type Arrangement = Current<ArrangementState>;
@@ -334,7 +337,8 @@ export class World {
 
 	/**
 	 * Deletes a kind; its things move to `moveTo` first (a revision each), which is needed when it
-	 * has any. The last kind stays. Roles that took it stop naming it. Returns the things moved.
+	 * has any. The last kind stays. Roles that took it take the kind its things moved to instead.
+	 * Returns the things moved.
 	 */
 	deleteKind(id: number, moveTo?: number): { kind: Kind; moved: Thing[] } | undefined {
 		const kind = this.kind(id);
@@ -344,11 +348,10 @@ export class World {
 		if (things.length && (moveTo === undefined || moveTo === id || !this.kind(moveTo))) throw new Invalid(`Choose the kind its ${things.length === 1 ? "thing moves" : `${things.length} things move`} to.`);
 		return this.store.transaction(() => {
 			const moved = things.map((t) => this.store.change<ThingState>(THING, t.id, { kind: moveTo! }, this.now())!.after);
+			// A role that took it takes the kind its things moved to instead, so they still fit.
+			const instead = (kinds: number[]) => [...new Set(kinds.flatMap((x) => (x !== id ? [x] : moveTo !== undefined ? [moveTo] : [])))];
 			for (const k of this.arrangementKinds()) {
-				if (k.roles.some((r) => r.kinds.includes(id))) this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, k.id, { roles: k.roles.map((r) => ({ ...r, kinds: r.kinds.filter((x) => x !== id) })) }, this.now());
-			}
-			for (const a of this.arrangements()) {
-				if (a.roles.some((r) => r.kinds.includes(id))) this.store.change<ArrangementState>(ARRANGEMENT, a.id, { roles: a.roles.map((r) => ({ ...r, kinds: r.kinds.filter((x) => x !== id) })) }, this.now());
+				if (k.roles.some((r) => r.kinds.includes(id))) this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, k.id, { roles: k.roles.map((r) => ({ ...r, kinds: instead(r.kinds) })) }, this.now());
 			}
 			this.store.delete(KIND, id);
 			return { kind, moved };
@@ -429,7 +432,7 @@ export class World {
 		return this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, id, f, this.now());
 	}
 
-	/** Adds a role new arrangements of a kind start with; existing ones keep theirs. */
+	/** Adds a role to a kind of arrangement: every arrangement of it has it, with nobody in it yet. */
 	addTemplate(kindId: number, role: Omit<RoleTemplate, "id">) {
 		const k = this.arrangementKind(kindId);
 		if (!k) throw new Invalid("That kind of arrangement is no longer here.");
@@ -437,17 +440,45 @@ export class World {
 		return this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles }, this.now());
 	}
 
+	/**
+	 * Renames a kind's role, changes its place or the kinds it takes: every arrangement of the kind
+	 * reads it so. Refused when someone already in it on one of them isn't of a kind it would take.
+	 */
 	changeTemplate(kindId: number, roleId: number, patch: Partial<Omit<RoleTemplate, "id">>) {
 		const k = this.arrangementKind(kindId);
 		if (!k || !k.roles.some((r) => r.id === roleId)) throw new Invalid("That role is no longer here.");
 		const roles = this.checkRoles(k.roles.map((r) => (r.id === roleId ? { ...r, ...patch } : r)));
+		const role = roles.find((r) => r.id === roleId)!;
+		if (patch.kinds && role.kinds.length) {
+			const misfit = this.templateUses(kindId, roleId).find((u) => !role.kinds.includes(this.thing(u.assignment.thing)?.kind ?? -1));
+			if (misfit) {
+				const t = this.thing(misfit.assignment.thing)!;
+				throw new Invalid(`${t.name} is ${role.name} in ${this.title(misfit.arrangement)} and is ${this.kindOf(t).name.toLowerCase()}: ${role.name} has to take ${this.kindOf(t).name.toLowerCase()} too, or take ${t.name} out first.`);
+			}
+		}
 		return this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles }, this.now());
 	}
 
-	removeTemplate(kindId: number, roleId: number) {
+	/** Who or what is or was in a kind's role, on each arrangement of the kind. */
+	templateUses(kindId: number, roleId: number): { arrangement: Arrangement; assignment: Assignment }[] {
+		return this.arrangementsOfKind(kindId).flatMap((a) => a.assignments.filter((s) => s.role === roleId).map((assignment) => ({ arrangement: a, assignment })));
+	}
+
+	/**
+	 * Removes a role from a kind of arrangement, and with it everyone in it on the kind's
+	 * arrangements, now and before (a revision each; their history keeps them). The person is
+	 * asked first (`templateUses` says what goes).
+	 */
+	removeTemplate(kindId: number, roleId: number): { kind: ArrangementKind; touched: Arrangement[] } {
 		const k = this.arrangementKind(kindId);
 		if (!k || !k.roles.some((r) => r.id === roleId)) throw new Invalid("That role is no longer here.");
-		return this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles: k.roles.filter((r) => r.id !== roleId) }, this.now());
+		return this.store.transaction(() => {
+			const touched = this.arrangementsOfKind(kindId)
+				.filter((a) => a.assignments.some((s) => s.role === roleId))
+				.map((a) => this.store.change<ArrangementState>(ARRANGEMENT, a.id, { assignments: a.assignments.filter((s) => s.role !== roleId) }, this.now())!.after);
+			const kind = this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles: k.roles.filter((r) => r.id !== roleId) }, this.now())!.after;
+			return { kind, touched };
+		});
 	}
 
 	/** Moves a role of a kind before another (`before`), or to the end (null). */
@@ -467,7 +498,10 @@ export class World {
 		return this.arrangements().filter((a) => a.kind === kind);
 	}
 
-	/** Deletes a kind of arrangement; its arrangements move to `moveTo` first (keeping their own roles). The last kind stays. */
+	/**
+	 * Deletes a kind of arrangement; its arrangements move to `moveTo` first, each person or thing
+	 * to the role of the same name there (`kindChange`); those with none leave them. The last kind stays.
+	 */
 	deleteArrangementKind(id: number, moveTo?: number): { kind: ArrangementKind; moved: Arrangement[] } | undefined {
 		const kind = this.arrangementKind(id);
 		if (!kind) return undefined;
@@ -475,7 +509,7 @@ export class World {
 		const mine = this.arrangementsOfKind(id);
 		if (mine.length && (moveTo === undefined || moveTo === id || !this.arrangementKind(moveTo))) throw new Invalid(`Choose the kind its ${mine.length === 1 ? "arrangement moves" : `${mine.length} arrangements move`} to.`);
 		return this.store.transaction(() => {
-			const moved = mine.map((a) => this.store.change<ArrangementState>(ARRANGEMENT, a.id, { kind: moveTo! }, this.now())!.after);
+			const moved = mine.map((a) => this.store.change<ArrangementState>(ARRANGEMENT, a.id, { kind: moveTo!, assignments: this.kindChange(a, moveTo!).kept }, this.now())!.after);
 			this.store.delete(ARRANGEMENT_KIND, id);
 			return { kind, moved };
 		});
@@ -535,6 +569,16 @@ export class World {
 	changeThing(id: number, patch: Partial<ThingState>) {
 		const f = this.checkThing(patch);
 		if (f.archived && id === this.selfId()) throw new Invalid("Me can't be archived.");
+		// Its new kind has to fit every role it is or was in.
+		if (f.kind !== undefined) {
+			const t = this.thing(id);
+			for (const a of t && f.kind !== t.kind ? this.arrangementsOf(id) : [])
+				for (const { role } of this.rolesOf(a, id))
+					if (role.kinds.length && !role.kinds.includes(f.kind)) {
+						const names = role.kinds.map((k) => this.kind(k)?.name.toLowerCase()).filter(Boolean) as string[];
+						throw new Invalid(`${t!.name} is ${role.name} in ${this.title(a)}, which takes ${listWords(names, "or")}: take it out there first, or let ${role.name} take ${this.kind(f.kind)!.name.toLowerCase()} in Settings.`);
+					}
+		}
 		return this.store.change<ThingState>(THING, id, f, this.now());
 	}
 
@@ -580,20 +624,64 @@ export class World {
 		return [...new Set(a.assignments.filter((s) => s.role === role && (all || this.current(s))).map((s) => s.thing))];
 	}
 
+	/** An arrangement's roles: its kind's, in their order. */
+	roles(a: Pick<ArrangementState, "kind">): Role[] {
+		return this.arrangementKindOf(a).roles;
+	}
+
 	/** The roles a thing holds in an arrangement, current ones first. */
-	rolesOf(a: Pick<ArrangementState, "roles" | "assignments">, thing: number): { role: Role; assignment: Assignment; current: boolean }[] {
+	rolesOf(a: Pick<ArrangementState, "kind" | "assignments">, thing: number): { role: Role; assignment: Assignment; current: boolean }[] {
+		const roles = this.roles(a);
 		return a.assignments
 			.filter((s) => s.thing === thing)
 			.flatMap((s) => {
-				const role = a.roles.find((r) => r.id === s.role);
+				const role = roles.find((r) => r.id === s.role);
 				return role ? [{ role, assignment: s, current: this.current(s) }] : [];
 			})
 			.sort((x, y) => Number(y.current) - Number(x.current));
 	}
 
 	/** Who and what an arrangement is about now: its current things, every role, in role order. */
-	parties(a: Pick<ArrangementState, "roles" | "assignments">): number[] {
-		return [...new Set(a.roles.flatMap((r) => this.inRole(a, r.id)))];
+	parties(a: Pick<ArrangementState, "kind" | "assignments">): number[] {
+		return [...new Set(this.roles(a).flatMap((r) => this.inRole(a, r.id)))];
+	}
+
+	/**
+	 * What moving an arrangement to another kind does to who is in it: each person or thing goes to
+	 * the new kind's role of the same name (`kept`, with that role's id), unless it has none or that
+	 * role doesn't take its kind (`dropped`).
+	 */
+	kindChange(a: Pick<ArrangementState, "kind" | "assignments">, kind: number | Omit<RoleTemplate, "id">[]): { kept: Assignment[]; dropped: { assignment: Assignment; role: string; why: string }[] } {
+		const from = this.roles(a);
+		// A kind not made yet (its roles alone) gives its roles ids -1, -2…
+		const to = typeof kind === "number" ? (this.arrangementKind(kind)?.roles ?? []) : kind.map((r, i) => ({ ...r, id: -1 - i }));
+		const kept: Assignment[] = [];
+		const dropped: { assignment: Assignment; role: string; why: string }[] = [];
+		for (const s of a.assignments) {
+			const old = from.find((r) => r.id === s.role);
+			const role = old && to.find((r) => r.name.toLowerCase() === old.name.toLowerCase());
+			const t = this.thing(s.thing);
+			if (!old || !role) dropped.push({ assignment: s, role: old?.name ?? "—", why: `no ${old?.name ?? "such"} role` });
+			else if (role.kinds.length && !role.kinds.includes(t?.kind ?? -1)) dropped.push({ assignment: s, role: old.name, why: `${role.name} doesn't take ${t ? this.kindOf(t).name.toLowerCase() : "it"}` });
+			else kept.push({ ...s, role: role.id });
+		}
+		return { kept, dropped };
+	}
+
+	/**
+	 * Moves an arrangement to another kind, each person or thing to the role of the same name there.
+	 * Those with no such role leave it only with `drop` (the person agreed); otherwise it's refused
+	 * naming them.
+	 */
+	setArrangementKind(id: number, kind: number, drop = false) {
+		const a = this.arrangement(id);
+		if (!a) throw new Invalid("That arrangement is no longer here.");
+		const k = this.arrangementKind(kind);
+		if (!k) throw new Invalid("That kind of arrangement is no longer here.");
+		if (kind === a.kind) return undefined;
+		const { kept, dropped } = this.kindChange(a, kind);
+		if (dropped.length && !drop) throw new Invalid(`${listWords(dropped.map((d) => `${this.thing(d.assignment.thing)?.name ?? "—"} (${d.role})`))} ${dropped.length === 1 ? "has" : "have"} no place in ${k.name}.`);
+		return this.store.change<ArrangementState>(ARRANGEMENT, id, { kind, assignments: kept }, this.now());
 	}
 
 	/** Checks a thing can take a role: it exists, and is of a kind the role takes. */
@@ -628,7 +716,6 @@ export class World {
 				seen.add(at);
 			}
 		}
-		if (out.roles !== undefined) out.roles = this.checkRoles(out.roles);
 		if (out.assignments !== undefined) {
 			if (out.assignments.length > MAX_ASSIGNMENTS) throw new Invalid(`An arrangement holds at most ${MAX_ASSIGNMENTS} people and things.`);
 			for (const s of out.assignments) {
@@ -641,14 +728,14 @@ export class World {
 	}
 
 	/**
-	 * Adds an arrangement of a kind: its roles are copied from the kind's, and `parties` puts things
-	 * in them by the role's position (0 for the first), from its start.
+	 * Adds an arrangement of a kind, which has the kind's roles: `parties` puts things in them by
+	 * the role's position (0 for the first), from its start.
 	 */
-	addArrangement(fields: Pick<ArrangementState, "kind"> & Partial<Omit<ArrangementState, "roles" | "assignments">> & { parties?: number[][] }): Arrangement {
+	addArrangement(fields: Pick<ArrangementState, "kind"> & Partial<Omit<ArrangementState, "assignments">> & { parties?: number[][] }): Arrangement {
 		const { parties = [], ...rest } = fields;
 		const kind = this.arrangementKind(fields.kind);
-		if (!kind) throw new Invalid("That kind of arrangement is no longer here.");
-		const roles: Role[] = kind.roles.map((r, i) => ({ id: i + 1, name: r.name, participation: r.participation, kinds: [...r.kinds] }));
+		if (!kind) throw new Invalid("Choose its kind.");
+		const roles = kind.roles;
 		const assignments: Assignment[] = [];
 		parties.forEach((things, i) => {
 			const role = roles[i];
@@ -659,12 +746,12 @@ export class World {
 			}
 		});
 		if (!assignments.length) throw new Invalid(roles.length ? `Choose who or what is in it: its ${listWords(roles.slice(0, 2).map((r) => r.name), "or")}.` : "Choose who or what is in it.");
-		const f = this.checkArrangement(null, { name: "", starts: "", renews: "", ends: "", notes: "", replaces: null, parent: null, ...rest, roles, assignments }) as ArrangementState;
+		const f = this.checkArrangement(null, { name: "", starts: "", renews: "", ends: "", notes: "", replaces: null, parent: null, ...rest, assignments }) as ArrangementState;
 		return this.store.add<ArrangementState>(ARRANGEMENT, f, this.now());
 	}
 
-	/** Changes an arrangement's own fields; its kind changes alone (it keeps its own roles). */
-	changeArrangement(id: number, patch: Partial<Omit<ArrangementState, "roles" | "assignments">>) {
+	/** Changes an arrangement's own fields; its kind changes with `setArrangementKind`, which moves who is in it. */
+	changeArrangement(id: number, patch: Partial<Omit<ArrangementState, "kind" | "assignments">>) {
 		return this.store.change<ArrangementState>(ARRANGEMENT, id, this.checkArrangement(id, patch), this.now());
 	}
 
@@ -676,7 +763,7 @@ export class World {
 	setRole(id: number, roleId: number, things: number[]) {
 		const a = this.arrangement(id);
 		if (!a) throw new Invalid("That arrangement is no longer here.");
-		const role = a.roles.find((r) => r.id === roleId);
+		const role = this.roles(a).find((r) => r.id === roleId);
 		if (!role) throw new Invalid("That role is no longer here.");
 		const today = this.today();
 		const wanted = new Set(things);
@@ -712,32 +799,6 @@ export class World {
 		const a = this.arrangement(id);
 		if (!a || !a.assignments.some((s) => s.id === assignment)) throw new Invalid("That's no longer in the arrangement.");
 		return this.store.change<ArrangementState>(ARRANGEMENT, id, { assignments: a.assignments.filter((s) => s.id !== assignment) }, this.now());
-	}
-
-	/** Adds a role of the arrangement's own (a guarantor), after its others. */
-	addRole(id: number, role: Pick<Role, "name"> & Partial<Omit<Role, "id">>) {
-		const a = this.arrangement(id);
-		if (!a) throw new Invalid("That arrangement is no longer here.");
-		const roles = [...a.roles, { participation: "participant" as Participation, kinds: [], ...role, id: Math.max(0, ...a.roles.map((r) => r.id)) + 1 }];
-		return this.store.change<ArrangementState>(ARRANGEMENT, id, this.checkArrangement(id, { roles }), this.now());
-	}
-
-	/** Renames a role or changes its place; who is in it stays. */
-	changeRole(id: number, roleId: number, patch: Partial<Omit<Role, "id">>) {
-		const a = this.arrangement(id);
-		if (!a || !a.roles.some((r) => r.id === roleId)) throw new Invalid("That role is no longer here.");
-		const roles = a.roles.map((r) => (r.id === roleId ? { ...r, ...patch } : r));
-		for (const s of a.assignments.filter((s) => s.role === roleId && patch.kinds)) this.checkFits(roles.find((r) => r.id === roleId)!, s.thing);
-		return this.store.change<ArrangementState>(ARRANGEMENT, id, this.checkArrangement(id, { roles }), this.now());
-	}
-
-	/** Removes a role nobody is or was in; one with a history keeps it. */
-	removeRole(id: number, roleId: number) {
-		const a = this.arrangement(id);
-		const role = a?.roles.find((r) => r.id === roleId);
-		if (!a || !role) throw new Invalid("That role is no longer here.");
-		if (a.assignments.some((s) => s.role === roleId)) throw new Invalid(`${role.name} has people or things, now or before: delete those first (or keep the role for its history).`);
-		return this.store.change<ArrangementState>(ARRANGEMENT, id, { roles: a.roles.filter((r) => r.id !== roleId) }, this.now());
 	}
 
 	/** Deletes an arrangement; those that replaced it or were part of it stop saying so (a revision each). */
@@ -943,11 +1004,11 @@ export class World {
 	 * How an arrangement reads: its own name, or its first role's things, its kind's verb and its
 	 * second role's ("Harbor Mutual insures Blue hatchback"), or its kind with its parties.
 	 */
-	title(a: Pick<ArrangementState, "name" | "kind" | "roles" | "assignments">, labels = this.labels()): string {
+	title(a: Pick<ArrangementState, "name" | "kind" | "assignments">, labels = this.labels()): string {
 		if (a.name) return a.name;
 		const kind = this.arrangementKindOf(a);
 		const names = (role?: Role) => (role ? this.inRole(a, role.id).map((id) => labels.get(id) ?? "—") : []);
-		const [first, second] = [names(a.roles[0]), names(a.roles[1])];
+		const [first, second] = [names(kind.roles[0]), names(kind.roles[1])];
 		if (kind.verb && first.length && second.length) return `${listWords(first)} ${first.length > 1 ? pluralVerb(kind.verb) : kind.verb} ${listWords(second)}`;
 		const all = this.parties(a).map((id) => labels.get(id) ?? "—");
 		return all.length ? `${kind.name}: ${listWords(all)}` : kind.name;
