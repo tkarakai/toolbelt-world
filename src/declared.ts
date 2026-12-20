@@ -38,7 +38,7 @@ export const arrangementFacts = (a: Pick<Arrangement, "renews" | "ends">, roles:
 	...roleFacts(roles),
 });
 /** A kind's or kind of arrangement's facts: whether anything is of it, and where it is in the order. */
-export const kindFacts = (used: boolean, first: boolean, last: boolean, full = false): Facts => ({ ...(used && { used: true }), ...(first && { first: true }), ...(last && { last: true }), ...(full && { full: true }) });
+export const kindFacts = (used: boolean, first: boolean, last: boolean): Facts => ({ ...(used && { used: true }), ...(first && { first: true }), ...(last && { last: true }) });
 /** What the tasks facts say, for agents. */
 const TASKS_FACT = "World can use OnTrack's tasks (the person allowed it): its drawer lists the tasks about it and offers Make a task.";
 const ROLE_FACTS = Object.fromEntries(ROLE_SLOTS.map((r, i) => [r, { describe: `It has a ${["first", "second", "third", "fourth", "fifth", "sixth"][i]} role: field ${r} shows.` }]));
@@ -79,10 +79,15 @@ const ARRANGEMENT_KIND_FIELDS = {
 	color: { label: "Color", type: "color" as const },
 	icon: KIND_FIELDS.icon,
 };
-const TEMPLATE_FIELDS = {
-	name: { label: "Name", type: "text" as const, describe: "The role's name (Insurer, Tenant, Guarantor)." },
-	participation: { label: "Place", type: "select" as const, options: PARTICIPATIONS, describe: "Participant: one of its parties (an insurer, a tenant). Subject: what it's about (the car insured, the house leased)." },
-	kinds: { label: "Takes", type: "tags" as const, keys: { vocabulary: "kind-flags" }, describe: "The kinds of thing it takes; any when empty." },
+/** A kind of arrangement's roles, in its editor: the list (renamed, added, removed, reordered), then each one's place and the kinds it takes. */
+const ROLES_FIELDS = {
+	roles: { label: "Roles", type: "options" as const, describe: "Its roles in order, as names: an arrangement reads between the first two. Every arrangement of the kind has them; renaming one renames it on all of them, and one left out is removed with whoever is in it." },
+	...Object.fromEntries(
+		ROLE_SLOTS.flatMap((r, i) => [
+			[`place${i + 1}`, { label: `{${r}}`, type: "select" as const, options: PARTICIPATIONS, when: { [r]: true }, describe: `Role ${i + 1}'s place. Participant: one of its parties (an insurer, a tenant). Subject: what it's about (the car insured, the house leased).` }],
+			[`takes${i + 1}`, { label: `{${r}} takes`, type: "tags" as const, keys: { vocabulary: "kind-flags" }, when: { [r]: true }, describe: `The kinds of thing role ${i + 1} takes; any when empty.` }],
+		]),
+	),
 };
 
 export const ui = declarePlugin({
@@ -136,7 +141,6 @@ export const ui = declarePlugin({
 				kinds: {
 					row: "A kind of person, thing or place, titled by its name.",
 					facts: { used: { describe: "Some things are of it: deleting it moves them to another kind." }, first: { describe: "It is first." }, last: { describe: "It is last." } },
-					forms: ["kind"],
 				},
 				"arrangement-kinds": {
 					row: "A kind of arrangement, titled by its name.",
@@ -144,10 +148,7 @@ export const ui = declarePlugin({
 						used: { describe: "Some arrangements are of it: deleting it moves them to another kind." },
 						first: { describe: "It is first." },
 						last: { describe: "It is last." },
-						full: { describe: `It has ${MAX_ROLES} roles, the most.` },
 					},
-					forms: ["arrangement-kind"],
-					lists: { templates: { label: "Roles", item: "A role: its name, place and the kinds it takes", describe: "In order: an arrangement reads between its first and second roles. Every arrangement of this kind has these roles; a change here shows in all of them." } },
 				},
 			},
 		},
@@ -192,10 +193,13 @@ export const ui = declarePlugin({
 		"open-happening": { effect: "view", agent: false, label: "Open", on: ["details:things", "details:arrangements"], icon: "arrow-up-right" },
 		"open-involved": { effect: "view", agent: false, label: "Open", on: "details:happenings", icon: "arrow-up-right" },
 		// ── Settings ──
-		"new-kind": { effect: "view", label: "New kind", on: `page:${SETTINGS}`, opens: "kind-new", icon: "plus", primary: true, describe: "Adds a kind of person, thing or place. It opens the New kind dialog, whose Save adds it." },
-		"save-kind": { effect: "write", describe: "The New kind dialog's Save: adds the kind." },
-		"new-arrangement-kind": { effect: "view", label: "New kind of arrangement", on: `page:${SETTINGS}`, opens: "arrangement-kind-new", icon: "plus", primary: true, describe: "Adds a kind of arrangement, with a Party and a Subject role. It opens its dialog, whose Save adds it; then its drawer's roles can be renamed, added or removed." },
-		"save-arrangement-kind": { effect: "write", describe: "The New kind of arrangement dialog's Save: adds it." },
+		"new-kind": { effect: "view", label: "New kind", on: `page:${SETTINGS}`, opens: "kind", icon: "plus", primary: true, describe: "Adds a kind of person, thing or place. It opens the kind's dialog, whose Save adds it." },
+		"edit-kind": { effect: "view", label: "Edit", on: "rows:kinds", opens: "kind", icon: "pencil", key: "e", inline: true, describe: "Changes a kind: its name, group, color and icon." },
+		"save-kind": { effect: "write", describe: "The kind dialog's Save: adds the kind, or changes it." },
+		"new-arrangement-kind": { effect: "view", label: "New kind of arrangement", on: `page:${SETTINGS}`, opens: "arrangement-kind", icon: "plus", primary: true, describe: "Adds a kind of arrangement, starting with a Party and a Subject role. It opens its dialog, whose Save adds it." },
+		"edit-arrangement-kind": { effect: "view", label: "Edit", on: "rows:arrangement-kinds", opens: "arrangement-kind", icon: "pencil", key: "e", inline: true, describe: "Changes a kind of arrangement: its name, how it reads, color, icon and roles, which every arrangement of it has." },
+		"save-arrangement-kind": { effect: "write", when: { loses: false }, describe: "The kind of arrangement dialog's Save: adds it, or changes it and its roles on every arrangement of it." },
+		"save-arrangement-kind-losing": { effect: "destructive", when: { loses: true }, confirm: "Roles you removed have people or things in them: they leave those arrangements. Save anyway?", describe: "The kind of arrangement dialog's Save when a role it removes has people or things in it: it asks first, and they leave those arrangements." },
 		"delete-kind": { effect: "destructive", label: "Delete", on: "rows:kinds", when: { used: false }, confirm: "Delete this kind?", icon: "trash-2", tone: "destructive", describe: "Deletes a kind nothing is of." },
 		"delete-used-kind": { effect: "view", label: "Delete…", on: "rows:kinds", when: { used: true }, opens: "kind-delete", icon: "trash-2", tone: "destructive", describe: "Deletes a kind some things are of: its dialog asks the kind they move to, and its Delete moves them and deletes it." },
 		"confirm-delete-kind": { effect: "destructive", describe: "The Delete kind dialog's Delete: moves its things to the kind chosen and deletes it." },
@@ -206,13 +210,6 @@ export const ui = declarePlugin({
 		"move-down": { effect: "write", label: "Move down", on: "rows:kinds", when: { last: false }, icon: "arrow-down", describe: "Moves the kind down." },
 		"move-arrangement-kind-up": { effect: "write", label: "Move up", on: "rows:arrangement-kinds", when: { first: false }, icon: "arrow-up", describe: "Moves the kind of arrangement up: Arrangements groups by this order." },
 		"move-arrangement-kind-down": { effect: "write", label: "Move down", on: "rows:arrangement-kinds", when: { last: false }, icon: "arrow-down", describe: "Moves the kind of arrangement down." },
-		"add-template": { effect: "view", label: "Add role", on: "details:arrangement-kinds", when: { full: false }, opens: "template-new", icon: "plus", describe: "Adds a role to this kind: every arrangement of it has it. It opens the Add role dialog, whose Save adds it." },
-		"save-template": { effect: "write", describe: "The Add role dialog's Save: adds the role to the kind." },
-		"edit-template": { effect: "view", label: "Edit", on: "items:templates", opens: "template-edit", icon: "pencil", describe: "Renames a role of this kind, changes its place or the kinds it takes: every arrangement of the kind reads it so. It opens the Edit role dialog." },
-		"save-template-edit": { effect: "write", describe: "The Edit role dialog's Save: changes the kind's role (refused when someone in it would no longer fit the kinds it takes)." },
-		"move-template-up": { effect: "write", label: "Move up", on: "items:templates", icon: "arrow-up", describe: "Moves the role up: an arrangement reads between its first and second roles." },
-		"remove-template": { effect: "view", label: "Remove…", on: "items:templates", opens: "template-remove", icon: "trash-2", tone: "destructive", describe: "Removes the role from this kind. Its dialog says who is in it on the kind's arrangements: they leave them too." },
-		"confirm-remove-template": { effect: "destructive", describe: "The Remove role dialog's Remove: removes the role from the kind and everyone in it from the kind's arrangements." },
 	},
 	dialogs: {
 		"thing-new": { title: "New", forms: ["thing-draft"], submit: ["save"] },
@@ -224,13 +221,15 @@ export const ui = declarePlugin({
 		"document-edit": { title: "Edit document", forms: ["document-draft"], submit: ["save-document-edit"] },
 		"task-new": { title: "Make a task", forms: ["task-draft"], submit: ["save-task"] },
 		"assignment-edit": { title: "Edit dates", forms: ["assignment-draft"], submit: ["save-assignment"] },
-		"kind-new": { title: "New kind", forms: ["kind-draft"], submit: ["save-kind"] },
-		"arrangement-kind-new": { title: "New kind of arrangement", forms: ["arrangement-kind-draft"], submit: ["save-arrangement-kind"] },
+		kind: { title: "{title}", forms: ["kind-draft"], submit: ["save-kind"] },
+		"arrangement-kind": {
+			title: "{title}",
+			forms: ["arrangement-kind-draft", "arrangement-kind-roles"],
+			submit: ["save-arrangement-kind", "save-arrangement-kind-losing"],
+			facts: { ...Object.fromEntries(ROLE_SLOTS.map((r, i) => [r, { describe: `The list has a ${["first", "second", "third", "fourth", "fifth", "sixth"][i]} role: fields place${i + 1} and takes${i + 1} show.` }])), loses: { label: "a role it removes has people or things in it" } },
+		},
 		"kind-delete": { title: "Delete {name}", forms: ["move-draft"], submit: ["confirm-delete-kind"] },
 		"arrangement-kind-delete": { title: "Delete {name}", forms: ["move-arrangement-draft"], submit: ["confirm-delete-arrangement-kind"] },
-		"template-new": { title: "Add role", forms: ["template-draft"], submit: ["save-template"] },
-		"template-edit": { title: "Edit role", forms: ["template-draft"], submit: ["save-template-edit"] },
-		"template-remove": { title: "Remove {role}?", forms: [], submit: ["confirm-remove-template"] },
 	},
 	forms: {
 		// The drawer's fields, each saved as it changes; ToolBelt records and reverts them.
@@ -334,11 +333,9 @@ export const ui = declarePlugin({
 			},
 		},
 		// ── Settings ──
-		kind: { effect: "write", fields: KIND_FIELDS },
 		"kind-draft": { effect: "view", fields: KIND_FIELDS },
-		"arrangement-kind": { effect: "write", fields: ARRANGEMENT_KIND_FIELDS },
 		"arrangement-kind-draft": { effect: "view", fields: ARRANGEMENT_KIND_FIELDS },
-		"template-draft": { effect: "view", fields: TEMPLATE_FIELDS },
+		"arrangement-kind-roles": { effect: "view", fields: ROLES_FIELDS },
 		"move-draft": { effect: "view", fields: { to: { label: "Move its things to", type: "select", options: { vocabulary: "kinds" }, required: true, describe: "The kind its things become." } } },
 		"move-arrangement-draft": { effect: "view", fields: { to: { label: "Move its arrangements to", type: "select", options: { vocabulary: "arrangement-kinds" }, required: true, describe: "The kind its arrangements become: each person or thing goes to the role of the same name there; those with none leave." } } },
 	},

@@ -6,7 +6,7 @@ import type { Context, Facts, Hue, Node, Row, TagCatalog, TagKey, View } from "@
 import { existsSync } from "node:fs";
 import { ARCHIVED, arrangementFacts, ARRANGEMENTS, HAPPENINGS, kindFacts, roleFacts, ROLE_SLOTS, SUBJECT_TYPES, THINGS, thingFacts, ui } from "./declared";
 import type { Task } from "./services";
-import { dateWords, fileName, ICONS, listWords, MAX_ROLES, measured, ME_WORDS, monthWords, PARTICIPATIONS, type Arrangement, type ArrangementKind, type Assignment, type Document, type Happening, type HappeningState, type Kind, type Participation, type SubjectType, type Thing, World } from "./model";
+import { dateWords, fileName, ICONS, listWords, measured, ME_WORDS, monthWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Happening, type HappeningState, type Kind, type Participation, type RoleTemplate, type SubjectType, type Thing, World } from "./model";
 
 /** A New dialog's draft, per instance, until Save or Cancel. */
 export type ThingDraft = { dialog: "thing-new"; name: string; kind: string; notes: string; error?: string };
@@ -23,15 +23,15 @@ export type TaskDraft = { dialog: "task-new"; title: string; due: string; about:
 export type KindChangeDraft = { dialog: "kind-change"; arrangement: number; kind: number; newKind: string; error?: string };
 /** Edit dates' draft: when a thing was in a role. */
 export type AssignmentDraft = { dialog: "assignment-edit"; arrangement: number; assignment: number; from: string; to: string; error?: string };
-export type KindDraft = { dialog: "kind-new"; name: string; plural: string; color: Hue; icon: string; error?: string };
-export type ArrangementKindDraft = { dialog: "arrangement-kind-new"; name: string; verb: string; color: Hue; icon: string; error?: string };
+/** The kind dialog's draft: a new kind, or the kind `id` being edited, until Save. */
+export type KindDraft = { dialog: "kind"; id?: number; name: string; plural: string; color: Hue; icon: string; error?: string };
+/** A role in the kind of arrangement dialog: `key` keeps it through renames and moves; `id` is the kind's role it edits (none: new). */
+export type RoleDraft = { key: string; id?: number; name: string; participation: Participation; kinds: number[] };
+/** The kind of arrangement dialog's draft: a new kind, or the kind `id` being edited, with its roles, until Save. */
+export type ArrangementKindDraft = { dialog: "arrangement-kind"; id?: number; name: string; verb: string; color: Hue; icon: string; roles: RoleDraft[]; error?: string };
 /** Deleting a kind (or kind of arrangement) something is of: where those go. */
 export type MoveDraft = { dialog: "kind-delete" | "arrangement-kind-delete"; id: number; to: string; error?: string };
-/** Add role's draft for a kind of arrangement, or Edit role's (with the role's id). */
-export type TemplateDraft = { dialog: "template-new" | "template-edit"; kind: number; role?: number; name: string; participation: Participation; kinds: number[]; error?: string };
-/** Remove role: a kind's role, and what removing it takes from the kind's arrangements. */
-export type TemplateRemoveDraft = { dialog: "template-remove"; kind: number; role: number; error?: string };
-export type Draft = ThingDraft | ArrangementDraft | HappeningDraft | MeasurementDraft | DocumentDraft | TaskDraft | KindChangeDraft | AssignmentDraft | KindDraft | ArrangementKindDraft | MoveDraft | TemplateDraft | TemplateRemoveDraft;
+export type Draft = ThingDraft | ArrangementDraft | HappeningDraft | MeasurementDraft | DocumentDraft | TaskDraft | KindChangeDraft | AssignmentDraft | KindDraft | ArrangementKindDraft | MoveDraft;
 
 /** What a screen knows of OnTrack's tasks: whether they can be used, why not, and the last answer. */
 export type TasksView = { available: boolean; reason?: string; answer?: { tasks: Task[] } | { error: string } };
@@ -391,7 +391,6 @@ function roleSlots(names: string[], things: number[][]) {
 	return { fields, values };
 }
 
-const participationLabel = (p: Participation) => PARTICIPATIONS.find((x) => x.value === p)!.label;
 
 /** An assignment's role and dates in a line: "Insurer · from Mar 1, 2026", or the role alone. */
 
@@ -679,16 +678,21 @@ export function happeningsPage(w: World, view: View, ctx: Context, draft: Draft 
 
 // ── Settings: the kinds of people and things, and of arrangement ────────
 
-function kindRow(k: Kind, facts: ReturnType<typeof kindFacts>, count: number, ctx: Context): Row {
+/** A kind's row: its name with its icon and color, its group, the roles that take only some kinds and take it, and how many things are of it. */
+function kindRow(w: World, k: Kind, facts: ReturnType<typeof kindFacts>, count: number): Row {
+	const roles = w.arrangementKinds().flatMap((a) => {
+		const only = a.roles.filter((r) => r.kinds.includes(k.id)).map((r) => r.name);
+		return only.length ? [`${a.name}: ${listWords(only)}`] : [];
+	});
 	return ui.row("kinds", {
 		id: String(k.id),
 		facts,
-		cells: { name: { text: k.name, icon: k.icon }, group: k.plural || k.name, count: plural(count, "thing") },
-		pane: [
-			ui.form("kind", { appearance: "inline", facts, values: { name: k.name, plural: k.plural, color: k.color, icon: iconValue(k.icon) }, fields: { name: { heading: true, placeholder: "Name" }, plural: { placeholder: k.name }, icon: { keys: iconKeys(ctx) } } }),
-			{ type: "text", text: count ? `${plural(count, "thing is", "things are")} of this kind.` : "Nothing is of this kind yet.", tone: "muted" },
-			...history(ctx, k.id, k.created),
-		],
+		cells: {
+			name: { text: k.name, icon: k.icon, dot: k.color },
+			group: k.plural || k.name,
+			roles: roles.length ? { text: roles.join(" · ") } : { text: "—", tone: "muted" },
+			count,
+		},
 	});
 }
 
@@ -727,64 +731,92 @@ function moveDialog(w: World, d: MoveDraft) {
 	});
 }
 
-function arrangementKindRow(w: World, k: ArrangementKind, facts: ReturnType<typeof kindFacts>, count: number, ctx: Context): Row {
-	const kinds = new Map(w.kinds().map((x) => [x.id, x.name]));
-	const reads = k.roles.length >= 2 ? (k.verb ? `${k.roles[0].name} ${k.verb} ${k.roles[1].name}` : `${k.name}: ${listWords(k.roles.map((r) => r.name))}`) : k.name;
+/** How a kind of arrangement reads: "Insurer insures Insured", or its name and roles without a verb. */
+const readsAs = (k: { name: string; verb: string; roles: { name: string }[] }) =>
+	k.roles.length >= 2 && k.verb ? `${k.roles[0].name} ${k.verb} ${k.roles[1].name}` : k.roles.length ? `${k.name}: ${listWords(k.roles.map((r) => r.name))}` : k.name;
+
+/** A role's place and what it takes, in words: "Subject, what it's about · takes any kind". */
+const roleWords = (w: World, r: Omit<RoleTemplate, "id">) =>
+	`${r.participation === "subject" ? "Subject, what it's about" : "Participant"} · takes ${r.kinds.length ? listWords(r.kinds.map((x) => w.kind(x)?.name.toLowerCase() ?? "—"), "or") : "any kind"}`;
+
+/** A kind of arrangement's row: its name, how it reads, its roles (with what they take) and how many arrangements are of it. */
+function arrangementKindRow(w: World, k: ArrangementKind, facts: ReturnType<typeof kindFacts>, count: number): Row {
 	return ui.row("arrangement-kinds", {
 		id: String(k.id),
 		facts,
-		cells: { name: { text: k.name, icon: k.icon }, reads, count: plural(count, "arrangement") },
-		pane: [
-			ui.form("arrangement-kind", { appearance: "inline", facts, values: { name: k.name, verb: k.verb, color: k.color, icon: iconValue(k.icon) }, fields: { name: { heading: true, placeholder: "Name" }, verb: { placeholder: "insures, owns, rents to…" }, icon: { keys: iconKeys(ctx) } } }),
-			{
-				type: "card",
-				title: "Roles",
-				description: `Every ${k.name.toLowerCase()} arrangement has these roles${count ? `: a change here shows in ${count === 1 ? "the one there is" : `the ${count} there are`}` : ""}.`,
-				actions: facts.full ? [] : [ui.action("add-template")],
-				children: !k.roles.length
-					? [{ type: "text", text: "No roles yet: add who takes part (Insurer) and what it's about (Insured).", tone: "muted" }]
-					: [
-							{
-								type: "list",
-								id: "templates",
-								of: "templates",
-								items: k.roles.map((r) => {
-									const takes = r.kinds.map((x) => kinds.get(x)).filter(Boolean) as string[];
-									return { id: String(r.id), title: r.name, subtitle: `${participationLabel(r.participation)}${takes.length ? ` · ${listWords(takes, "or")}` : ""}`, actions: ui.itemActions("templates") };
-								}),
-							},
-						],
-			},
-			{ type: "text", text: `Reads as: ${reads}. ${count ? `${plural(count, "arrangement is", "arrangements are")} of this kind.` : "No arrangement is of this kind yet."}`, tone: "muted" },
-			...history(ctx, k.id, k.created),
-		],
+		cells: {
+			name: { text: k.name, icon: k.icon, dot: k.color },
+			reads: readsAs(k),
+			// Each role a pill in the kind's color, the subject's gray; hovering one says what it takes.
+			roles: { text: "", tags: k.roles.map((r) => ({ text: r.name, color: r.participation === "subject" ? ("muted" as const) : k.color, tooltip: roleWords(w, r) })) },
+			count,
+		},
 	});
 }
 
-/** Remove role: who is in it on the kind's arrangements, now or before; they leave them too. */
-function templateRemoveDialog(w: World, d: TemplateRemoveDraft) {
-	const kind = w.arrangementKind(d.kind);
-	const role = kind?.roles.find((r) => r.id === d.role);
-	const uses = kind && role ? w.templateUses(kind.id, role.id) : [];
-	const labels = w.labels();
-	const arrangements = new Set(uses.map((u) => u.arrangement.id)).size;
-	return ui.dialog("template-remove", {
-		values: { role: role?.name ?? "role" },
-		submit: { label: "Remove", tone: "destructive" },
+/** The kind dialog: New kind, or Edit, with its name, group, color and icon. */
+function kindDialog(w: World, d: KindDraft, ctx: Context) {
+	return ui.dialog("kind", {
+		values: { title: d.id ? `Edit ${w.kind(d.id)?.name ?? "kind"}` : "New kind" },
+		submit: { label: "Save" },
 		children: [
 			...errorText(d.error),
-			{
-				type: "text",
-				text: uses.length
-					? `${plural(uses.length, "person or thing is", "people and things are")} ${role?.name} on ${plural(arrangements, `${kind!.name.toLowerCase()} arrangement`)}, now or before: ${uses.length === 1 ? "it leaves" : "they leave"} ${arrangements === 1 ? "it" : "them"} (their history keeps ${uses.length === 1 ? "it" : "them"}).`
-					: `No ${kind?.name.toLowerCase() ?? ""} arrangement has anyone as ${role?.name}. Every one of them loses the role.`,
-			},
-			...(uses.length ? [{ type: "list", id: "uses", items: uses.map((u) => ({ id: `${u.arrangement.id}-${u.assignment.id}`, title: labels.get(u.assignment.thing) ?? "—", subtitle: w.title(u.arrangement, labels), icon: "user-minus" })) } satisfies Node] : []),
+			ui.form("kind-draft", {
+				values: { name: d.name, plural: d.plural, color: d.color, icon: iconValue(d.icon) },
+				fields: { name: { placeholder: "Boat, Bank account, School…", autofocus: true }, plural: { placeholder: d.name || "Boats" }, icon: { keys: iconKeys(ctx) } },
+			}),
 		],
 	});
 }
 
-/** Settings: the kinds of people and things, then the kinds of arrangement, each a table with its own New button, as OnTrack's labels and relation types. */
+/**
+ * The kind of arrangement dialog: New kind of arrangement, or Edit, with its name, how it reads,
+ * color and icon, then its roles as a list (renamed, added, removed and dragged in place, each
+ * with how many are in it) and each role's place and the kinds it takes. Who would leave with a
+ * removed role shows as it changes, and Save asks first.
+ */
+function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) {
+	const kind = d.id ? w.arrangementKind(d.id) : undefined;
+	const losses = kind ? w.roleLosses(kind.id, d.roles) : [];
+	const counts = new Map(kind ? kind.roles.map((r) => [r.id, w.templateUses(kind.id, r.id).filter((u) => w.current(u.assignment)).length]) : []);
+	const facts = { ...roleFacts(d.roles.length), loses: losses.length > 0 };
+	const labels = w.labels();
+	const names = [...new Set(losses.map((l) => labels.get(l.assignment.thing) ?? "—"))];
+	const people = names.length;
+	const who = listWords(names.slice(0, 4));
+	const arrangements = new Set(losses.map((l) => l.arrangement.id)).size;
+	const gone = [...new Set(losses.map((l) => l.role))];
+	const slots = Object.fromEntries(d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [[`place${i + 1}`, r.participation], [`takes${i + 1}`, tagsOf(r.kinds)]]));
+	const slotFields = Object.fromEntries(d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [[`place${i + 1}`, { label: r.name }], [`takes${i + 1}`, { label: `${r.name} takes`, placeholder: "Any kind" }]]));
+	return ui.dialog("arrangement-kind", {
+		values: { title: kind ? `Edit ${kind.name}` : "New kind of arrangement" },
+		facts,
+		submit: { label: "Save", ...(losses.length && { confirm: `${who}${people > 4 ? " and others" : ""} ${people === 1 ? "leaves" : "leave"} ${plural(arrangements, `${kind!.name.toLowerCase()} arrangement`)}: ${listWords(gone)} ${gone.length === 1 ? "is" : "are"} removed. Save anyway?` }) },
+		children: [
+			...errorText(d.error),
+			ui.form("arrangement-kind-draft", {
+				values: { name: d.name, verb: d.verb, color: d.color, icon: iconValue(d.icon) },
+				fields: { name: { placeholder: "Guardianship, Partnership…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: { keys: iconKeys(ctx) } },
+			}),
+			ui.form("arrangement-kind-roles", {
+				facts,
+				values: { roles: d.roles.map((r) => ({ key: r.key, text: r.name, ...(kind && { count: r.id !== undefined ? (counts.get(r.id) ?? 0) : 0 }) })), ...slots },
+				fields: {
+					roles: { reorder: true, placeholder: "Add role", description: `Every ${d.name.trim().toLowerCase() || "such"} arrangement has these, in this order: it reads between the first two.${kind ? " Renaming one renames it on all of them; the number is who is in it now." : ""}` },
+					...slotFields,
+				},
+			}),
+			...(losses.length
+				? [
+						{ type: "text", text: `Removing ${listWords([...new Set(losses.map((l) => l.role))])} takes ${plural(losses.length, "person or thing", "people and things")} out of ${plural(new Set(losses.map((l) => l.arrangement.id)).size, `${kind!.name.toLowerCase()} arrangement`)}, now or before:`, tone: "warning" } satisfies Node,
+						{ type: "list", id: "losses", items: losses.map((l) => ({ id: `${l.arrangement.id}-${l.assignment.id}`, title: labels.get(l.assignment.thing) ?? "—", subtitle: `${l.role} in ${w.title(l.arrangement, labels)}`, icon: "user-minus" })) } satisfies Node,
+					]
+				: []),
+			{ type: "text", text: `Reads as: ${readsAs(d)}.`, tone: "muted" },
+		],
+	});
+}
+
 export function settingsPage(w: World, ctx: Context, draft: Draft | undefined): Node {
 	const kinds = w.kinds();
 	const things = w.things();
@@ -807,13 +839,14 @@ export function settingsPage(w: World, ctx: Context, draft: Draft | undefined): 
 						id: "kinds",
 						columns: [
 							{ key: "name", title: "Kind", grow: true },
-							{ key: "group", title: "Group", width: 160, optional: true },
-							{ key: "count", title: "Things", width: 110, optional: true },
+							{ key: "group", title: "Group", width: 120, optional: true },
+							{ key: "roles", title: "Only for roles", grow: 2, minWidth: 160, optional: true },
+							{ key: "count", title: "Things", align: "right", width: 70 },
 						],
 						actions: ui.rowActions("kinds"),
 						rows: kinds.map((k, i) => {
 							const count = things.filter((t) => t.kind === k.id).length;
-							return kindRow(k, kindFacts(count > 0, i === 0, i === kinds.length - 1), count, ctx);
+							return kindRow(w, k, kindFacts(count > 0, i === 0, i === kinds.length - 1), count);
 						}),
 						empty: { title: "No kinds", icon: "shapes" },
 					},
@@ -831,41 +864,22 @@ export function settingsPage(w: World, ctx: Context, draft: Draft | undefined): 
 						id: "arrangement-kinds",
 						columns: [
 							{ key: "name", title: "Kind", grow: true },
-							{ key: "reads", title: "Reads as", width: 220, optional: true },
-							{ key: "count", title: "Arrangements", width: 130, optional: true },
+							{ key: "reads", title: "Reads as", grow: 1, minWidth: 180, optional: true },
+							{ key: "roles", title: "Roles", grow: 2, minWidth: 200 },
+							{ key: "count", title: "Arrangements", align: "right", width: 110 },
 						],
 						actions: ui.rowActions("arrangement-kinds"),
 						rows: arrangementKinds.map((k, i) => {
 							const count = arrangements.filter((a) => a.kind === k.id).length;
-							return arrangementKindRow(w, k, kindFacts(count > 0, i === 0, i === arrangementKinds.length - 1, k.roles.length >= MAX_ROLES), count, ctx);
+							return arrangementKindRow(w, k, kindFacts(count > 0, i === 0, i === arrangementKinds.length - 1), count);
 						}),
 						empty: { title: "No kinds of arrangement", icon: "link" },
 					},
 				],
 			},
 		],
-		...(draft?.dialog === "kind-new" && {
-			dialog: ui.dialog("kind-new", {
-				submit: { label: "Save" },
-				children: [...errorText(draft.error), ui.form("kind-draft", { values: { name: draft.name, plural: draft.plural, color: draft.color, icon: iconValue(draft.icon) }, fields: { name: { placeholder: "Boat, Bank account, School…", autofocus: true }, plural: { placeholder: "Boats" }, icon: { keys: iconKeys(ctx) } } })],
-			}),
-		}),
-		...(draft?.dialog === "arrangement-kind-new" && {
-			dialog: ui.dialog("arrangement-kind-new", {
-				submit: { label: "Save" },
-				children: [...errorText(draft.error), ui.form("arrangement-kind-draft", { values: { name: draft.name, verb: draft.verb, color: draft.color, icon: iconValue(draft.icon) }, fields: { name: { placeholder: "Guardianship, Partnership…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: { keys: iconKeys(ctx) } } })],
-			}),
-		}),
+		...(draft?.dialog === "kind" && { dialog: kindDialog(w, draft, ctx) }),
+		...(draft?.dialog === "arrangement-kind" && { dialog: arrangementKindDialog(w, draft, ctx) }),
 		...((draft?.dialog === "kind-delete" || draft?.dialog === "arrangement-kind-delete") && { dialog: moveDialog(w, draft) }),
-		...((draft?.dialog === "template-new" || draft?.dialog === "template-edit") && {
-			dialog: ui.dialog(draft.dialog, {
-				submit: { label: "Save" },
-				children: [
-					...errorText(draft.error),
-					ui.form("template-draft", { values: { name: draft.name, participation: draft.participation, kinds: tagsOf(draft.kinds) }, fields: { name: { placeholder: "Insurer, Tenant, Guarantor…", autofocus: true } } }),
-				],
-			}),
-		}),
-		...(draft?.dialog === "template-remove" && { dialog: templateRemoveDialog(w, draft) }),
 	};
 }

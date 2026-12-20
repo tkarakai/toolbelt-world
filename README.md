@@ -34,7 +34,7 @@ of its own. Ended ones move to the bottom. A thing's drawer lists its arrangemen
 there, and an arrangement's people and things take you back.
 
 - **Arrangement kinds** are yours too, on the same **Settings** tab: how each reads ("insures"), its
-  roles and what kinds each role takes. Roles belong to the kind: every arrangement of it has them,
+  roles and what kinds each role takes, edited in one dialog (Edit, or E on a row). Roles belong to the kind: every arrangement of it has them,
   and renaming, adding, reordering or removing one changes them all (removing one that has people in
   it asks first, naming them). Changing an arrangement's kind moves each person or thing to the
   role of the same name; anyone the new kind has no place for is named first, and you choose.

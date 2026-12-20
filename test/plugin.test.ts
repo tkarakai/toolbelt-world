@@ -17,7 +17,7 @@ const kindId = (w: World, name: string) => w.kindNamed(name)!.id;
 const akindId = (w: World, name: string) => w.arrangementKindNamed(name)!.id;
 
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "ui.cell-suffix"];
+const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.options-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "ui.cell-suffix"];
 const AGENT = "agent-1";
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
@@ -444,49 +444,81 @@ test("search and the Kind filter narrow arrangements", async () => {
 
 // ── Settings: kinds ──
 
-test("Kinds lists the person's kinds in order with their things; New adds one with an icon", async () => {
+test("Kinds has no drawers: its columns say each kind's group, the roles only for it and its things; New adds one with an icon", async () => {
 	await start((w) => void w.addThing({ name: "Pepper", kind: kindId(w, "Pet") }), { caps: [...CAPS, "ui.rich-tag-picker"] });
 	await host!.open(S);
 	expect(titles(K)).toEqual(["Person", "Organization", "Home", "Vehicle", "Pet", "Device", "Place"]);
-	const pet = row(K, "Pet");
-	expect(pet.cells).toMatchObject({ name: { text: "Pet", icon: "paw-print" }, group: "Pets", count: "1 thing" });
-	expect(pet.facts).toMatchObject({ used: true });
+	expect(table(K).columns.map((c: any) => c.title)).toEqual(["Kind", "Group", "Only for roles", "Things"]);
+	const org = row(K, "Organization");
+	expect(org.pane).toBeUndefined();
+	expect(org.cells).toMatchObject({ name: { text: "Organization", icon: "building-2", dot: "violet" }, group: "Organizations", roles: { text: "Insurance: Insurer and Policyholder · Membership: Organization" }, count: 0 });
+	expect(row(K, "Pet").cells).toMatchObject({ roles: { text: "—", tone: "muted" }, count: 1 });
+	expect(row(K, "Pet").facts).toMatchObject({ used: true });
 	expect(row(K, "Person").facts).toMatchObject({ used: true, first: true });
+	expect(org.actions).toEqual(["edit-kind", "delete-kind", "move-up", "move-down"]);
+	await event(K, "new-kind", {});
+	const dialog = tree(K).dialog;
+	expect(dialog).toMatchObject({ id: "kind", title: "New kind" });
 	// Its icon is a pill of the icon's name that shows the icon itself.
-	expect(tree(K).tagCatalogs.icons.details.Pet).toMatchObject({ icon: "paw-print" });
-	const icon = nodeIn(pet.pane, "form").fields.find((f: any) => f.id === "icon");
-	expect(icon.value).toEqual([{ key: "icon", value: "Pet" }]);
+	expect(tree(K).tagCatalogs.icons.details.Shapes).toMatchObject({ icon: "shapes" });
+	const icon = dialog.children.at(-1).fields.find((f: any) => f.id === "icon");
+	expect(icon.value).toEqual([{ key: "icon", value: "Shapes" }]);
 	expect(icon.keys).toHaveLength(1);
 	expect(icon.keys[0]).toMatchObject({ key: "icon", catalog: "icons" });
-	await event(K, "new-kind", {});
 	await event(K, "field", { form: "kind-draft", field: "name", value: "Boat" });
 	await event(K, "field", { form: "kind-draft", field: "plural", value: "Boats" });
 	await event(K, "field", { form: "kind-draft", field: "icon", value: [{ key: "icon", value: "Boat" }] });
 	await event(K, "field", { form: "kind-draft", field: "color", value: "cyan" });
-	const result = await event(K, "save-kind", { dialog: "kind-new" });
+	const result = await event(K, "save-kind", { dialog: "kind" });
 	expect(result.error).toBeUndefined();
-	expect(row(K, "Boat").cells.name.icon).toBe("sailboat");
+	expect(row(K, "Boat").cells.name).toMatchObject({ icon: "sailboat", dot: "cyan" });
 	expect(withWorld((w) => w.kindNamed("Boat"))).toMatchObject({ plural: "Boats", color: "cyan", icon: "sailboat" });
 	// A Kind field on Things offers it at once.
 	const kindField = nodeIn(row(T, "Pepper").pane, "form").fields.find((f: any) => f.id === "kind");
 	expect(kindField.options.map((o: any) => o.value)).toContain("Boat");
 });
 
-test("a kind's fields save as they change; it moves up and down", async () => {
+test("Edit opens a kind in the same dialog; Save changes it, recording each field, and a refusal stays in the dialog", async () => {
 	await start();
 	await host!.open(S);
 	const home = row(K, "Home").id;
-	await event(K, "field", { form: "kind", field: "name", value: "House", rowId: home });
-	await event(K, "field", { form: "kind", field: "icon", value: [{ key: "icon", value: "Office" }], rowId: home });
-	expect((await event(K, "field", { form: "kind", field: "name", value: "person", rowId: home })).error).toContain("There's a kind named Person already.");
-	expect((await event(K, "field", { form: "kind", field: "icon", value: [{ key: "icon", value: "nope" }], rowId: home })).error).toContain("Choose one of the icons.");
+	await event(K, "edit-kind", { rowId: home });
+	const dialog = tree(K).dialog;
+	expect(dialog).toMatchObject({ id: "kind", title: "Edit Home" });
+	expect(dialog.children.at(-1).fields.map((f: any) => [f.id, f.value])).toEqual([
+		["name", "Home"],
+		["plural", "Homes"],
+		["color", "amber"],
+		["icon", [{ key: "icon", value: "House" }]],
+	]);
+	await event(K, "field", { form: "kind-draft", field: "name", value: "person" });
+	expect((await event(K, "save-kind", { dialog: "kind" })).error).toContain("There's a kind named Person already.");
+	expect(tree(K).dialog.children[0]).toEqual({ type: "text", text: "There's a kind named Person already.", tone: "danger" });
+	expect((await event(K, "field", { form: "kind-draft", field: "icon", value: [] })).error).toContain("A kind always has an icon");
+	expect((await event(K, "field", { form: "kind-draft", field: "icon", value: [{ key: "icon", value: "nope" }] })).error).toContain("Choose one of the icons.");
+	await event(K, "field", { form: "kind-draft", field: "name", value: "House" });
+	await event(K, "field", { form: "kind-draft", field: "icon", value: [{ key: "icon", value: "Office" }] });
+	// Nothing changes until Save.
+	expect(titles(K)).toContain("Home");
+	const result = await event(K, "save-kind", { dialog: "kind" });
+	expect(result.error).toBeUndefined();
+	expect(result.records).toEqual([
+		{ row: home, field: "Name", from: "Home", to: "House" },
+		{ row: home, field: "Icon", from: "House", to: "Office" },
+	]);
+	expect(tree(K).dialog).toBeUndefined();
 	expect(row(K, "House").cells.name.icon).toBe("building");
-	expect((await event(K, "field", { form: "kind", field: "icon", value: [], rowId: home })).error).toContain("A kind always has an icon");
+});
+
+test("a kind moves up and down", async () => {
+	await start();
+	await host!.open(S);
+	const home = row(K, "Home").id;
 	await event(K, "move-up", { rowId: home });
-	expect(titles(K).slice(0, 3)).toEqual(["Person", "House", "Organization"]);
+	expect(titles(K).slice(0, 3)).toEqual(["Person", "Home", "Organization"]);
 	await event(K, "move-down", { rowId: home });
 	await event(K, "move-down", { rowId: home });
-	expect(titles(K).slice(2, 4)).toEqual(["Vehicle", "House"]);
+	expect(titles(K).slice(2, 4)).toEqual(["Vehicle", "Home"]);
 	expect((await event(K, "move-up", { rowId: row(K, "Person").id })).unchanged).toBe(true);
 });
 
@@ -515,50 +547,90 @@ test("deleting an unused kind is one step; a used one asks where its things go",
 
 // ── Settings: kinds of arrangement ──
 
-test("Arrangement kinds lists each with how it reads and the roles new arrangements start with", async () => {
+test("Kinds of arrangement has no drawers: its columns say how each reads, its roles with what they take, and how many there are", async () => {
 	await start(insured);
 	await host!.open(S);
 	expect(titles(AK)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan"]);
+	expect(table(AK).columns.map((c: any) => c.title)).toEqual(["Kind", "Reads as", "Roles", "Arrangements"]);
 	const ins = row(AK, "Insurance");
-	expect(ins.cells).toMatchObject({ reads: "Insurer insures Insured", count: "1 arrangement" });
-	expect(nodeIn(ins.pane, "card", "Roles").children[0].items.map((i: any) => [i.title, i.subtitle])).toEqual([
-		["Insurer", "Participant · Organization"],
-		["Insured", "Subject"],
-		["Policyholder", "Participant · Person or Organization"],
+	expect(ins.pane).toBeUndefined();
+	expect(ins.cells).toMatchObject({ name: { text: "Insurance", icon: "shield", dot: "blue" }, reads: "Insurer insures Insured", count: 1 });
+	expect(ins.cells.roles.tags.map((t: any) => t.text)).toEqual(["Insurer", "Insured", "Policyholder"]);
+	expect(ins.cells.roles.tags.map((t: any) => [t.color, t.tooltip])).toEqual([
+		["blue", "Participant · takes organization"],
+		["muted", "Subject, what it's about · takes any kind"],
+		["blue", "Participant · takes person or organization"],
 	]);
-	// A role to start from: renamed, what it takes, in order.
-	await event(AK, "add-template", { rowId: ins.id });
-	await event(AK, "field", { form: "template-draft", field: "name", value: "Beneficiary" });
-	await event(AK, "field", { form: "template-draft", field: "kinds", value: [{ key: String(withWorld((w) => kindId(w, "Person"))) }] });
-	expect((await event(AK, "save-template", { dialog: "template-new" })).error).toBeUndefined();
-	let roles = nodeIn(row(AK, "Insurance").pane, "card", "Roles").children[0].items;
-	expect(roles.at(-1)).toMatchObject({ title: "Beneficiary", subtitle: "Participant · Person" });
-	await event(AK, "move-template-up", { list: "templates", item: roles.at(-1).id, rowId: ins.id });
-	await event(AK, "edit-template", { list: "templates", item: roles[1].id, rowId: ins.id });
-	await event(AK, "field", { form: "template-draft", field: "name", value: "Covered" });
-	await event(AK, "save-template-edit", { dialog: "template-edit" });
-	roles = nodeIn(row(AK, "Insurance").pane, "card", "Roles").children[0].items;
-	expect(roles.map((r: any) => r.title)).toEqual(["Insurer", "Covered", "Beneficiary", "Policyholder"]);
-	// Every arrangement of the kind has its roles as they are now: renamed, in its order.
-	const form = () => nodeIn(row(A, "Harbor Mutual insures Blue hatchback").pane, "form").fields.filter((f: any) => f.id.startsWith("role"));
-	expect(form().map((f: any) => f.label)).toEqual(["Insurer", "Covered", "Beneficiary", "Policyholder"]);
-	// Removing a role asks first, naming who would leave.
-	await event(AK, "remove-template", { list: "templates", item: roles[1].id, rowId: ins.id });
+	expect(ins.actions).toEqual(["edit-arrangement-kind", "delete-used-arrangement-kind", "move-arrangement-kind-up", "move-arrangement-kind-down"]);
+});
+
+test("Edit opens a kind of arrangement with its roles: renamed, added, moved and given kinds on Save, on every arrangement of it", async () => {
+	await start(insured, { caps: [...CAPS, "ui.options-field"] });
+	await host!.open(S);
+	const ins = row(AK, "Insurance").id;
+	const policy = row(A, "Harbor Mutual insures Blue hatchback").id;
+	await event(AK, "edit-arrangement-kind", { rowId: ins });
+	const roles = () => tree(AK).dialog.children.find((n: any) => n.type === "form" && n.id === "arrangement-kind-roles");
+	expect(tree(AK).dialog).toMatchObject({ id: "arrangement-kind", title: "Edit Insurance" });
+	// The list counts who is in each role now.
+	expect(roles().fields[0].value).toEqual([
+		{ key: "r1", text: "Insurer", count: 1 },
+		{ key: "r2", text: "Insured", count: 1 },
+		{ key: "r3", text: "Policyholder", count: 0 },
+	]);
+	expect(roles().fields.slice(1).map((f: any) => [f.id, f.label, f.value])).toEqual([
+		["place1", "Insurer", "participant"],
+		["takes1", "Insurer takes", [{ key: String(withWorld((w) => kindId(w, "Organization"))) }]],
+		["place2", "Insured", "subject"],
+		["takes2", "Insured takes", []],
+		["place3", "Policyholder", "participant"],
+		["takes3", "Policyholder takes", expect.any(Array)],
+	]);
+	// Rename Insured, add Beneficiary (a person) and move it second.
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "roles", value: [{ key: "r1", text: "Insurer" }, { text: "Beneficiary" }, { key: "r2", text: "Covered" }, { key: "r3", text: "Policyholder" }] });
+	expect(roles().fields[0].value.map((o: any) => o.text)).toEqual(["Insurer", "Beneficiary", "Covered", "Policyholder"]);
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "takes2", value: [{ key: String(withWorld((w) => kindId(w, "Person"))) }] });
+	// Nothing changes until Save.
+	expect(nodeIn(row(A, "Harbor Mutual insures Blue hatchback").pane, "form").fields.find((f: any) => f.id === "role2").label).toBe("Insured");
+	const result = await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" });
+	expect(result.error).toBeUndefined();
+	expect(result.records).toEqual([{ row: ins, field: "Roles", from: "Insurer [Organization], Insured (subject), Policyholder [Person, Organization]", to: "Insurer [Organization], Beneficiary [Person], Covered (subject), Policyholder [Person, Organization]" }]);
+	// Every arrangement of it has the roles as they are now; Blue hatchback is still the one covered.
+	const fields = nodeIn(table(A).rows.find((r: any) => r.id === policy).pane, "form").fields.filter((f: any) => f.id.startsWith("role"));
+	expect(fields.map((f: any) => [f.label, f.value.length])).toEqual([
+		["Insurer", 1],
+		["Beneficiary", 0],
+		["Covered", 1],
+		["Policyholder", 0],
+	]);
+	expect(row(AK, "Insurance").cells.reads).toBe("Insurer insures Beneficiary");
+});
+
+test("removing a role someone is in names who leaves, and only the Save that asks first takes them out", async () => {
+	await start(insured, { caps: [...CAPS, "ui.options-field"] });
+	await host!.open(S);
+	const ins = row(AK, "Insurance").id;
+	await event(AK, "edit-arrangement-kind", { rowId: ins });
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "roles", value: [{ key: "r1", text: "Insurer" }, { key: "r3", text: "Policyholder" }] });
 	const dialog = tree(AK).dialog;
-	expect(dialog).toMatchObject({ id: "template-remove", title: "Remove Covered?" });
-	expect(nodeIn(dialog.children, "list").items.map((i: any) => [i.title, i.subtitle])).toEqual([["Blue hatchback", "Harbor Mutual insures Blue hatchback"]]);
-	expect(form()).toHaveLength(4);
-	const removed = await event(AK, "confirm-remove-template", { dialog: "template-remove" });
-	expect(removed.error).toBeUndefined();
+	expect(dialog.facts).toMatchObject({ loses: true, role1: true, role2: true });
+	expect(dialog.actions.at(-1)).toMatchObject({ id: "save-arrangement-kind-losing", confirm: "Blue hatchback leaves 1 insurance arrangement: Insured is removed. Save anyway?" });
+	expect(nodeIn(dialog.children, "list").items.map((i: any) => [i.title, i.subtitle])).toEqual([["Blue hatchback", "Insured in Harbor Mutual insures Blue hatchback"]]);
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toContain("save again");
+	expect(withWorld((w) => w.arrangementKindNamed("Insurance")!.roles.map((r) => r.name))).toEqual(["Insurer", "Insured", "Policyholder"]);
+	const result = await event(AK, "save-arrangement-kind-losing", { dialog: "arrangement-kind" });
+	expect(result.error).toBeUndefined();
 	const insurance = row(A, "Insurance: Harbor Mutual").id;
-	expect(removed.records).toContainEqual({ row: insurance, field: "Covered", from: "Blue hatchback", to: "—" });
-	expect(nodeIn(row(A, "Insurance: Harbor Mutual").pane, "form").fields.filter((f: any) => f.id.startsWith("role")).map((f: any) => f.label)).toEqual(["Insurer", "Beneficiary", "Policyholder"]);
-	// An unused role goes the same way.
-	await event(AK, "remove-template", { list: "templates", item: nodeIn(row(AK, "Insurance").pane, "card", "Roles").children[0].items[1].id, rowId: ins.id });
-	expect(nodeIn(tree(AK).dialog.children, "list")).toBeUndefined();
-	await event(AK, "confirm-remove-template", { dialog: "template-remove" });
-	await event(AK, "field", { form: "arrangement-kind", field: "verb", value: "covers", rowId: ins.id });
-	expect(row(AK, "Insurance").cells.reads).toBe("Insurer covers Policyholder");
+	expect(result.records).toContainEqual({ row: insurance, field: "Insured", from: "Blue hatchback", to: "—" });
+	expect(nodeIn(row(A, "Insurance: Harbor Mutual").pane, "form").fields.filter((f: any) => f.id.startsWith("role")).map((f: any) => f.label)).toEqual(["Insurer", "Policyholder"]);
+	// A role's kinds that someone in it doesn't fit are refused, in the dialog.
+	await event(AK, "edit-arrangement-kind", { rowId: ins });
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "takes1", value: [{ key: String(withWorld((w) => kindId(w, "Person"))) }] });
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toContain("Harbor Mutual is Insurer in");
+	expect(tree(AK).dialog.id).toBe("arrangement-kind");
+	// And a kind always keeps a role.
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "roles", value: [] });
+	expect((await event(AK, "save-arrangement-kind-losing", { dialog: "arrangement-kind" })).error).toContain("at least one role");
 });
 
 test("a new kind of arrangement starts with a Party and a Subject; a used one is deleted by moving", async () => {
@@ -567,7 +639,7 @@ test("a new kind of arrangement starts with a Party and a Subject; a used one is
 	await event(AK, "new-arrangement-kind", {});
 	await event(AK, "field", { form: "arrangement-kind-draft", field: "name", value: "Guardianship" });
 	await event(AK, "field", { form: "arrangement-kind-draft", field: "verb", value: "looks after" });
-	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind-new" })).error).toBeUndefined();
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBeUndefined();
 	expect(row(AK, "Guardianship").cells.reads).toBe("Party looks after Subject");
 	const lease = row(AK, "Lease");
 	expect(lease.actions).toContain("delete-used-arrangement-kind");
