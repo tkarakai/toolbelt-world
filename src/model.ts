@@ -651,9 +651,10 @@ export class World {
 	 * the new kind's role of the same name (`kept`, with that role's id), unless it has none or that
 	 * role doesn't take its kind (`dropped`).
 	 */
-	kindChange(a: Pick<ArrangementState, "kind" | "assignments">, kind: number): { kept: Assignment[]; dropped: { assignment: Assignment; role: string; why: string }[] } {
+	kindChange(a: Pick<ArrangementState, "kind" | "assignments">, kind: number | Omit<RoleTemplate, "id">[]): { kept: Assignment[]; dropped: { assignment: Assignment; role: string; why: string }[] } {
 		const from = this.roles(a);
-		const to = this.arrangementKind(kind)?.roles ?? [];
+		// A kind not made yet (its roles alone) gives its roles ids -1, -2…
+		const to = typeof kind === "number" ? (this.arrangementKind(kind)?.roles ?? []) : kind.map((r, i) => ({ ...r, id: -1 - i }));
 		const kept: Assignment[] = [];
 		const dropped: { assignment: Assignment; role: string; why: string }[] = [];
 		for (const s of a.assignments) {

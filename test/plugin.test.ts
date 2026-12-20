@@ -379,9 +379,20 @@ test("an arrangement's kind can't be emptied; changing it moves each to the role
 	const care = table(A).rows.find((r: any) => r.id === id);
 	expect(care.pane[0].fields.filter((f: any) => f.id.startsWith("role")).map((f: any) => f.label)).toEqual(["Provider", "Patient"]);
 	expect(nodeIn(care.pane, "card", "Dates & history").children[0].items.map((i: any) => i.title)).toEqual(["Main St Garage"]);
+	// A new name is a new kind, made only when the change is confirmed: Cancel leaves no kind behind.
+	await event(A, "field", { form: "arrangement", field: "kind", value: "Stewardship", rowId: id });
+	expect(tree(A).dialog).toMatchObject({ id: "kind-change", title: "Change to Stewardship?" });
+	expect(tree(A).dialog.children[0].text).toBe("Stewardship is a new kind of arrangement: changing makes it, with a Party and a Subject role.");
+	expect(withWorld((w) => w.arrangementKindNamed("Stewardship"))).toBeUndefined();
+	await event(A, "dialog-close", { dialog: "kind-change" });
+	expect(withWorld((w) => w.arrangementKindNamed("Stewardship"))).toBeUndefined();
 	// When everyone has a role of the same name, it changes at once.
 	expect((await event(A, "field", { form: "arrangement", field: "kind", value: "Subscription", rowId: id })).records).toContainEqual({ row: id, field: "Kind", from: "Care", to: "Subscription" });
 	expect(tree(A).dialog).toBeUndefined();
+	// Confirming a new kind makes it, and the change.
+	await event(A, "field", { form: "arrangement", field: "kind", value: "Stewardship", rowId: id });
+	expect((await event(A, "confirm-kind-change", { dialog: "kind-change" })).error).toBeUndefined();
+	expect(withWorld((w) => w.arrangementKindOf(w.arrangement(Number(id))!).name)).toBe("Stewardship");
 });
 
 test("an arrangement's people's dates are edited in a dialog; who was before is shown apart", async () => {

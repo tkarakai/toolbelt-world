@@ -209,7 +209,8 @@ counts each kind.
 - The drawer: the `arrangement` form: Name as the heading (its placeholder is how it reads
   without one), Kind (a free-form combobox over `arrangement-kind-names`: a new name adds a kind of
   arrangement with Party and Subject; empty is refused; a change that would drop anyone opens
-  `kind-change`, which names them, and `confirm-kind-change` makes it), one tags field per role of
+  `kind-change`, which names them, and `confirm-kind-change` makes it, and only then the new
+  kind a typed name asks for), one tags field per role of
   its kind, labeled by it, with the things in it now as pills over the `involved` vocabulary,
   Starts, Renews, Ends, Replaces and Part of (choices over the `arrangements` vocabulary) and
   Notes. Then **Dates & history** (`dates`, collapsible and closed with `ui.collapsible-cards`):

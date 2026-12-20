@@ -19,7 +19,8 @@ export type DocumentDraft = { dialog: "document-new" | "document-edit"; thing: n
 /** Make a task's draft, until Save makes it in OnTrack. */
 export type TaskDraft = { dialog: "task-new"; title: string; due: string; about: number[]; notes: string; error?: string };
 /** Change kind: an arrangement moving to a kind where some of its people and things have no role. */
-export type KindChangeDraft = { dialog: "kind-change"; arrangement: number; kind: number; error?: string };
+/** Change kind's draft: the kind an arrangement is changing to, or the name of a new one (`kind` 0), made on confirm. */
+export type KindChangeDraft = { dialog: "kind-change"; arrangement: number; kind: number; newKind: string; error?: string };
 /** Edit dates' draft: when a thing was in a role. */
 export type AssignmentDraft = { dialog: "assignment-edit"; arrangement: number; assignment: number; from: string; to: string; error?: string };
 export type KindDraft = { dialog: "kind-new"; name: string; plural: string; color: Hue; icon: string; error?: string };
@@ -508,16 +509,19 @@ function arrangementDialog(w: World, d: ArrangementDraft) {
 /** Change kind: where each person or thing goes in the new kind, and who has no place there. */
 function kindChangeDialog(w: World, d: KindChangeDraft) {
 	const a = w.arrangement(d.arrangement);
-	const to = w.arrangementKind(d.kind);
-	const { kept, dropped } = a ? w.kindChange(a, d.kind) : { kept: [], dropped: [] };
+	const to = d.kind ? w.arrangementKind(d.kind) : undefined;
+	const roles = to?.roles ?? World.NEW_ROLES.map((r, i) => ({ ...r, id: -1 - i }));
+	const { kept, dropped } = a ? w.kindChange(a, to ? to.id : World.NEW_ROLES) : { kept: [], dropped: [] };
 	const name = (id: number) => w.thing(id)?.name ?? "—";
-	const roleName = (id: number) => to?.roles.find((r) => r.id === id)?.name ?? "—";
+	const roleName = (id: number) => roles.find((r) => r.id === id)?.name ?? "—";
+	const kindName = to?.name ?? d.newKind;
 	return ui.dialog("kind-change", {
-		values: { kind: to?.name ?? "another kind" },
+		values: { kind: kindName || "another kind" },
 		submit: { label: "Change", tone: "destructive" },
 		children: [
 			...errorText(d.error),
-			{ type: "text", text: `${to?.name ?? "That kind"} has no place for ${dropped.length === 1 ? "this one" : "these"}: ${dropped.length === 1 ? "it leaves" : "they leave"} the arrangement (its history keeps ${dropped.length === 1 ? "it" : "them"}).` },
+			...(!to ? [{ type: "text", text: `${kindName} is a new kind of arrangement: changing makes it, with ${listWords(World.NEW_ROLES.map((r) => `a ${r.name}`))} role.`, tone: "muted" } satisfies Node] : []),
+			{ type: "text", text: `${kindName || "That kind"} has no place for ${dropped.length === 1 ? "this one" : "these"}: ${dropped.length === 1 ? "it leaves" : "they leave"} the arrangement (its history keeps ${dropped.length === 1 ? "it" : "them"}).` },
 			{ type: "list", id: "dropped", items: dropped.map((x) => ({ id: String(x.assignment.id), title: name(x.assignment.thing), subtitle: `${x.role}: ${x.why}`, icon: "user-minus" })) },
 			...(kept.length ? [{ type: "text", text: `Staying: ${listWords(kept.map((s) => `${name(s.thing)} as ${roleName(s.role)}`))}.`, tone: "muted" } satisfies Node] : []),
 		],

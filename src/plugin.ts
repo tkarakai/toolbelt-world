@@ -584,7 +584,7 @@ export function world(options: Options = {}): PluginDefinition {
 				}
 				// ── an arrangement's kind, and who is in its roles ──
 				case "confirm-kind-change":
-					return inDialog(k, (d): d is KindChangeDraft => d.dialog === "kind-change", ctx, (d) => changeKind(d.arrangement, d.kind, true, ctx));
+					return inDialog(k, (d): d is KindChangeDraft => d.dialog === "kind-change", ctx, (d) => changeKind(d.arrangement, d.kind || arrangementKindFrom(d.newKind, true)!.id, true, ctx));
 				case "edit-assignment": {
 					const { a, s: x } = assignmentOf(payload?.rowId, payload?.item);
 					drafts.set(k, { dialog: "assignment-edit", arrangement: a.id, assignment: x.id, from: x.from, to: x.to });
@@ -770,14 +770,15 @@ export function world(options: Options = {}): PluginDefinition {
 						if ((ARRANGEMENT_TEXT as readonly string[]).includes(field)) return done(guard(() => w().changeArrangement(a.id, { [field]: String(value ?? "") } as Partial<ArrangementState>)));
 						if (field === "kind") {
 							// Everyone fits the new kind's roles: it changes. Some don't: the Change kind dialog asks first.
-							const kind = arrangementKindFrom(value, true)!;
-							if (kind.id === a.kind) return { unchanged: true };
-							if (w().kindChange(a, kind.id).dropped.length) {
-								drafts.set(k, { dialog: "kind-change", arrangement: a.id, kind: kind.id });
+							// A new name is a new kind, made only once the change is sure (or confirmed).
+							const kind = arrangementKindFrom(value, false);
+							if (kind?.id === a.kind) return { unchanged: true };
+							if (w().kindChange(a, kind ? kind.id : World.NEW_ROLES).dropped.length) {
+								drafts.set(k, { dialog: "kind-change", arrangement: a.id, kind: kind?.id ?? 0, newKind: kind ? "" : kindName(value) });
 								ctx.invalidate();
 								return;
 							}
-							return changeKind(a.id, kind.id, false, ctx);
+							return changeKind(a.id, (kind ?? arrangementKindFrom(value, true)!).id, false, ctx);
 						}
 						if (field === "replaces" || field === "parent") return done(guard(() => w().changeArrangement(a.id, { [field]: idOrNull(value) })));
 						const slot = ROLE_SLOTS.indexOf(field);
