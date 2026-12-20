@@ -242,7 +242,8 @@ newest first, grouped by month. Search matches what happened, who it involved an
   page's `things`, `arrangements` and `happenings` catalogs, with their icons, kinds and dates.
 - New happening starts today.
 
-**Settings** (`screen:settings`), as OnTrack keeps its labels: a page of two cards, each with its
+**Settings** (`screen:settings`, `role: "settings"`: ToolBelt 0.46 shows it in its Settings under
+Plugin settings, with a cog in World's header; older hosts show it as a tab), as OnTrack keeps its labels: a page of two cards, each with its
 New action (`on: "page:settings"`) and a table without drawers. Each row offers Edit (E, inline),
 which opens the same dialog as New with the row's values, Delete, Move up and Move down. A dialog
 changes nothing until Save, which records each field it changed on the row.
@@ -279,17 +280,19 @@ without stays missing, to show that state.
 The contracts are public and versioned: a new major `api` for anything that breaks callers, a new
 minor for additions. Both need capability `services` (optional: without it, World works alone).
 
-### `subjects` (World provides, API 1.1.0)
+### `subjects` (World provides, API 1.2.0)
 
 A subject is one of World's things, arrangements or happenings: `{ id, type, typeLabel, name,
-label, kind, kindLabel, icon, archived, self, date? }`. `id` is World's id as text and stays when the
+label, kind, kindLabel, icon, archived, self, date?, screen }`. `id` is World's id as text and stays when the
 person renames it; `type` is `thing`, `arrangement` or `happening` (1.1; `typeLabel` "Person or
 thing", "Arrangement", "Happening"); `label` is the name as World's choices show it, unique. A
 thing's `kind` is the id of the person's kind, as text (`kindLabel` its name: the person can rename
 it), and `self` marks Me, the person. An arrangement's `name` is how it reads, its `kind` its kind
 of arrangement's, and it is `archived` once it has ended. A happening's `kind` is "" (`kindLabel`
 "Happening") and `date` its day. `icon` is a Lucide icon name: its kind's, the person's choice
-(a happening's `history`), for a picker's rows. Every caller
+(a happening's `history`), for a picker's rows. `screen` (1.2) is the World screen that shows it
+(`things`, `arrangements` or `happenings`), where `id` selects it: with `navigate.plugins` a
+caller opens it by `ctx.navigate(screen, { plugin: "world", select: id })`. Every caller
 sees the same subjects: they are the person's, not the caller's.
 
 | Method | Params | Answer |
@@ -308,7 +311,7 @@ plugin id.
 
 | Method | Params | Answer |
 | --- | --- | --- |
-| `about` | `{ subjects?, open? }`: World's ids (all of World's when left out); `open` (true) leaves settled and archived tasks out | `{ tasks: [{ id, number, title, state, stateLabel, done, due, subjects }] }` |
+| `about` | `{ subjects?, open? }`: World's ids (all of World's when left out); `open` (true) leaves settled and archived tasks out | `{ tasks: [{ id, number, title, state, stateLabel, done, due, subjects, screen? }] }`; `screen` (1.1) the provider's screen that shows the task, where `id` selects it |
 | `create` | `{ title, subjects, due?, notes? }`: `due` `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, `notes` the description | `{ id, number }` of the new task |
 
 World asks `about` when People & things or Arrangements draw (`Tasks.current`), waits at most
@@ -326,8 +329,10 @@ Make a task (all three) and Make a renewal task (arrangements with a renewal or 
 "Renew …", due then, about the arrangement) open the Make a task dialog (`task-draft`: Task, Due,
 About, Notes); its Save
 (`save-task`, `external`) calls `create`, and OnTrack's refusal shows in the dialog. World records
-nothing: the task is OnTrack's. ToolBelt can't yet show another plugin's screen, so a task isn't a
-link.
+nothing: the task is OnTrack's. With `ui.list-open` and `navigate.plugins` (ToolBelt 0.46), and
+from a provider whose tasks say their `screen`, clicking a task opens it there (`open-task`:
+`ctx.navigate(screen, { plugin: <the provider>, select: id })`), and Back returns; otherwise a task
+isn't a link.
 
 ## Agents
 

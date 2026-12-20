@@ -20,7 +20,8 @@ kind or notes in the details drawer; each change saves as you make it.
   changed. The drawer's **History** shows recent changes and can revert them.
 - **Me** is you: World keeps it from the start. Give it your name if you like; search still finds
   it by "me". It can't be archived or deleted.
-- **Kinds** are yours: on the **Settings** tab, add, rename, reorder and delete them, and give each a
+- **Kinds** are yours: in World's settings (ToolBelt's Settings → Plugin settings → World, or the
+  cog in World's header), add, rename, reorder and delete them, and give each a
   color and an icon. Deleting a kind that's in use asks where its things go. A thing always has a
   kind: its Kind field is one choice, never empty.
 
@@ -33,7 +34,7 @@ and what it's part of. It reads as "Harbor Mutual insures Blue hatchback" until 
 of its own. Ended ones move to the bottom. A thing's drawer lists its arrangements; click one to go
 there, and an arrangement's people and things take you back.
 
-- **Arrangement kinds** are yours too, on the same **Settings** tab: how each reads ("insures"), its
+- **Arrangement kinds** are yours too, on the same settings page: how each reads ("insures"), its
   roles and what kinds each role takes, edited in one dialog (Edit, or E on a row). Roles belong to the kind: every arrangement of it has them,
   and renaming, adding, reordering or removing one changes them all (removing one that has people in
   it asks first, naming them). Changing an arrangement's kind moves each person or thing to the
@@ -78,7 +79,11 @@ const { subjects } = await ctx.services.call("subjects", "list", { query: "car",
 await ctx.services.call("subjects", "recordHappening", { title: "Oil change", subjects: [subjects[0].id] });
 ```
 
-World uses `tasks` (API 1.0), which OnTrack provides. The methods, their limits and answers of
+Each subject says which World screen shows it (`screen`, API 1.2): with `navigate.plugins`,
+`ctx.navigate(subject.screen, { plugin: "world", select: subject.id })` opens it there.
+
+World uses `tasks` (API 1.0), which OnTrack provides; when a task says the screen that shows it
+(`screen`, `tasks` 1.1), World's drawers open it there. The methods, their limits and answers of
 both are in [docs/architecture.md](docs/architecture.md#services). Check `ctx.services.state` and
 keep a fallback: the person decides whether a provider is there.
 

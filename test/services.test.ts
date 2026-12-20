@@ -92,9 +92,9 @@ test("subjects.list answers the people and things in the screen's order, searche
 	// A kind is named by its id: the person can rename it.
 	const kinds = withWorldKinds();
 	expect(answer.subjects).toEqual([
-		{ id: String(ids.me), type: "thing", typeLabel: "Person or thing", name: "Me", label: "Me", kind: kinds.person, kindLabel: "Person", icon: "user", archived: false, self: true },
-		{ id: String(ids.insurer), type: "thing", typeLabel: "Person or thing", name: "Harbor Mutual", label: "Harbor Mutual", kind: kinds.organization, kindLabel: "Organization", icon: "building-2", archived: false, self: false },
-		{ id: String(ids.car), type: "thing", typeLabel: "Person or thing", name: "Blue hatchback", label: "Blue hatchback", kind: kinds.vehicle, kindLabel: "Vehicle", icon: "car", archived: false, self: false },
+		{ id: String(ids.me), type: "thing", typeLabel: "Person or thing", name: "Me", label: "Me", kind: kinds.person, kindLabel: "Person", icon: "user", archived: false, self: true, screen: "things" },
+		{ id: String(ids.insurer), type: "thing", typeLabel: "Person or thing", name: "Harbor Mutual", label: "Harbor Mutual", kind: kinds.organization, kindLabel: "Organization", icon: "building-2", archived: false, self: false, screen: "things" },
+		{ id: String(ids.car), type: "thing", typeLabel: "Person or thing", name: "Blue hatchback", label: "Blue hatchback", kind: kinds.vehicle, kindLabel: "Vehicle", icon: "car", archived: false, self: false, screen: "things" },
 	]);
 	expect(((await host!.call("subjects", "list", { query: "8,000" })) as any).data.subjects.map((s: any) => s.name)).toEqual(["Blue hatchback"]);
 	expect(((await host!.call("subjects", "list", { archived: true, limit: 1 })) as any).data).toMatchObject({ total: 4, subjects: [{ name: "Me" }] });
@@ -113,6 +113,8 @@ test("subjects 1.1 lists arrangements and happenings too, by type, when asked", 
 		["happening", "Windshield claim", "Happening"],
 	]);
 	expect(answer.subjects[1]).toMatchObject({ id: String(ids.insurance), typeLabel: "Arrangement", label: "Car insurance", archived: false, self: false });
+	// 1.2: each says which World screen shows it, where its id selects it.
+	expect(answer.subjects.map((s: any) => s.screen)).toEqual(["arrangements", "arrangements", "happenings"]);
 	expect(answer.subjects[2]).toMatchObject({ typeLabel: "Happening", kind: "", date: "2026-11-02", label: "Windshield claim, Nov 2, 2026" });
 	const all = ((await host!.call("subjects", "list", { types: ["thing", "arrangement"], archived: true, query: "harbor" })) as any).data;
 	expect(all.subjects.map((s: any) => s.name)).toEqual(["Harbor Mutual", "Car insurance", "Harbor Mutual rents to Me"]);
@@ -163,6 +165,11 @@ const TASKS: Task[] = [
 	{ id: "t7", number: 7, title: "Book the vet", state: "inbox", stateLabel: "Inbox", done: false, due: "", subjects: [] },
 	{ id: "t9", number: 9, title: "Send the repair receipt", state: "todo", stateLabel: "To do", done: false, due: "", subjects: [] },
 ];
+/** OnTrack 1.1: each task says the screen that shows it. */
+function shown(service: FakeService): FakeService {
+	const about = service.methods!.about as (...a: unknown[]) => { tasks: Task[] };
+	return { ...service, methods: { ...service.methods, about: (...a: unknown[]) => ({ tasks: about(...a).tasks.map((t) => ({ ...t, screen: "tasks" })) }) } };
+}
 function ontrack(made: unknown[] = []): FakeService {
 	return {
 		methods: {
@@ -203,6 +210,26 @@ test("a thing's drawer lists OnTrack's tasks about it, and Make a task makes one
 	expect(tree(T).dialog).toBeUndefined();
 	// World keeps no task: nothing is recorded in its history.
 	expect(saved.records).toEqual([]);
+});
+
+test("a task opens in OnTrack, on the screen its provider says shows it (tasks 1.1)", async () => {
+	const service = shown(ontrack());
+	await start({ tasks: service }, [...CAPS, "navigate.plugins"]);
+	const list = card(row(T, "Blue hatchback"), "Tasks").children[0];
+	expect(list.open).toMatchObject({ id: "open-task" });
+	const opened = await host!.event(T, "open-task", { rowId: row(T, "Blue hatchback").id, item: "t42" });
+	expect(opened.error).toBeUndefined();
+	// The provider is whoever serves `tasks` now (the fake host's stands in for OnTrack).
+	expect(opened.navigations).toEqual([{ screen: "tasks", select: "t42", plugin: "fake-provider" }]);
+});
+
+test("without navigate.plugins, or from a provider that doesn't say where it shows a task, tasks aren't links", async () => {
+	await start({ tasks: ontrack() }, [...CAPS, "navigate.plugins"]);
+	expect(card(row(T, "Blue hatchback"), "Tasks").children[0].open).toBeUndefined();
+	expect((await host!.event(T, "open-task", { rowId: row(T, "Blue hatchback").id, item: "t42" })).error).toContain("can't show that task");
+	const service = shown(ontrack());
+	await start({ tasks: service });
+	expect(card(row(T, "Blue hatchback"), "Tasks").children[0].open).toBeUndefined();
 });
 
 test("an arrangement's tasks are those about it; Make a renewal task is due when it renews and about it", async () => {

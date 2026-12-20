@@ -4,13 +4,13 @@
 // them). Both contracts are public and versioned: README "For plugin authors" and
 // docs/architecture.md "Services".
 import { InvalidInput, ServiceCallError, type Context, type ServiceDefinition } from "@toolbelt/sdk";
-import { SUBJECT_TYPES } from "./declared";
+import { ARRANGEMENTS, HAPPENINGS, SUBJECT_TYPES, THINGS } from "./declared";
 import { DATES, localDate, type Arrangement, type Happening, type SubjectType, type Thing, type World } from "./model";
 import { Invalid } from "./store";
 import { matches } from "./ui";
 
 /** The API World provides `subjects` at. */
-export const SUBJECTS_API = "1.1.0";
+export const SUBJECTS_API = "1.2.0";
 export const SUBJECTS_LIMIT = 500;
 /** The types a subject can be (1.1); 1.0 callers only ever see things. */
 export const TYPES = ["thing", "arrangement", "happening"] as const satisfies readonly SubjectType[];
@@ -18,9 +18,10 @@ export const TYPES = ["thing", "arrangement", "happening"] as const satisfies re
 /**
  * A subject as `subjects` answers it. A thing: `kind` is its kind's id in World, `kindLabel` its
  * name. An arrangement (1.1): its kind of arrangement's, and `archived` once it has ended. A
- * happening (1.1): `kind` "", `kindLabel` "Happening" and its `date`.
+ * happening (1.1): `kind` "", `kindLabel` "Happening" and its `date`. `screen` (1.2): the World screen
+ * that shows it, where `id` selects it (`ctx.navigate(screen, { plugin: "world", select: id })`).
  */
-export type Subject = { id: string; type: SubjectType; typeLabel: string; name: string; label: string; kind: string; kindLabel: string; icon: string; archived: boolean; self: boolean; date?: string };
+export type Subject = { id: string; type: SubjectType; typeLabel: string; name: string; label: string; kind: string; kindLabel: string; icon: string; archived: boolean; self: boolean; date?: string; screen: string };
 /** What's coming up about a subject: an arrangement's renewal or end, a document's expiry. */
 export type SubjectDate = { what: string; date: string };
 
@@ -56,6 +57,7 @@ export function subjectsService(w: () => World): ServiceDefinition {
 		icon: w().kindOf(t).icon,
 		archived: t.archived,
 		self: w().isSelf(t),
+		screen: THINGS,
 	});
 	const arrangementSubject = (a: Arrangement, labels: Map<number, string>, arrangements: Map<number, string>): Subject => ({
 		id: String(a.id),
@@ -68,6 +70,7 @@ export function subjectsService(w: () => World): ServiceDefinition {
 		icon: w().arrangementKindOf(a).icon,
 		archived: w().ended(a),
 		self: false,
+		screen: ARRANGEMENTS,
 	});
 	const happeningSubject = (h: Happening, happenings: Map<number, string>): Subject => ({
 		id: String(h.id),
@@ -81,6 +84,7 @@ export function subjectsService(w: () => World): ServiceDefinition {
 		archived: false,
 		self: false,
 		date: h.date,
+		screen: HAPPENINGS,
 	});
 	/** What's coming up, soonest first: renewals and ends of the arrangements, expiries of the documents. */
 	const dates = (arrangements: Arrangement[], documents: { title: string; expires: string }[], labels: Map<number, string>): SubjectDate[] => {
@@ -171,8 +175,11 @@ const hasWords = (text: string, query: string) => {
 
 // ── OnTrack's tasks ─────────────────────────────────────────────────────
 
-/** A task about World's subjects, as `tasks` 1.0 answers it. */
-export type Task = { id: string; number: number; title: string; state: string; stateLabel: string; done: boolean; due: string; subjects: string[] };
+/**
+ * A task about World's subjects, as `tasks` answers it. `screen` (1.1): the provider's screen that
+ * shows it, where `id` selects it; older providers leave it out, and their tasks aren't links.
+ */
+export type Task = { id: string; number: number; title: string; state: string; stateLabel: string; done: boolean; due: string; subjects: string[]; screen?: string };
 
 /** How long a render waits for the tasks before drawing without them (it draws again when they come). */
 export const TASKS_WAIT_MS = 1500;
@@ -201,6 +208,11 @@ export class Tasks {
 		const s = ctx.services.state("tasks");
 		if (s.state === "available") return { available: true };
 		return { available: false, ...(s.state === "unauthorized" && { reason: s.reason }) };
+	}
+
+	/** A task from the last answer, by its id, to open it where its provider shows it. */
+	task(id: string): Task | undefined {
+		return this.answer && "tasks" in this.answer ? this.answer.tasks.find((t) => t.id === id) : undefined;
 	}
 
 	/** Forget the last answer (the provider changed, or World just made a task). */
@@ -242,7 +254,8 @@ export class Tasks {
 	private async ask(ctx: Context) {
 		try {
 			const r = await ctx.services.call<{ tasks?: unknown }>("tasks", "about", { open: true });
-			this.answer = { at: this.now(), tasks: Array.isArray(r?.tasks) ? r.tasks.filter(isTask) : [] };
+			// A `screen` that isn't text is left out: that task just isn't a link.
+			this.answer = { at: this.now(), tasks: Array.isArray(r?.tasks) ? r.tasks.filter(isTask).map(({ screen, ...t }) => ({ ...t, ...(typeof screen === "string" && screen && { screen }) })) : [] };
 		} catch (e) {
 			const code = e instanceof ServiceCallError ? e.code : "failed";
 			this.answer = { at: this.now(), error: code === "timeout" || code === "busy" ? "OnTrack didn't answer in time." : `OnTrack couldn't list its tasks (${code}).` };

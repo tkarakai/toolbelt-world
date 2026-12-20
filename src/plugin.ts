@@ -771,6 +771,14 @@ export function world(options: Options = {}): PluginDefinition {
 					ctx.navigate(THINGS, { select: String(thingOf(String(x.thing)).id) });
 					return;
 				}
+				case "open-task": {
+					// The provider's screen that shows the task; the provider is whoever serves `tasks` now.
+					const task = typeof payload?.item === "string" ? tasks.task(payload.item) : undefined;
+					const s = ctx.services.state("tasks");
+					if (!task?.screen || s.state !== "available") throw new InvalidInput("OnTrack can't show that task from here: update it, or open it in OnTrack.");
+					ctx.navigate(task.screen, { plugin: s.provider.id, select: task.id });
+					return;
+				}
 				case "open-linked":
 					ctx.navigate(ARRANGEMENTS, { select: String(arrangementOf(payload?.item).id) });
 					return;

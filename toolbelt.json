@@ -38,7 +38,8 @@
       "ui.cell-suffix",
       "services",
       "in-view",
-      "ui.rich-tag-picker"
+      "ui.rich-tag-picker",
+      "navigate.plugins"
     ]
   },
   "data": {
@@ -51,7 +52,7 @@
     "provides": [
       {
         "id": "subjects",
-        "api": "1.1.0",
+        "api": "1.2.0",
         "title": "People, things & arrangements",
         "description": "The people, things and places in your life, their arrangements and what happened, so other plugins can say what something is about (a task about your car, or your car insurance), and record what happened to them."
       }
@@ -68,20 +69,24 @@
     {
       "id": "things",
       "title": "People & things",
-      "default": true
+      "default": true,
+      "role": "content"
     },
     {
       "id": "arrangements",
-      "title": "Arrangements"
+      "title": "Arrangements",
+      "role": "content"
     },
     {
       "id": "happenings",
-      "title": "Happenings"
+      "title": "Happenings",
+      "role": "content"
     },
     {
       "id": "settings",
       "title": "Settings",
-      "icon": "settings"
+      "icon": "settings",
+      "role": "settings"
     }
   ]
 }
