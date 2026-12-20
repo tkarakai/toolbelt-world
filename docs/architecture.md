@@ -76,9 +76,11 @@ take the new kind.
 `{ name, verb, color, icon, order, roles }`: what an arrangement is, and the roles every
 arrangement of it has. The defaults (`DEFAULT_ARRANGEMENT_KINDS`): Ownership (Owner, Owned: "owns"), Insurance
 (Insurer, Insured, Policyholder), Care, Service, Employment, Lease, Membership, Subscription,
-Warranty and Loan. A role (`RoleTemplate`) is `{ id, name, participation, kinds }`: its name, unique
+Warranty and Loan. A role (`RoleTemplate`) is `{ id, name, participation, kinds, color? }`: its name, unique
 in the kind; whether it is a participant (someone taking part) or the subject (what it's about);
-and the kinds it takes (any when empty). At most six roles (`MAX_ROLES`). `verb` (at most 60
+the kinds it takes (any when empty); and its color, a hue. A role without one (the defaults, and
+roles from before colors) shows its kind's color, a subject slate (`roleColor`), until the
+person's first Save of the kind's dialog stores what its dot showed. At most six roles (`MAX_ROLES`). `verb` (at most 60
 characters) reads the arrangement as "{first role} {verb} {second role}". A new kind, from
 Settings or typed as a new name, starts with Party (participant) and Subject (`World.NEW_ROLES`).
 Roles live only here: an arrangement points to its kind, and each assignment names a role by id,
@@ -253,11 +255,12 @@ changes nothing until Save, which records each field it changed on the row.
   icon). Icon is declared `required` (both dialogs): hosts that know it give its pill no ×, and
   emptying it is refused either way. Delete is at once for an unused kind, else through
   `kind-delete`, which asks for the kind its things move to.
-- **Kinds of arrangement**: the table `arrangement-kinds`: Kind, Reads as, Roles (a plain pill each,
-  in no color of its own; hovering one says its place and what it takes) and Arrangements. The `arrangement-kind` dialog:
+- **Kinds of arrangement**: the table `arrangement-kinds`: Kind, Reads as, Roles (a pill each in
+  the role's color; hovering one says its place and what it takes) and Arrangements. The `arrangement-kind` dialog:
   `arrangement-kind-draft` (Name, Reads as, Color, Icon), then `arrangement-kind-roles`: Roles as
   an `options` field (`ui.options-field`: renamed in place, added, removed, dragged; each item
-  counts who is in it now), and for each role in the list, Place (`placeN`) and Takes (`takesN`),
+  counts who is in it now; with `colors` each item's dot opens the swatches, and a new item comes
+  with the hue the host gives it, the list's least used), and for each role in the list, Place (`placeN`) and Takes (`takesN`),
   labeled by its name. The draft keeps each role by a key (`r<id>` for the kind's, `new<n>` for
   added ones), and Save sends them to `World.saveArrangementKind` (`setRoles`): ids keep their
   roles, new ones get the next ids, and a role left out is removed with whoever was in it. While a

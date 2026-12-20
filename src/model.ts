@@ -50,7 +50,9 @@ export const isParticipation = (v: unknown): v is Participation => v === "partic
  * A role of a kind of arrangement: its name, its place, and the kinds of thing it takes (any when
  * empty). Its arrangements name it by `id`, so a change here shows in every one of them.
  */
-export type RoleTemplate = { id: number; name: string; participation: Participation; kinds: number[] };
+export type RoleTemplate = { id: number; name: string; participation: Participation; kinds: number[]; color?: Hue };
+/** A role's color: its own, else its kind's (a subject's slate), until the person picks one. */
+export const roleColor = (kind: { color: Hue }, role: { participation: Participation; color?: Hue }): Hue => role.color ?? (role.participation === "subject" ? "slate" : kind.color);
 /** A role as an editor sends it: with the id of one the kind has, or none for a new one. */
 export type RoleEdit = Omit<RoleTemplate, "id"> & { id?: number };
 
@@ -400,12 +402,13 @@ export class World {
 	}
 
 	/** Checks roles' names and kinds: names unique, at most `MAX_ROLES`. */
-	private checkRoles<R extends { name: string; participation: Participation; kinds: number[] }>(roles: R[]): R[] {
+	private checkRoles<R extends { name: string; participation: Participation; kinds: number[]; color?: Hue }>(roles: R[]): R[] {
 		if (roles.length > MAX_ROLES) throw new Invalid(`An arrangement has at most ${MAX_ROLES} roles.`);
 		const out = roles.map((r) => ({ ...r, name: tidyName(r.name, "A role's name"), kinds: [...new Set(r.kinds)] }));
 		for (const r of out) {
 			if (!isParticipation(r.participation)) throw new Invalid(`"${r.participation}" isn't participant or subject.`);
 			if (r.kinds.some((k) => !this.kind(k))) throw new Invalid("That kind is no longer here.");
+			if (r.color !== undefined && !isHue(r.color)) throw new Invalid(`"${r.color}" isn't a color.`);
 		}
 		const names = out.map((r) => r.name.toLowerCase());
 		const twice = names.find((n, i) => names.indexOf(n) !== i);
