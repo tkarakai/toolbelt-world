@@ -6,11 +6,11 @@
 import { InvalidInput, ServiceCallError, type Context, type ServiceDefinition } from "@toolbelt/sdk";
 import { ARRANGEMENTS, HAPPENINGS, SUBJECT_TYPES, THINGS } from "./declared";
 import { DATES, localDate, type Arrangement, type Happening, type SubjectType, type Thing, type World } from "./model";
-import { Invalid } from "./store";
+import { Invalid, stable } from "./store";
 import { matches } from "./ui";
 
 /** The API World provides `subjects` at. */
-export const SUBJECTS_API = "1.2.0";
+export const SUBJECTS_API = "1.3.0";
 export const SUBJECTS_LIMIT = 500;
 /** The types a subject can be (1.1); 1.0 callers only ever see things. */
 export const TYPES = ["thing", "arrangement", "happening"] as const satisfies readonly SubjectType[];
@@ -44,8 +44,8 @@ const types = (v: unknown): SubjectType[] => {
 	return TYPES.filter((t) => v.includes(t));
 };
 
-/** The subjects service, over the running plugin's World. */
-export function subjectsService(w: () => World): ServiceDefinition {
+/** How a subject reads, over a World: the builders `list`, `get` and change signals share. */
+function subjectsOf(world: World) {
 	const thingSubject = (t: Thing, labels: Map<number, string>): Subject => ({
 		id: String(t.id),
 		type: "thing",
@@ -53,22 +53,22 @@ export function subjectsService(w: () => World): ServiceDefinition {
 		name: t.name,
 		label: labels.get(t.id) ?? t.name,
 		kind: String(t.kind),
-		kindLabel: w().kindOf(t).name,
-		icon: w().kindOf(t).icon,
+		kindLabel: world.kindOf(t).name,
+		icon: world.kindOf(t).icon,
 		archived: t.archived,
-		self: w().isSelf(t),
+		self: world.isSelf(t),
 		screen: THINGS,
 	});
 	const arrangementSubject = (a: Arrangement, labels: Map<number, string>, arrangements: Map<number, string>): Subject => ({
 		id: String(a.id),
 		type: "arrangement",
 		typeLabel: SUBJECT_TYPES.arrangement,
-		name: w().title(a, labels),
-		label: arrangements.get(a.id) ?? w().title(a, labels),
+		name: world.title(a, labels),
+		label: arrangements.get(a.id) ?? world.title(a, labels),
 		kind: String(a.kind),
-		kindLabel: w().arrangementKindOf(a).name,
-		icon: w().arrangementKindOf(a).icon,
-		archived: w().ended(a),
+		kindLabel: world.arrangementKindOf(a).name,
+		icon: world.arrangementKindOf(a).icon,
+		archived: world.ended(a),
 		self: false,
 		screen: ARRANGEMENTS,
 	});
@@ -88,15 +88,46 @@ export function subjectsService(w: () => World): ServiceDefinition {
 	});
 	/** What's coming up, soonest first: renewals and ends of the arrangements, expiries of the documents. */
 	const dates = (arrangements: Arrangement[], documents: { title: string; expires: string }[], labels: Map<number, string>): SubjectDate[] => {
-		const today = localDate(w().now());
+		const today = localDate(world.now());
 		const out: SubjectDate[] = [];
 		for (const a of arrangements) {
-			const title = w().title(a, labels);
+			const title = world.title(a, labels);
 			for (const d of DATES) if (d !== "starts" && a[d] && a[d] >= today) out.push({ what: `${title} ${d === "renews" ? "renews" : "ends"}`, date: a[d] });
 		}
 		for (const d of documents) if (d.expires && d.expires >= today) out.push({ what: `${d.title} expires`, date: d.expires });
 		return out.sort((x, y) => x.date.localeCompare(y.date) || x.what.localeCompare(y.what));
 	};
+	return { thingSubject, arrangementSubject, happeningSubject, dates };
+}
+
+/**
+ * Every subject as `get` answers it, with the words `list` searches, by id, as text: comparing two
+ * of these says which subjects a change altered, including those it altered indirectly (a thing
+ * renamed renames the arrangements it's in, a document's expiry is in its thing's dates).
+ */
+export function subjectAnswers(world: World): Map<string, string> {
+	const { thingSubject, arrangementSubject, happeningSubject, dates } = subjectsOf(world);
+	const { thing: labels, arrangement: arrangementLabels, happening: happeningLabels } = world.subjectLabels();
+	const arrangements = world.arrangements();
+	const documents = world.documents();
+	const out = new Map<string, string>();
+	for (const t of world.things()) {
+		const theirs = arrangements.filter((a) => a.assignments.some((s) => s.thing === t.id));
+		out.set(String(t.id), stable({ ...thingSubject(t, labels), dates: dates(theirs, documents.filter((d) => d.thing === t.id), labels), notes: t.notes }));
+	}
+	for (const a of arrangements) out.set(String(a.id), stable({ ...arrangementSubject(a, labels, arrangementLabels), dates: dates([a], [], labels), notes: a.notes, parties: a.assignments.map((x) => labels.get(x.thing) ?? "") }));
+	for (const h of world.happenings()) out.set(String(h.id), stable({ ...happeningSubject(h, happeningLabels), notes: h.notes }));
+	return out;
+}
+
+/** The ids of the subjects whose answers differ between two `subjectAnswers`: changed, added or deleted. */
+export function changedSubjects(before: Map<string, string>, after: Map<string, string>): string[] {
+	const ids = new Set([...before.keys(), ...after.keys()]);
+	return [...ids].filter((id) => before.get(id) !== after.get(id));
+}
+
+/** The subjects service, over the running plugin's World. */
+export function subjectsService(w: () => World): ServiceDefinition {
 	return {
 		methods: {
 			list(params) {
@@ -107,6 +138,7 @@ export function subjectsService(w: () => World): ServiceDefinition {
 				if (p.archived !== undefined && typeof p.archived !== "boolean") throw new InvalidInput("archived must be true or false.");
 				const wanted = types(p.types);
 				const world = w();
+				const { thingSubject, arrangementSubject, happeningSubject } = subjectsOf(world);
 				const { thing: labels, arrangement: arrangementLabels, happening: happeningLabels } = world.subjectLabels();
 				const found: Subject[] = [];
 				if (wanted.includes("thing")) {
@@ -137,6 +169,7 @@ export function subjectsService(w: () => World): ServiceDefinition {
 			get(params) {
 				const p = object(params);
 				const world = w();
+				const { thingSubject, arrangementSubject, happeningSubject, dates } = subjectsOf(world);
 				const { thing: labels, arrangement: arrangementLabels, happening: happeningLabels } = world.subjectLabels();
 				return {
 					subjects: ids(p.ids, "ids").flatMap((id) => {
@@ -185,8 +218,10 @@ export type Task = { id: string; number: number; title: string; state: string; s
 export const TASKS_WAIT_MS = 1500;
 /** How long an answer is fresh: renders within it don't ask again. */
 export const TASKS_FRESH_MS = 2000;
-/** How often World asks again while one of its screens is in view: OnTrack doesn't say when its tasks change. */
+/** How often World asks again while one of its screens is in view, from a provider that doesn't say when its tasks change. */
 export const TASKS_POLL_MS = 30_000;
+/** The `tasks` API from which OnTrack says when its tasks change (capability `services.changes`). */
+export const TASKS_SIGNALS_API = "1.2";
 
 /**
  * The open tasks about World's people and things, asked of the `tasks` provider when a screen
@@ -196,6 +231,8 @@ export const TASKS_POLL_MS = 30_000;
 export class Tasks {
 	private answer: { at: number; tasks: Task[] } | { at: number; error: string } | undefined;
 	private asking: Promise<void> | undefined;
+	/** The provider said its tasks changed while an answer was on its way: that answer may predate it. */
+	private again = false;
 
 	constructor(
 		private readonly now: () => number,
@@ -210,6 +247,16 @@ export class Tasks {
 		return { available: false, ...(s.state === "unauthorized" && { reason: s.reason }) };
 	}
 
+	/**
+	 * Whether the provider says when its tasks change, so World needn't ask on a timer: this ToolBelt
+	 * passes change signals (`services.changes`) and the provider serves `tasks` 1.2 or later.
+	 */
+	static signals(ctx: Context): boolean {
+		if (!ctx.capabilities.has("services") || !ctx.capabilities.has("services.changes")) return false;
+		const s = ctx.services.state("tasks");
+		return s.state === "available" && atLeast(s.provider.api, TASKS_SIGNALS_API);
+	}
+
 	/** A task from the last answer, by its id, to open it where its provider shows it. */
 	task(id: string): Task | undefined {
 		return this.answer && "tasks" in this.answer ? this.answer.tasks.find((t) => t.id === id) : undefined;
@@ -222,13 +269,18 @@ export class Tasks {
 
 	/**
 	 * Asks again now and draws again if the answer differs from the last one: for when a screen
-	 * comes into view and while it stays there, as OnTrack doesn't say when its tasks change.
+	 * comes into view, when the provider says its tasks changed (`changed`), and on a timer while a
+	 * screen stays in view from a provider that doesn't. A change while an answer is on its way asks
+	 * once more after it, as that answer may predate the change.
 	 */
-	async check(ctx: Context): Promise<void> {
-		if (!Tasks.status(ctx).available || this.asking) return;
+	async check(ctx: Context, changed = false): Promise<void> {
+		if (!Tasks.status(ctx).available) return;
+		if (this.asking) {
+			if (changed) this.again = true;
+			return;
+		}
 		const before = JSON.stringify(this.answer && ("tasks" in this.answer ? this.answer.tasks : this.answer.error));
-		this.asking = this.ask(ctx).finally(() => (this.asking = undefined));
-		await this.asking;
+		await this.start(ctx);
 		const after = JSON.stringify(this.answer && ("tasks" in this.answer ? this.answer.tasks : this.answer.error));
 		if (after !== before) this.invalidate();
 	}
@@ -238,8 +290,7 @@ export class Tasks {
 		if (!Tasks.status(ctx).available) return undefined;
 		if (!this.answer || this.now() - this.answer.at > TASKS_FRESH_MS) {
 			const before = this.answer;
-			this.asking ??= this.ask(ctx).finally(() => (this.asking = undefined));
-			const asked = this.asking.then(() => true);
+			const asked = this.start(ctx).then(() => true);
 			const waited = await Promise.race([asked, new Promise<false>((r) => setTimeout(() => r(false), TASKS_WAIT_MS))]);
 			// Too slow: draw what there was, and again when the answer comes.
 			if (!waited) {
@@ -249,6 +300,17 @@ export class Tasks {
 		}
 		const a = this.answer;
 		return a && ("tasks" in a ? { tasks: a.tasks } : { error: a.error });
+	}
+
+	/** The answer on its way, or a new ask; asks again while the provider said its tasks changed meanwhile. */
+	private start(ctx: Context): Promise<void> {
+		this.asking ??= (async () => {
+			do {
+				this.again = false;
+				await this.ask(ctx);
+			} while (this.again);
+		})().finally(() => (this.asking = undefined));
+		return this.asking;
 	}
 
 	private async ask(ctx: Context) {
@@ -275,6 +337,13 @@ export class Tasks {
 		}
 	}
 }
+
+/** Whether a version (`1.2.0`) is at least `min` (`1.2`), by major and minor. */
+const atLeast = (version: string, min: string) => {
+	const [a = 0, b = 0] = version.split(".").map(Number);
+	const [x = 0, y = 0] = min.split(".").map(Number);
+	return a > x || (a === x && b >= y);
+};
 
 const isTask = (t: unknown): t is Task => {
 	const x = t as Task;

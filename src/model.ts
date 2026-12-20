@@ -1013,6 +1013,11 @@ export class World {
 
 	// ── documents ──
 
+	/** Every document, oldest first. */
+	documents(): Document[] {
+		return this.store.all<DocumentState>(DOCUMENT);
+	}
+
 	/** A thing's documents, by title. */
 	documentsOf(thing: number): Document[] {
 		return this.store

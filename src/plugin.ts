@@ -2,14 +2,14 @@
 // happened to them, with notes and a permanent record of every change (store.ts, model.ts). Screens are drawn in ui.ts;
 // everything they offer is declared in declared.ts. Every change is written before its event
 // returns, so there's never pending work.
-import { dataDir, DECLARED_LIMITS, HUES, InvalidInput, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord } from "@toolbelt/sdk";
+import { dataDir, DECLARED_LIMITS, HUES, InvalidInput, LIMITS, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord } from "@toolbelt/sdk";
 import { join } from "node:path";
 import { ARRANGEMENTS, bindIcons, bindLists, HAPPENINGS, ROLE_SLOTS, SETTINGS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { ARRANGEMENT_KIND, ICONS, isHue, isParticipation, KIND, listWords, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType } from "./model";
+import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, ICONS, isHue, isParticipation, KIND, listWords, MEASUREMENT, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType } from "./model";
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS } from "./sample";
 import { Invalid, Store } from "./store";
-import { subjectsService, Tasks, TASKS_POLL_MS } from "./services";
+import { changedSubjects, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
 import { arrangementDraft, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView } from "./ui";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
@@ -85,21 +85,64 @@ export function world(options: Options = {}): PluginDefinition {
 	const now = options.now ?? Date.now;
 	const open = options.open ?? openWithMac;
 	let model: World | undefined;
-	const w = () => (model ??= new World(new Store(options.file ?? join(dataDir(), "world.sqlite")), now, dataDir));
+	const w = () => {
+		if (model) return model;
+		const store = new Store(options.file ?? join(dataDir(), "world.sqlite"));
+		store.onWrite = written;
+		return (model = new World(store, now, dataDir));
+	};
 	/** The context of the running plugin, to draw its screens again when OnTrack's tasks come. */
 	let live: Context | undefined;
 	const tasks = new Tasks(now, () => live?.invalidate());
-	/** Asks OnTrack again while one of World's screens is in view (`in-view`). */
+
+	// Change signals for `subjects` (capability `services.changes`): after a change commits, World
+	// tells its consumers the ids of the things, arrangements and happenings it wrote, and of every
+	// subject whose answer differs from the last one World looked at (a thing renamed renames the
+	// arrangements it's in; a document's expiry is in its thing's dates). A change to a kind or a
+	// kind of arrangement (renamed, recolored, reordered, its roles) can change how many read, and
+	// the order `list` answers in: it says anything may have changed.
+	/** Every subject's answer when World last looked: set once running on a host that passes signals. */
+	let answers: Map<string, string> | undefined;
+	/** A comparison waits for the end of this tick, after the change's transaction committed. */
+	let comparing = false;
+	/** A kind or a kind of arrangement was written since the last comparison. */
+	let kindsWritten = false;
+	/** The subjects written since the last comparison. */
+	const subjectsWritten = new Set<string>();
+	function written(type: string, id: number) {
+		// A measurement isn't in any subject's answer.
+		if (!answers || type === MEASUREMENT) return;
+		if (type === KIND || type === ARRANGEMENT_KIND) kindsWritten = true;
+		if (type === THING || type === ARRANGEMENT || type === HAPPENING) subjectsWritten.add(String(id));
+		if (comparing) return;
+		comparing = true;
+		// Scheduled from the change's own async context: a change made answering a consumer's call
+		// (`recordHappening`) reaches that consumer as `yours`.
+		queueMicrotask(() => {
+			comparing = false;
+			const all = kindsWritten;
+			const wrote = [...subjectsWritten];
+			kindsWritten = false;
+			subjectsWritten.clear();
+			if (!model || !answers || !live) return;
+			const after = subjectAnswers(model);
+			const changed = [...new Set([...wrote, ...changedSubjects(answers, after)])];
+			answers = after;
+			if (all || changed.length > LIMITS.serviceChangeIds) live.services.notify("subjects");
+			else if (changed.length) live.services.notify("subjects", { ids: changed });
+		});
+	}
+
+	/** Whether one of World's screens is in view (`in-view`). */
+	let inView = false;
+	/** Asks OnTrack again on a timer while one of World's screens is in view, unless it says when its tasks change. */
 	let polling: ReturnType<typeof setInterval> | undefined;
-	function watchTasks(ctx: Context, inView: boolean) {
-		if (!inView) {
+	function pollTasks(ctx: Context) {
+		if (inView && !Tasks.signals(ctx)) polling ??= setInterval(() => void tasks.check(ctx), options.pollMs ?? TASKS_POLL_MS);
+		else {
 			clearInterval(polling);
 			polling = undefined;
-			return;
 		}
-		if (polling) return;
-		void tasks.check(ctx);
-		polling = setInterval(() => void tasks.check(ctx), options.pollMs ?? TASKS_POLL_MS);
 	}
 	/** What a screen shows of OnTrack's tasks. */
 	async function tasksView(ctx: Context): Promise<TasksView> {
@@ -386,9 +429,18 @@ export function world(options: Options = {}): PluginDefinition {
 			if (service !== "tasks") return;
 			tasks.stale();
 			ctx.invalidate();
+			pollTasks(ctx);
 		},
-		onInView(inView, ctx) {
-			watchTasks(ctx, inView?.plugin === "world");
+		// OnTrack says its tasks changed: ask again, and draw again if they differ. World's own
+		// changes (`yours`, a task it made) are checked too: the answer says whether anything differs.
+		onServiceChange(service, _change, ctx) {
+			if (service === "tasks") return tasks.check(ctx, true);
+		},
+		onInView(view, ctx) {
+			const was = inView;
+			inView = view?.plugin === "world";
+			if (inView && !was) void tasks.check(ctx);
+			pollTasks(ctx);
 		},
 		views: {
 			[surface(THINGS)]: { search: true, filters: { kind: [], archived: [] } },
@@ -432,11 +484,17 @@ export function world(options: Options = {}): PluginDefinition {
 					world.addDocument({ thing: id(d.thing), path: join("Sample documents", d.file), title: d.title, expires: d.expires ?? "" }, { inData: true });
 				}
 			}
+			// What consumers of `subjects` see now, to tell them what each change alters.
+			if (ctx.capabilities.has("services.changes")) answers = subjectAnswers(world);
 		},
 		prepare: () => ({ ready: true }),
 		stop() {
 			clearInterval(polling);
 			polling = undefined;
+			inView = false;
+			answers = undefined;
+			kindsWritten = false;
+			subjectsWritten.clear();
 			model?.store.close();
 			model = undefined;
 		},

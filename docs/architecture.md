@@ -280,7 +280,7 @@ without stays missing, to show that state.
 The contracts are public and versioned: a new major `api` for anything that breaks callers, a new
 minor for additions. Both need capability `services` (optional: without it, World works alone).
 
-### `subjects` (World provides, API 1.2.0)
+### `subjects` (World provides, API 1.3.0)
 
 A subject is one of World's things, arrangements or happenings: `{ id, type, typeLabel, name,
 label, kind, kindLabel, icon, archived, self, date?, screen }`. `id` is World's id as text and stays when the
@@ -304,6 +304,26 @@ sees the same subjects: they are the person's, not the caller's.
 Params World would refuse (a bad id, a future date, an empty title) answer `invalid` with words
 people can read. `forget` deletes nothing: a happening a caller recorded is the person's.
 
+**Change signals (1.3).** With `services.changes` (optional; ToolBelt 0.47), World tells every
+consumer allowed to use `subjects` what a change altered, once it has committed:
+
+| Change | Signal |
+| --- | --- |
+| A thing, an arrangement or a happening added, changed or deleted (in a drawer, a dialog, a revert, an agent's change, `recordHappening`) | `ids`: its id, and the ids of every other subject whose answer (with `get`'s `dates`) or the words `list` searches it by changed with it: renaming a thing renames the arrangements it's in and changes their parties' words, an arrangement's renewal is in its people's and things' dates, deleting a thing takes it out of its arrangements and happenings |
+| A document added, changed or removed | `ids`: its thing's, when its title or expiry is in the thing's `dates` |
+| A kind or a kind of arrangement added, renamed, recolored, given another icon, reordered or deleted, or its roles changed | no ids (`all`): it can change how many subjects read and the order `list` answers in |
+| More than 100 subjects changed at once | no ids (`all`) |
+| A measurement, settings | none: not in any answer |
+
+Ids are the subjects' ids, as `subjects` answers them. Time passing (an arrangement ending, a date
+moving into the past) sends nothing; the next signal includes what it changed. The plugin
+(`written` in `plugin.ts`) gets each record the store writes (`Store.onWrite`), and at the end of
+the tick, once the change's transaction committed, compares every subject's answer
+(`subjectAnswers`) with the last ones and sends one `ctx.services.notify("subjects", …)`. It
+schedules that from the change's own async context, so a happening recorded answering a consumer's
+`recordHappening` reaches that consumer as `yours`. Without the capability it keeps no answers and
+sends nothing.
+
 ### `tasks` (World uses, API 1.0)
 
 OnTrack provides it. Its subjects are World's ids, kept apart from other callers' by the caller's
@@ -318,9 +338,15 @@ World asks `about` when People & things or Arrangements draw (`Tasks.current`), 
 `TASKS_WAIT_MS` (1.5 s) and keeps the answer `TASKS_FRESH_MS` (2 s), so a burst of renders asks
 once; a slower answer draws the screen again when it comes. A failed call shows why in the drawer
 instead of the tasks. A change of the service's state (`onServiceState`) drops the answer.
-OnTrack doesn't say when its tasks change, so World learns of it by asking: with `in-view`, when
-one of its screens comes into view (`onInView`) and every `TASKS_POLL_MS` (30 s) while one stays
-there (`Tasks.check`), drawing again only when the answer differs. Out of view it doesn't ask. While
+World asks again (`Tasks.check`), drawing again only when the answer differs: with `in-view`, when
+one of its screens comes into view (`onInView`); when the provider says its tasks changed
+(`onServiceChange("tasks")`, capability `services.changes`, any `ids`, `all` or `yours`), asking
+once more after an answer already on its way, which may predate the change; and, from a provider
+that doesn't say, every `TASKS_POLL_MS` (30 s) while a screen stays in view. OnTrack says when its
+tasks change from `tasks` 1.2 (`TASKS_SIGNALS_API`): with `services.changes` and a provider at 1.2
+or later (`Tasks.signals`) World doesn't ask on a timer, and it starts or stops the timer when the
+provider changes (`onServiceState`). World keeps using `tasks` 1.0: signals need no newer method.
+Out of view it doesn't ask on a timer. While
 `tasks` is available, a thing's, an arrangement's and a happening's facts say so (`tasks`), and
 their drawers show **Tasks**: the open tasks about it, as `#42 Renew the car insurance` with the
 state and due date. While World isn't
@@ -366,7 +392,11 @@ arrangements read (with plural verbs), ended, deleting a party; happenings' chec
 deleting a thing; happenings that involve arrangements, and deleting one. `test/upgrade.test.ts` upgrades the 0.1.0 fixture: kinds, roles, every revision,
 and a failure that leaves it as it was. `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
 refusals, Make a task and Make a renewal task, a failed and a slow provider, not allowed, absent,
-and an older host. `test/plugin.test.ts` runs the plugin on the SDK's
+and an older host; change signals: the ids a thing's, an arrangement's and a happening's change
+sends (with those it reaches), none for a measurement or an unchanged edit, no ids for a kind,
+`yours` for a happening recorded answering a call, nothing without the capability; OnTrack's
+signals asking again and drawing only when the tasks differ, asking once more after an answer on
+its way, and the timer off with signals and on without them or from an older provider. `test/plugin.test.ts` runs the plugin on the SDK's
 fake host: every render is checked against the declaration (`host.rejected`) and every message
 against the host's validators (`host.invalid`); it covers the four screens (Settings with its two tables and their dialogs), their drawers, New
 dialogs and refusals, kind changes and role removals that ask first, Log a happening from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
