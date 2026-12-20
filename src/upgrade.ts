@@ -1,0 +1,96 @@
+// Upgrades world.sqlite to the schema this code reads (store.ts SCHEMA), in one transaction, so a
+// failure leaves it as it was and a retry starts over. Schema 1 (World 0.1.0) → 2: kinds and kinds
+// of arrangement become records the person edits (the defaults, plus "Other" when something was
+// one); a thing's `kind` and an arrangement's `kind` hold their ids, and an arrangement's two
+// parties (`a`, `b`) become its own roles, copied from its kind, with one thing in each. Every
+// revision is rewritten into the new shape: what was true and when stays as it was.
+import { Database } from "bun:sqlite";
+import { ARRANGEMENT, ARRANGEMENT_KIND, DEFAULT_ARRANGEMENT_KINDS, DEFAULT_KINDS, KIND, localDate, THING, type ArrangementKindState, type ArrangementState, type KindState, type Role } from "./model";
+import { SCHEMA, stable } from "./store";
+
+/** Schema 1's kinds, by value: the default they became. */
+const OLD_KINDS: Record<string, string> = { person: "Person", organization: "Organization", home: "Home", vehicle: "Vehicle", pet: "Pet", device: "Device", place: "Place", other: "Other" };
+/** Schema 1's kinds of arrangement, by value: the default they became, and the roles its first and second party took. */
+const OLD_TYPES: Record<string, { kind: string; a: string; b: string }> = {
+	ownership: { kind: "Ownership", a: "Owner", b: "Owned" },
+	insurance: { kind: "Insurance", a: "Insurer", b: "Insured" },
+	care: { kind: "Care", a: "Provider", b: "Patient" },
+	service: { kind: "Service", a: "Provider", b: "Serviced" },
+	employment: { kind: "Employment", a: "Employer", b: "Employee" },
+	lease: { kind: "Lease", a: "Landlord", b: "Tenant" },
+	membership: { kind: "Membership", a: "Organization", b: "Member" },
+	subscription: { kind: "Subscription", a: "Provider", b: "Subscriber" },
+	warranty: { kind: "Warranty", a: "Warrantor", b: "Covered" },
+	loan: { kind: "Loan", a: "Lender", b: "Borrower" },
+	other: { kind: "Other", a: "First party", b: "Second party" },
+};
+
+type Revision = { record: number; rev: number; state: string; created: number };
+
+/** Upgrades the database at `file`; returns the schema it had. */
+export function upgrade(file: string, now = Date.now()): number {
+	const db = new Database(file, { strict: true });
+	try {
+		const schema = Number(db.query<{ value: string }, []>("select value from meta where key = 'schema'").get()?.value ?? SCHEMA);
+		if (schema === SCHEMA) return schema;
+		if (schema !== 1) throw new Error(`world.sqlite has data schema ${schema}; this version upgrades 1 to ${SCHEMA}`);
+		db.transaction(() => upgrade1to2(db, now))();
+		return schema;
+	} finally {
+		db.close();
+	}
+}
+
+function upgrade1to2(db: Database, now: number) {
+	const revisions = (type: string) =>
+		db.query<Revision, [string]>("select v.record, v.rev, v.state, r.created from revision v join record r on r.id = v.record where r.type = ? order by v.record, v.rev").all(type);
+	const add = (type: string, state: object) => {
+		const id = Number(db.run("insert into record(type, created) values (?, ?)", [type, now]).lastInsertRowid);
+		db.run("insert into revision(record, rev, state, valid_from, recorded_at) values (?, 1, ?, null, ?)", [id, stable(state), now]);
+		return id;
+	};
+	const rewrite = (r: Revision, state: object) => db.run("update revision set state = ? where record = ? and rev = ?", [stable(state), r.record, r.rev]);
+
+	const things = revisions(THING);
+	const arrangements = revisions(ARRANGEMENT);
+	const usedKinds = new Set(things.map((r) => JSON.parse(r.state).kind as string));
+	const usedTypes = new Set(arrangements.map((r) => JSON.parse(r.state).type as string));
+
+	// Kinds: the defaults, then Other when a thing was one.
+	const kinds = new Map<string, number>();
+	const kindRows: Omit<KindState, "order">[] = [...DEFAULT_KINDS, ...(usedKinds.has("other") ? [{ name: "Other", plural: "Other", color: "stone" as const, icon: "shapes" }] : [])];
+	kindRows.forEach((k, i) => kinds.set(k.name, add(KIND, { ...k, order: i + 1 })));
+	for (const r of things) {
+		const s = JSON.parse(r.state);
+		rewrite(r, { ...s, kind: kinds.get(OLD_KINDS[s.kind] ?? "Other") ?? kinds.get("Person")! });
+	}
+
+	// Kinds of arrangement, with their roles; Other when an arrangement was one.
+	const kindsOf = new Map<string, { id: number; roles: Role[] }>();
+	const typeRows = [
+		...DEFAULT_ARRANGEMENT_KINDS,
+		...(usedTypes.has("other") ? [{ name: "Other", verb: "", color: "stone" as const, icon: "link", roles: [{ name: "First party", participation: "participant" as const }, { name: "Second party", participation: "participant" as const }] }] : []),
+	];
+	typeRows.forEach((k, i) => {
+		const roles: Role[] = k.roles.map((r, j) => ({ id: j + 1, name: r.name, participation: r.participation, kinds: ("kinds" in r ? (r.kinds ?? []) : []).map((n) => kinds.get(n)!) }));
+		const state: ArrangementKindState = { name: k.name, verb: k.verb, color: k.color, icon: k.icon, order: i + 1, roles };
+		kindsOf.set(k.name, { id: add(ARRANGEMENT_KIND, state), roles });
+	});
+	for (const r of arrangements) {
+		const { type, a, b, ...rest } = JSON.parse(r.state);
+		const old = OLD_TYPES[type] ?? OLD_TYPES.other;
+		const kind = kindsOf.get(old.kind) ?? kindsOf.get("Ownership")!;
+		// Its own roles: the kind's, taking any kind of thing (what it held before still fits).
+		const roles = kind.roles.map((x) => ({ ...x, kinds: [] }));
+		const roleId = (name: string) => roles.find((x) => x.name === name)?.id ?? roles[0].id;
+		const added = localDate(r.created);
+		const assignments = [
+			...(a === null || a === undefined ? [] : [{ id: 1, role: roleId(old.a), thing: a, from: "", to: "", added }]),
+			...(b === null || b === undefined ? [] : [{ id: 2, role: roleId(old.b), thing: b, from: "", to: "", added }]),
+		];
+		const state: ArrangementState = { ...rest, kind: kind.id, replaces: null, parent: null, roles, assignments };
+		rewrite(r, state);
+	}
+	db.run("insert into meta(key, value) values ('seeded', '1') on conflict(key) do update set value = excluded.value");
+	db.run("update meta set value = ? where key = 'schema'", [String(SCHEMA)]);
+}

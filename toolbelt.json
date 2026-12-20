@@ -35,11 +35,15 @@
       "ui.list-open",
       "ui.cell-suffix",
       "services",
-      "in-view"
+      "in-view",
+      "ui.rich-tag-picker"
     ]
   },
   "data": {
-    "schema": 1
+    "schema": 2
+  },
+  "migration": {
+    "entry": "migrate.js"
   },
   "services": {
     "provides": [
@@ -71,6 +75,16 @@
     {
       "id": "happenings",
       "title": "Happenings"
+    },
+    {
+      "id": "kinds",
+      "title": "Kinds",
+      "icon": "shapes"
+    },
+    {
+      "id": "arrangement-kinds",
+      "title": "Arrangement kinds",
+      "icon": "link"
     }
   ]
 }

@@ -2,13 +2,19 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkDate, checkPath, measured, parseNumber, World } from "../src/model";
+import { checkDate, checkPath, KIND, measured, parseNumber, pluralVerb, World } from "../src/model";
 import { Invalid, Store } from "../src/store";
+
+/** A kind's or an arrangement kind's id by its name. */
+const kindId = (w: World, name: string) => w.kindNamed(name)!.id;
+const akindId = (w: World, name: string) => w.arrangementKindNamed(name)!.id;
+
 
 let dir: string;
 let w: World;
 let clock = Date.parse("2026-12-19T12:00:00");
 beforeEach(() => {
+	clock = Date.parse("2026-12-19T12:00:00");
 	dir = mkdtempSync(join(tmpdir(), "world-model-"));
 	w = new World(new Store(join(dir, "world.sqlite")), () => clock++);
 });
@@ -17,10 +23,10 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-test("Me is made once and kept; it can be renamed but not archived or deleted", () => {
+test("Me is made once and kept; it can be renamed but not archived or deleted, and found as me", () => {
 	const me = w.selfId();
 	expect(w.selfId()).toBe(me);
-	expect(w.thing(me)).toMatchObject({ name: "Me", kind: "person" });
+	expect(w.thing(me)).toMatchObject({ name: "Me", kind: kindId(w, "Person") });
 	w.changeThing(me, { name: "Tamsin" });
 	expect(w.thing(me)!.name).toBe("Tamsin");
 	expect(() => w.changeThing(me, { archived: true })).toThrow("can't be archived");
@@ -30,28 +36,95 @@ test("Me is made once and kept; it can be renamed but not archived or deleted", 
 	expect(w.selfId()).toBe(me);
 });
 
-test("names are tidied and checked; kinds must be known", () => {
-	expect(w.addThing({ name: "  Dr.   Kim ", kind: "person" }).name).toBe("Dr. Kim");
-	expect(() => w.addThing({ name: "   ", kind: "person" })).toThrow(Invalid);
-	expect(() => w.addThing({ name: "x".repeat(201), kind: "person" })).toThrow("at most 200");
-	expect(() => w.addThing({ name: "Rock", kind: "mineral" as never })).toThrow('no kind "mineral"');
+test("names are tidied and checked; kinds must be there", () => {
+	expect(w.addThing({ name: "  Dr.   Kim ", kind: kindId(w, "Person") }).name).toBe("Dr. Kim");
+	expect(() => w.addThing({ name: "   ", kind: kindId(w, "Person") })).toThrow(Invalid);
+	expect(() => w.addThing({ name: "x".repeat(201), kind: kindId(w, "Person") })).toThrow("at most 200");
+	expect(() => w.addThing({ name: "Rock", kind: 9999 })).toThrow("That kind is no longer here.");
+});
+
+test("a new World starts with kinds and kinds of arrangement, once, in order, and no Other", () => {
+	expect(w.kinds().map((k) => k.name)).toEqual(["Person", "Organization", "Home", "Vehicle", "Pet", "Device", "Place"]);
+	expect(w.kindNamed("  person ")).toMatchObject({ plural: "People", color: "blue", icon: "user" });
+	const insurance = w.arrangementKindNamed("insurance")!;
+	expect(insurance.verb).toBe("insures");
+	expect(insurance.roles).toEqual([
+		{ id: 1, name: "Insurer", participation: "participant", kinds: [kindId(w, "Organization")] },
+		{ id: 2, name: "Insured", participation: "subject", kinds: [] },
+		{ id: 3, name: "Policyholder", participation: "participant", kinds: [kindId(w, "Person"), kindId(w, "Organization")] },
+	]);
+	expect(w.arrangementKinds().some((k) => k.name === "Other")).toBe(false);
+	w.store.close();
+	w = new World(new Store(join(dir, "world.sqlite")));
+	expect(w.kinds()).toHaveLength(7);
+	expect(w.arrangementKinds()).toHaveLength(10);
+});
+
+test("kinds are the person's: added with a free color, renamed, reordered, deleted by moving their things", () => {
+	const boat = w.addKind({ name: " Boat " });
+	expect(boat).toMatchObject({ name: "Boat", icon: "shapes", order: 8 });
+	expect(w.kinds().filter((k) => k.color === boat.color)).toHaveLength(1);
+	expect(() => w.addKind({ name: "boat" })).toThrow("There's a kind named Boat already.");
+	expect(() => w.changeKind(boat.id, { color: "plaid" as never })).toThrow("isn't a color");
+	expect(() => w.changeKind(boat.id, { icon: "rocket-launcher" })).toThrow("isn't one of the icons");
+	w.changeKind(boat.id, { name: "Boat", plural: "Boats", icon: "sailboat", color: "cyan" });
+	w.reorder(KIND, boat.id, kindId(w, "Vehicle"));
+	expect(w.kinds().map((k) => k.name).slice(2, 5)).toEqual(["Home", "Boat", "Vehicle"]);
+	w.reorder(KIND, boat.id, null);
+	expect(w.kinds().at(-1)!.name).toBe("Boat");
+	const dinghy = w.addThing({ name: "Dinghy", kind: boat.id });
+	expect(() => w.deleteKind(boat.id)).toThrow("Choose the kind its thing moves to.");
+	const gone = w.deleteKind(boat.id, kindId(w, "Vehicle"))!;
+	expect(gone.moved.map((t) => t.id)).toEqual([dinghy.id]);
+	expect(w.thing(dinghy.id)!.kind).toBe(kindId(w, "Vehicle"));
+	expect(w.kind(boat.id)).toBeUndefined();
+});
+
+test("deleting a kind takes it out of the roles that took it; the last kind stays", () => {
+	const org = kindId(w, "Organization");
+	expect(w.deleteKind(org, kindId(w, "Person"))!.moved).toEqual([]);
+	expect(w.arrangementKindNamed("Insurance")!.roles[0].kinds).toEqual([]);
+	for (const k of w.kinds().slice(1)) w.deleteKind(k.id, w.kinds()[0].id);
+	expect(() => w.deleteKind(w.kinds()[0].id)).toThrow("at least one kind");
+});
+
+test("kinds of arrangement are the person's: verb, roles to start from, and deleting by moving", () => {
+	const loan = w.arrangementKindNamed("Loan")!;
+	const club = w.addArrangementKind({ name: "Club", verb: "hosts" });
+	expect(club.roles.map((r) => r.name)).toEqual(["Party", "Subject"]);
+	w.changeTemplate(club.id, 1, { name: "Club" });
+	w.addTemplate(club.id, { name: "Member", participation: "participant", kinds: [kindId(w, "Person")] });
+	expect(() => w.addTemplate(club.id, { name: "member", participation: "participant", kinds: [] })).toThrow("There's a role named Member already.");
+	w.moveTemplate(club.id, 3, 2);
+	expect(w.arrangementKind(club.id)!.roles.map((r) => r.name)).toEqual(["Club", "Member", "Subject"]);
+	w.removeTemplate(club.id, 2);
+	expect(w.arrangementKind(club.id)!.roles.map((r) => r.name)).toEqual(["Club", "Member"]);
+	expect(() => w.changeArrangementKind(club.id, { verb: "x".repeat(61) })).toThrow();
+	const me = w.selfId();
+	const a = w.addArrangement({ kind: club.id, parties: [[], [me]] });
+	expect(() => w.deleteArrangementKind(club.id)).toThrow();
+	const gone = w.deleteArrangementKind(club.id, loan.id)!;
+	expect(gone.moved.map((x) => x.id)).toEqual([a.id]);
+	// It keeps its own roles: moving kinds changes only what it's called.
+	expect(w.arrangement(a.id)!.roles.map((r) => r.name)).toEqual(["Club", "Member"]);
+	expect(w.arrangement(a.id)!.kind).toBe(loan.id);
 });
 
 test("labels are unique: the name, else with the kind, else with the id too", () => {
-	const a = w.addThing({ name: "Jordan", kind: "person" });
-	const b = w.addThing({ name: "Jordan", kind: "pet" });
-	const c = w.addThing({ name: "Jordan", kind: "pet" });
-	const d = w.addThing({ name: "Pepper", kind: "pet" });
+	const a = w.addThing({ name: "Jordan", kind: kindId(w, "Person") });
+	const b = w.addThing({ name: "Jordan", kind: kindId(w, "Pet") });
+	const c = w.addThing({ name: "Jordan", kind: kindId(w, "Pet") });
+	const d = w.addThing({ name: "Pepper", kind: kindId(w, "Pet") });
 	const labels = w.labels();
 	expect([a, b, c, d].map((t) => labels.get(t.id))).toEqual(["Jordan (Person)", `Jordan (Pet ${b.id})`, `Jordan (Pet ${c.id})`, "Pepper"]);
 });
 
 test("an arrangement reads by its kind and parties until it has a name of its own", () => {
 	const me = w.selfId();
-	const car = w.addThing({ name: "Blue hatchback", kind: "vehicle" });
-	const insurer = w.addThing({ name: "Harbor Mutual", kind: "organization" });
-	const own = w.addArrangement({ type: "ownership", a: me, b: car.id });
-	const ins = w.addArrangement({ type: "insurance", a: insurer.id, b: car.id, renews: "2027-03-01T09:00" });
+	const car = w.addThing({ name: "Blue hatchback", kind: kindId(w, "Vehicle") });
+	const insurer = w.addThing({ name: "Harbor Mutual", kind: kindId(w, "Organization") });
+	const own = w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [car.id]] });
+	const ins = w.addArrangement({ kind: akindId(w, "Insurance"), parties: [[insurer.id], [car.id]], renews: "2027-03-01T09:00" });
 	expect(w.title(own)).toBe("Me owns Blue hatchback");
 	expect(w.title(ins)).toBe("Harbor Mutual insures Blue hatchback");
 	expect(ins.renews).toBe("2027-03-01");
@@ -61,24 +134,113 @@ test("an arrangement reads by its kind and parties until it has a name of its ow
 	expect(w.arrangementsOf(insurer.id).map((a) => a.id)).toEqual([ins.id]);
 });
 
-test("an arrangement needs two different parties that exist, and real dates", () => {
+test("an arrangement has its own roles, copied from its kind, with things that fit them", () => {
 	const me = w.selfId();
-	const car = w.addThing({ name: "Car", kind: "vehicle" });
-	expect(() => w.addArrangement({ type: "ownership", a: me })).toThrow("Choose its Owner and its Owned");
-	expect(() => w.addArrangement({ type: "ownership", a: me, b: me })).toThrow("two different");
-	expect(() => w.addArrangement({ type: "ownership", a: me, b: 9999 })).toThrow("no longer in World");
-	expect(() => w.addArrangement({ type: "ownership", a: me, b: car.id, ends: "soon" })).toThrow('Ends isn\'t a date: "soon"');
-	expect(() => w.addArrangement({ type: "pact" as never, a: me, b: car.id })).toThrow('no kind of arrangement "pact"');
-	const own = w.addArrangement({ type: "ownership", a: me, b: car.id });
-	expect(() => w.changeArrangement(own.id, { b: me })).toThrow("two different");
+	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") });
+	const ins = akindId(w, "Insurance");
+	expect(() => w.addArrangement({ kind: ins })).toThrow("Choose who or what is in it: its Insurer or Insured.");
+	expect(() => w.addArrangement({ kind: ins, parties: [[me]] })).toThrow("Insurer takes organization: Me is person.");
+	expect(() => w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [9999]] })).toThrow("no longer in World");
+	expect(() => w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [car.id]], ends: "soon" })).toThrow('Ends isn\'t a date: "soon"');
+	expect(() => w.addArrangement({ kind: 9999, parties: [[me]] })).toThrow("That kind of arrangement is no longer here.");
+	expect(() => w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [car.id], [me]] })).toThrow("Ownership has 2 roles.");
+	// Several in a role, and the same one in two roles.
+	const sam = w.addThing({ name: "Sam", kind: kindId(w, "Person") }).id;
+	const health = w.addArrangement({ kind: akindId(w, "Insurance"), parties: [[], [me, sam], [me]] });
+	expect(health.assignments.map((s) => [s.role, s.thing, s.from, s.to, s.added])).toEqual([
+		[2, me, "", "", "2026-12-19"],
+		[2, sam, "", "", "2026-12-19"],
+		[3, me, "", "", "2026-12-19"],
+	]);
+	expect(w.rolesOf(health, me).map((r) => r.role.name)).toEqual(["Insured", "Policyholder"]);
+	expect(w.title(health)).toBe("Insurance: Me and Sam");
+	// The kind's roles changing later leaves its arrangements' own as they are.
+	w.changeTemplate(akindId(w, "Insurance"), 2, { name: "Covered" });
+	expect(w.arrangement(health.id)!.roles[1].name).toBe("Insured");
 	expect(() => checkDate("2027-02-30", "Starts")).toThrow("isn't a date");
 	expect(checkDate("2028-02-29T08:00", "Starts")).toBe("2028-02-29");
 });
 
+test("an arrangement's verb reads for several", () => {
+	expect(["owns", "insures", "cares for", "is a member of", "services", "employs", "rents to", "watches", "carries", "pays"].map(pluralVerb)).toEqual([
+		"own", "insure", "care for", "are members of", "service", "employ", "rent to", "watch", "carry", "pay",
+	]);
+});
+
+test("a role's pills: added today come in from its start; taken out end yesterday, or go when a correction", () => {
+	const me = w.selfId();
+	const sam = w.addThing({ name: "Sam", kind: kindId(w, "Person") }).id;
+	const house = w.addThing({ name: "House", kind: kindId(w, "Home") }).id;
+	const own = w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [house]] });
+	// The same day: corrections, with no dates.
+	w.setRole(own.id, 1, [me, sam]);
+	expect(w.inRole(w.arrangement(own.id)!, 1)).toEqual([me, sam]);
+	expect(w.arrangement(own.id)!.assignments.find((s) => s.thing === sam)!.from).toBe("");
+	w.setRole(own.id, 1, [me]);
+	expect(w.arrangement(own.id)!.assignments.map((s) => s.thing)).toEqual([me, house]);
+	// Days later: changes in the world, kept with their dates.
+	clock = Date.parse("2027-01-10T12:00:00");
+	w.setRole(own.id, 1, [me, sam]);
+	expect(w.arrangement(own.id)!.assignments.find((s) => s.thing === sam)).toMatchObject({ from: "2027-01-10", to: "" });
+	clock = Date.parse("2027-02-01T12:00:00");
+	w.setRole(own.id, 1, [sam]);
+	const a = w.arrangement(own.id)!;
+	expect(a.assignments.find((s) => s.thing === me)).toMatchObject({ from: "", to: "2027-01-31" });
+	expect(w.inRole(a, 1)).toEqual([sam]);
+	expect(w.inRole(a, 1, true)).toEqual([me, sam]);
+	expect(w.rolesOf(a, me)).toEqual([expect.objectContaining({ current: false })]);
+	// Dates checked; deleting one is for mistakes.
+	const mine = a.assignments.find((s) => s.thing === me)!;
+	expect(() => w.changeAssignment(own.id, mine.id, { from: "2027-02-01" })).toThrow("Until can't be before From.");
+	w.changeAssignment(own.id, mine.id, { from: "2020-06-01" });
+	expect(w.arrangement(own.id)!.assignments.find((s) => s.id === mine.id)!.from).toBe("2020-06-01");
+	w.deleteAssignment(own.id, mine.id);
+	expect(w.inRole(w.arrangement(own.id)!, 1, true)).toEqual([sam]);
+	expect(() => w.setRole(own.id, 2, [me])).not.toThrow();
+});
+
+test("an arrangement's own roles: added, renamed, removed while nobody was ever in them", () => {
+	const me = w.selfId();
+	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
+	const loan = w.addArrangement({ kind: akindId(w, "Loan"), parties: [[], [me]] });
+	w.addRole(loan.id, { name: "Guarantor" });
+	w.addRole(loan.id, { name: "Collateral", participation: "subject" });
+	expect(() => w.addRole(loan.id, { name: "guarantor" })).toThrow("There's a role named Guarantor already.");
+	w.setRole(loan.id, 4, [car]);
+	w.changeRole(loan.id, 4, { name: "Security" });
+	expect(w.rolesOf(w.arrangement(loan.id)!, car)[0].role).toMatchObject({ name: "Security", participation: "subject" });
+	expect(() => w.removeRole(loan.id, 4)).toThrow("Security has people or things");
+	w.removeRole(loan.id, 3);
+	expect(w.arrangement(loan.id)!.roles.map((r) => r.name)).toEqual(["Lender", "Borrower", "Security"]);
+	for (let i = 0; i < 3; i++) w.addRole(loan.id, { name: `Extra ${i}` });
+	expect(() => w.addRole(loan.id, { name: "Too many" })).toThrow();
+});
+
+test("Replaces and Part of link arrangements, never to themselves or in a loop; deleting one unlinks", () => {
+	const me = w.selfId();
+	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
+	const kind = akindId(w, "Insurance");
+	const harbor = w.addThing({ name: "Harbor Mutual", kind: kindId(w, "Organization") }).id;
+	const old = w.addArrangement({ kind, parties: [[harbor], [car]], name: "Car insurance 2025" });
+	const now = w.addArrangement({ kind, parties: [[harbor], [car]], name: "Car insurance", replaces: old.id });
+	const umbrella = w.addArrangement({ kind: akindId(w, "Membership"), parties: [[me]], name: "Harbor membership" });
+	w.changeArrangement(now.id, { parent: umbrella.id });
+	expect(() => w.changeArrangement(now.id, { replaces: now.id })).toThrow("can't replace itself");
+	expect(() => w.changeArrangement(old.id, { replaces: now.id })).toThrow("already replaces this one");
+	expect(() => w.changeArrangement(umbrella.id, { parent: now.id })).toThrow("already part of this one");
+	expect(() => w.changeArrangement(now.id, { parent: 9999 })).toThrow("no longer here");
+	expect(w.linkedTo(old.id).replacedBy.map((a) => a.id)).toEqual([now.id]);
+	expect(w.linkedTo(umbrella.id).parts.map((a) => a.id)).toEqual([now.id]);
+	const gone = w.deleteArrangement(old.id)!;
+	expect(gone.touched.map((a) => [a.id, a.replaces])).toEqual([[now.id, null]]);
+	expect(w.arrangement(now.id)!.parent).toBe(umbrella.id);
+	expect(w.arrangementLabels().get(now.id)).toBe("Car insurance");
+});
+
 test("an arrangement has ended once its end date is before today", () => {
 	const me = w.selfId();
-	const car = w.addThing({ name: "Car", kind: "vehicle" });
-	const a = w.addArrangement({ type: "ownership", a: me, b: car.id, ends: "2026-12-18" });
+	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") });
+	const a = w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [car.id]], ends: "2026-12-18" });
 	expect(w.ended(a)).toBe(true);
 	expect(w.ended({ ends: "2026-12-19" })).toBe(false);
 	expect(w.ended({ ends: "" })).toBe(false);
@@ -86,18 +248,18 @@ test("an arrangement has ended once its end date is before today", () => {
 
 test("deleting a thing takes it out of its arrangements, each with a revision", () => {
 	const me = w.selfId();
-	const car = w.addThing({ name: "Car", kind: "vehicle" });
-	const own = w.addArrangement({ type: "ownership", a: me, b: car.id });
+	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") });
+	const own = w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [car.id]] });
 	const gone = w.deleteThing(car.id)!;
 	expect(gone.thing.name).toBe("Car");
-	expect(gone.arrangements.map((a) => [a.id, a.a, a.b])).toEqual([[own.id, me, null]]);
-	expect(w.title(w.arrangement(own.id)!)).toBe("Me owns —");
+	expect(gone.arrangements.map((a) => [a.id, a.assignments.map((s) => s.thing)])).toEqual([[own.id, [me]]]);
+	expect(w.title(w.arrangement(own.id)!)).toBe("Ownership: Me");
 	expect(w.store.revisions(own.id)).toHaveLength(2);
 });
 
 test("happenings are past facts, newest first, about things that exist", () => {
 	const me = w.selfId();
-	const pepper = w.addThing({ name: "Pepper", kind: "pet" }).id;
+	const pepper = w.addThing({ name: "Pepper", kind: kindId(w, "Pet") }).id;
 	const today = w.addHappening({ title: "  Vet   visit ", things: [pepper, pepper, me] });
 	expect(today).toMatchObject({ title: "Vet visit", date: "2026-12-19", things: [pepper, me], notes: "" });
 	w.addHappening({ title: "Adopted Pepper", date: "2023-04-02", things: [me, pepper] });
@@ -124,7 +286,7 @@ test("measurements: numbers as people write them, units kept per quantity, past 
 	expect(() => parseNumber("")).toThrow(Invalid);
 	expect(measured({ value: 84900, unit: "km" })).toBe("84,900 km");
 	expect(measured({ value: 4.25, unit: "" })).toBe("4.25");
-	const car = w.addThing({ name: "Car", kind: "vehicle" }).id;
+	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
 	w.addMeasurement({ thing: car, quantity: "Odometer", value: 100, unit: "km", date: "2026-01-01" });
 	const next = w.addMeasurement({ thing: car, quantity: "  odometer ", value: 200 });
 	expect(next).toMatchObject({ quantity: "Odometer", unit: "km", date: "2026-12-19" });
@@ -138,7 +300,7 @@ test("documents are links: paths made absolute, titled by the file's name, expir
 	expect(checkPath("file:///tmp/a.pdf")).toBe("/tmp/a.pdf");
 	expect(() => checkPath("a.pdf")).toThrow("full path");
 	expect(() => checkPath("  ")).toThrow("Give the file's path.");
-	const car = w.addThing({ name: "Car", kind: "vehicle" }).id;
+	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
 	const d = w.addDocument({ thing: car, path: "/tmp/World test/Policy.pdf", expires: "2026-12-18" });
 	expect(d).toMatchObject({ title: "Policy.pdf", path: "/tmp/World test/Policy.pdf", expires: "2026-12-18" });
 	expect(w.expired(d)).toBe(true);

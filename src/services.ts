@@ -3,7 +3,7 @@
 // them). Both contracts are public and versioned: README "For plugin authors" and
 // docs/architecture.md "Services".
 import { InvalidInput, ServiceCallError, type Context, type ServiceDefinition } from "@toolbelt/sdk";
-import { DATES, kindOf, localDate, type Thing, type World } from "./model";
+import { DATES, localDate, type Thing, type World } from "./model";
 import { Invalid } from "./store";
 import { matches } from "./ui";
 
@@ -11,7 +11,7 @@ import { matches } from "./ui";
 export const SUBJECTS_API = "1.0.0";
 export const SUBJECTS_LIMIT = 500;
 
-/** A person, thing or place as `subjects` answers it. */
+/** A person, thing or place as `subjects` answers it; `kind` is its kind's id in World, `kindLabel` its name. */
 export type Subject = { id: string; name: string; label: string; kind: string; kindLabel: string; archived: boolean; self: boolean };
 /** What's coming up about a subject: an arrangement's renewal or end, a document's expiry. */
 export type SubjectDate = { what: string; date: string };
@@ -36,8 +36,8 @@ export function subjectsService(w: () => World): ServiceDefinition {
 		id: String(t.id),
 		name: t.name,
 		label: labels.get(t.id) ?? t.name,
-		kind: t.kind,
-		kindLabel: kindOf(t.kind).label,
+		kind: String(t.kind),
+		kindLabel: w().kindOf(t).name,
 		archived: t.archived,
 		self: w().isSelf(t),
 	});
@@ -63,11 +63,12 @@ export function subjectsService(w: () => World): ServiceDefinition {
 				const world = w();
 				const self = world.selfId();
 				const labels = world.labels();
-				const order = new Map(["person", "organization", "home", "vehicle", "pet", "device", "place", "other"].map((k, i) => [k, i]));
+				const order = new Map(world.kinds().map((k, i) => [k.id, i]));
+				const at = (t: Thing) => order.get(t.kind) ?? order.size;
 				const found = world
 					.things()
-					.filter((t) => (p.archived || !t.archived) && matches(t, query))
-					.sort((a, b) => order.get(a.kind)! - order.get(b.kind)! || Number(b.id === self) - Number(a.id === self) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id - b.id);
+					.filter((t) => (p.archived || !t.archived) && matches(t, world.kindOf(t).name, query, t.id === self))
+					.sort((a, b) => at(a) - at(b) || Number(b.id === self) - Number(a.id === self) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id - b.id);
 				return { subjects: found.slice(0, limit).map((t) => subject(t, labels)), total: found.length };
 			},
 			get(params) {

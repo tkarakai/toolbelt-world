@@ -8,8 +8,9 @@ is and what happened, OnTrack keeps what you're doing about it.
 ## Using it
 
 **People & things** lists everyone and everything you've added, grouped by kind: people,
-organizations, homes, vehicles, pets, devices and places. Press **N** for a new one, give it a name
-and a kind, and write what to remember about it in its notes. Select one to change its name,
+organizations, homes, vehicles, pets, devices and places to start with. Press **N** for a new one,
+give it a name and a kind (type a new name for a new kind), and write what to remember about it in
+its notes. Select one to change its name,
 kind or notes in the details drawer; each change saves as you make it.
 
 - **Search** finds words in names, kinds and notes. **Kind** narrows the list to some kinds.
@@ -17,15 +18,23 @@ kind or notes in the details drawer; each change saves as you make it.
   what you archived. **Delete** removes it for good.
 - **Nothing is overwritten.** World keeps every version of everything you change, with when it
   changed. The drawer's **History** shows recent changes and can revert them.
-- **Me** is you: World keeps it from the start. Rename it if you like; it can't be archived or
-  deleted.
+- **Me** is you: World keeps it from the start. Give it your name if you like; search still finds
+  it by "me". It can't be archived or deleted.
+- **Kinds** are yours: on the **Kinds** tab, add, rename, reorder and delete them, and give each a
+  color and an icon. Deleting a kind that's in use asks where its things go.
 
 **Arrangements** are the continuing relationships between them: who owns, insures, services,
-employs or cares for what, a lease, a membership, a subscription, a warranty, a loan. Each is
-between two of your people and things, each in a role (Insurer and Insured), with when it starts,
-renews and ends; it reads as "Harbor Mutual insures Blue hatchback" until you give it a name of
-its own. Ended ones move to the bottom. A thing's drawer lists its arrangements; click one to go
-there, and an arrangement's parties take you back.
+employs or cares for what, a lease, a membership, a subscription, a warranty, a loan. Each has its
+roles (Insurer, Insured, Policyholder), with any number of your people and things in each, added
+and removed like tags; each keeps when it was in the arrangement, so "Sam joined the lease in
+March" stays true. It has when it starts, renews and ends, what it replaced (last year's policy)
+and what it's part of. It reads as "Harbor Mutual insures Blue hatchback" until you give it a name
+of its own. Ended ones move to the bottom. A thing's drawer lists its arrangements; click one to go
+there, and an arrangement's people and things take you back.
+
+- **Arrangement kinds** are yours too: on its tab, set how each reads ("insures") and the roles a
+  new arrangement of it starts with, and what kinds each role takes. An arrangement can rename its
+  roles and add its own (a guarantor) without changing its kind.
 
 **Happenings** are what happened and when: an oil change, a vaccination, a purchase, with who and
 what it involved and notes (mileage, cost, who did it). Only the past: something to do later is a
