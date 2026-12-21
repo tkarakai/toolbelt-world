@@ -269,7 +269,7 @@ test("terms follow their kind's roles: a kind change maps them by name, and a ro
 	const t = w.addTerm({ arrangement: lease.id, type: SCHEDULE, name: "Rent", fields: rent(lease) });
 	const leaseKind = w.arrangementKindNamed("Lease")!;
 	// Removing a role a term names is refused, naming the term.
-	expect(() => w.removeTemplate(leaseKind.id, leaseKind.roles[1].id)).toThrow("Rent on Me rents to Robin names Tenant: change or delete that term first.");
+	expect(() => w.removeTemplate(leaseKind.id, leaseKind.roles[1].id)).toThrow('Rent on "I rent to Robin" names Tenant: change or delete that term first.');
 	expect(() => w.setRoles(leaseKind.id, [leaseKind.roles[0], leaseKind.roles[2]])).toThrow("names Tenant");
 	// Renaming one is fine: terms name roles by id.
 	w.changeTemplate(leaseKind.id, leaseKind.roles[1].id, { name: "Resident" });

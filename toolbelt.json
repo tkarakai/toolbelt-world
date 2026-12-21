@@ -44,7 +44,9 @@
       "navigate.plugins",
       "services.changes",
       "ui.group-add",
-      "preferences"
+      "preferences",
+      "ui.collapsible-cards",
+      "ui.card-segments"
     ]
   },
   "data": {

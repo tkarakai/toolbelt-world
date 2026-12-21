@@ -518,7 +518,7 @@ export class World {
 			const misfit = this.templateUses(kindId, roleId).find((u) => !role.kinds.includes(this.thing(u.assignment.thing)?.kind ?? -1));
 			if (misfit) {
 				const t = this.thing(misfit.assignment.thing)!;
-				throw new Invalid(`${t.name} is ${role.name} in ${this.title(misfit.arrangement)} and is ${this.kindOf(t).name.toLowerCase()}: ${role.name} has to take ${this.kindOf(t).name.toLowerCase()} too, or take ${t.name} out first.`);
+				throw new Invalid(`${t.name} is ${role.name} in "${this.title(misfit.arrangement)}" and is ${this.kindOf(t).name.toLowerCase()}: ${role.name} has to take ${this.kindOf(t).name.toLowerCase()} too, or take ${t.name} out first.`);
 			}
 		}
 		return this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles }, this.now());
@@ -552,7 +552,7 @@ export class World {
 			const misfit = this.templateUses(kindId, role.id).find((u) => !role.kinds.includes(this.thing(u.assignment.thing)?.kind ?? -1));
 			if (misfit) {
 				const t = this.thing(misfit.assignment.thing)!;
-				throw new Invalid(`${t.name} is ${role.name} in ${this.title(misfit.arrangement)} and is ${this.kindOf(t).name.toLowerCase()}: ${role.name} has to take ${this.kindOf(t).name.toLowerCase()} too, or take ${t.name} out first.`);
+				throw new Invalid(`${t.name} is ${role.name} in "${this.title(misfit.arrangement)}" and is ${this.kindOf(t).name.toLowerCase()}: ${role.name} has to take ${this.kindOf(t).name.toLowerCase()} too, or take ${t.name} out first.`);
 			}
 		}
 		const ids = new Set(roles.map((r) => r.id));
@@ -606,7 +606,7 @@ export class World {
 		const first = named[0];
 		const role = roles.find((r) => r.id === first.role)?.name ?? "that role";
 		const more = named.length > 1 ? ` (and ${plural(named.length - 1, "other term")})` : "";
-		return `${first.term.name} on ${this.title(first.arrangement)} names ${role}${more}: change or delete that term first.`;
+		return `${first.term.name} on "${this.title(first.arrangement)}" names ${role}${more}: change or delete that term first.`;
 	}
 
 	/** Moves a role of a kind before another (`before`), or to the end (null). */
@@ -707,7 +707,7 @@ export class World {
 				for (const { role } of this.rolesOf(a, id))
 					if (role.kinds.length && !role.kinds.includes(f.kind)) {
 						const names = role.kinds.map((k) => this.kind(k)?.name.toLowerCase()).filter(Boolean) as string[];
-						throw new Invalid(`${t!.name} is ${role.name} in ${this.title(a)}, which takes ${listWords(names, "or")}: take it out there first, or let ${role.name} take ${this.kind(f.kind)!.name.toLowerCase()} in Settings.`);
+						throw new Invalid(`${t!.name} is ${role.name} in "${this.title(a)}", which takes ${listWords(names, "or")}: take it out there first, or let ${role.name} take ${this.kind(f.kind)!.name.toLowerCase()} in Settings.`);
 					}
 		}
 		return this.store.change<ThingState>(THING, id, f, this.now());
@@ -1407,9 +1407,17 @@ export class World {
 	title(a: Pick<ArrangementState, "name" | "kind" | "assignments">, labels = this.labels()): string {
 		if (a.name) return a.name;
 		const kind = this.arrangementKindOf(a);
-		const names = (role?: Role) => (role ? this.inRole(a, role.id).map((id) => labels.get(id) ?? "—") : []);
-		const [first, second] = [names(kind.roles[0]), names(kind.roles[1])];
-		if (kind.verb && first.length && second.length) return `${listWords(first)} ${first.length > 1 ? pluralVerb(kind.verb) : kind.verb} ${listWords(second)}`;
+		// Me, while it keeps that name, reads as English does: "Sam and I own", "care for me".
+		const self = this.selfId();
+		const plain = labels.get(self) === "Me";
+		const ids = (role?: Role) => (role ? this.inRole(a, role.id) : []);
+		const [first, second] = [ids(kind.roles[0]), ids(kind.roles[1])];
+		if (kind.verb && first.length && second.length) {
+			const me = plain && first.includes(self);
+			const subject = [...first.filter((id) => !me || id !== self).map((id) => labels.get(id) ?? "—"), ...(me ? ["I"] : [])];
+			const object = second.map((id) => (plain && id === self ? "me" : (labels.get(id) ?? "—")));
+			return `${listWords(subject)} ${first.length > 1 || me ? pluralVerb(kind.verb) : kind.verb} ${listWords(object)}`;
+		}
 		const all = this.parties(a).map((id) => labels.get(id) ?? "—");
 		return all.length ? `${kind.name}: ${listWords(all)}` : kind.name;
 	}

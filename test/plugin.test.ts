@@ -230,7 +230,7 @@ test("an empty Arrangements screen says what arrangements are", async () => {
 
 test("arrangements are grouped by kind, ended ones last, each reading by its parties", async () => {
 	await start(insured);
-	expect(titles(A)).toEqual(["Me owns Blue hatchback", "Harbor Mutual insures Blue hatchback", "Harbor Mutual rents to Me"]);
+	expect(titles(A)).toEqual(["I own Blue hatchback", "Harbor Mutual insures Blue hatchback", "Harbor Mutual rents to me"]);
 	expect(table(A).rows.map((r: any) => r.group[0].label)).toEqual(["Ownership", "Insurance", "Ended"]);
 	const ins = row(A, "Harbor Mutual insures Blue hatchback");
 	expect(ins.cells.renews).toBe("Mar 1, 2027");
@@ -269,7 +269,7 @@ test("a thing's drawer lists its arrangements with its role, and opening one goe
 	const list = nodeIn(car.pane, "card", "Arrangements").children[0];
 	expect(list.items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
 		["Harbor Mutual insures Blue hatchback", "Insured", "Renews Mar 1, 2027"],
-		["Me owns Blue hatchback", "Owned", undefined],
+		["I own Blue hatchback", "Owned", undefined],
 	]);
 	expect(list.open.id).toBe("open-arrangement");
 	await event(T, "open-arrangement", { list: "arrangements", item: list.items[0].id, rowId: car.id });
@@ -315,10 +315,10 @@ test("New arrangement starts empty, its name first; its kind brings its roles; S
 	await event(A, "field", { form: "arrangement-draft", field: "starts", value: "2024-06-01" });
 	const result = await event(A, "save-arrangement", { dialog: "arrangement-new" });
 	expect(result.error).toBeUndefined();
-	expect(titles(A)).toEqual(["Me and Sam own Pepper"]);
-	expect(row(A, "Me and Sam own Pepper").pane[0].fields.find((f: any) => f.id === "starts").value).toBe("2024-06-01");
+	expect(titles(A)).toEqual(["Sam and I own Pepper"]);
+	expect(row(A, "Sam and I own Pepper").pane[0].fields.find((f: any) => f.id === "starts").value).toBe("2024-06-01");
 	// Me's share is kept; Sam's isn't known.
-	expect(row(A, "Me and Sam own Pepper").pane[0].fields.find((f: any) => f.id === "share1").value).toEqual([{ key: me, value: "60%" }, { key: sam }]);
+	expect(row(A, "Sam and I own Pepper").pane[0].fields.find((f: any) => f.id === "share1").value).toEqual([{ key: me, value: "60%" }, { key: sam }]);
 	expect(tree(A).dialog).toBeUndefined();
 });
 
@@ -339,13 +339,13 @@ test("a kind of arrangement typed by a new name starts with a Party and a Subjec
 
 test("an arrangement's fields save as they change; its roles' pills put things in and take them out", async () => {
 	await start(insured);
-	const id = row(A, "Me owns Blue hatchback").id;
+	const id = row(A, "I own Blue hatchback").id;
 	const sam = withWorld((w) => String(w.addThing({ name: "Sam", kind: kindId(w, "Person") }).id));
 	const me = row(T, "Me").id;
 	await event(A, "field", { form: "arrangement", field: "role1", value: [{ key: me }, { key: sam }], rowId: id });
-	expect(titles(A)).toContain("Me and Sam own Blue hatchback");
-	const fields = row(A, "Me and Sam own Blue hatchback").pane[0].fields;
-	expect(fields.find((f: any) => f.id === "name")).toMatchObject({ heading: true, value: "", placeholder: "Me and Sam own Blue hatchback" });
+	expect(titles(A)).toContain("Sam and I own Blue hatchback");
+	const fields = row(A, "Sam and I own Blue hatchback").pane[0].fields;
+	expect(fields.find((f: any) => f.id === "name")).toMatchObject({ heading: true, value: "", placeholder: "Sam and I own Blue hatchback" });
 	await event(A, "field", { form: "arrangement", field: "name", value: "Extended warranty", rowId: id });
 	expect(titles(A)).toContain("Extended warranty");
 	expect((await event(A, "field", { form: "arrangement", field: "ends", value: "never", rowId: id })).error).toContain("isn't a date");
@@ -401,8 +401,8 @@ test("an arrangement's kind can't be emptied; changing it moves each to the role
 
 test("an arrangement's people's dates are edited in a dialog; who was before is shown apart", async () => {
 	await start(insured);
-	const id = row(A, "Harbor Mutual rents to Me").id;
-	const people = nodeIn(row(A, "Harbor Mutual rents to Me").pane, "card", "Dates & history").children[0];
+	const id = row(A, "Harbor Mutual rents to me").id;
+	const people = nodeIn(row(A, "Harbor Mutual rents to me").pane, "card", "Dates & history").children[0];
 	await event(A, "edit-assignment", { list: "assignments", item: people.items[1].id, rowId: id });
 	expect(tree(A).dialog.id).toBe("assignment-edit");
 	await event(A, "field", { form: "assignment-draft", field: "to", value: "2024-06-30" });
@@ -432,10 +432,10 @@ test("deleting a thing takes it out of its arrangements; deleting an arrangement
 	const result = await event(T, "delete", { rowId: car });
 	expect(result.records).toContainEqual({ row: car, kind: "remove" });
 	expect(result.records!.filter((r: any) => r.field === "People & things")).toHaveLength(2);
-	expect(titles(A)).toEqual(["Ownership: Me", "Insurance: Harbor Mutual", "Harbor Mutual rents to Me"]);
-	const lease = row(A, "Harbor Mutual rents to Me").id;
+	expect(titles(A)).toEqual(["Ownership: Me", "Insurance: Harbor Mutual", "Harbor Mutual rents to me"]);
+	const lease = row(A, "Harbor Mutual rents to me").id;
 	expect((await event(A, "delete-arrangement", { rowId: lease })).records).toEqual([{ row: lease, kind: "remove" }]);
-	expect(titles(A)).not.toContain("Harbor Mutual rents to Me");
+	expect(titles(A)).not.toContain("Harbor Mutual rents to me");
 });
 
 test("search and the Kind filter narrow arrangements", async () => {
@@ -443,7 +443,7 @@ test("search and the Kind filter narrow arrangements", async () => {
 	await host!.setView(A, PERSON, { search: "insures" });
 	expect(titles(A)).toEqual(["Harbor Mutual insures Blue hatchback"]);
 	await host!.setView(A, PERSON, { filters: { kind: [String(withWorld((w) => akindId(w, "Lease")))] } });
-	expect(titles(A)).toEqual(["Harbor Mutual rents to Me"]);
+	expect(titles(A)).toEqual(["Harbor Mutual rents to me"]);
 });
 
 // ── Settings: kinds ──
@@ -692,8 +692,8 @@ test("a new kind of arrangement starts with a Party and a Subject; a used one is
 	await event(AK, "field", { form: "move-arrangement-draft", field: "to", value: row(AK, "Guardianship").id });
 	// Guardianship has no Landlord or Tenant: the dialog says who would leave.
 	expect(nodeIn(tree(AK).dialog.children, "list").items.map((i: any) => [i.title, i.subtitle])).toEqual([
-		["Harbor Mutual", "Landlord in Harbor Mutual rents to Me"],
-		["Me", "Tenant in Harbor Mutual rents to Me"],
+		["Harbor Mutual", "Landlord in Harbor Mutual rents to me"],
+		["Me", "Tenant in Harbor Mutual rents to me"],
 	]);
 	await event(AK, "field", { form: "move-arrangement-draft", field: "to", value: row(AK, "Subscription").id });
 	expect(nodeIn(tree(AK).dialog.children, "list").items.map((i: any) => i.title)).toEqual(["Harbor Mutual", "Me"]);
@@ -885,7 +885,7 @@ test("with the rich picker, Involved's values come from catalogs with their icon
 	expect(keys.map((k: any) => k.catalog)).toEqual(["things", "arrangements"]);
 	const catalogs = tree(H).tagCatalogs;
 	expect(catalogs.things.details["Blue hatchback"]).toMatchObject({ icon: "car", sub: "Vehicle" });
-	expect(catalogs.arrangements.details["Harbor Mutual rents to Me"]).toMatchObject({ icon: expect.any(String), sub: "Lease", meta: "Ended" });
+	expect(catalogs.arrangements.details["Harbor Mutual rents to me"]).toMatchObject({ icon: expect.any(String), sub: "Lease", meta: "Ended" });
 });
 
 // ── Measurements and documents ──
@@ -901,7 +901,18 @@ test("Add measurement records a reading; the drawer shows the latest of each wit
 	const dialog = tree(T).dialog;
 	expect(dialog.id).toBe("measurement-new");
 	expect(dialog.children.at(-1).fields.find((f: any) => f.id === "date").value).toBe("2026-12-19");
+	// It starts with the thing's latest reading's quantity and unit, the value focused: a quantity picked brings its unit.
+	const fields = () => tree(T).dialog.children.at(-1).fields;
+	expect(fields().map((f: any) => [f.id, f.type, f.value, !!f.autofocus])).toEqual([
+		["quantity", "combobox", "Tyre tread", false],
+		["value", "number", null, true],
+		["unit", "text", "mm", false],
+		["date", "datetime", "2026-12-19", false],
+		["notes", "textarea", "", false],
+	]);
+	expect(fields()[0].options.map((o: any) => o.value)).toEqual(["Odometer", "Tyre tread"]);
 	await event(T, "field", { form: "measurement-draft", field: "quantity", value: "odometer" });
+	expect(fields().find((f: any) => f.id === "unit").value).toBe("km");
 	await event(T, "field", { form: "measurement-draft", field: "value", value: "lots" });
 	expect((await event(T, "save-measurement", { dialog: "measurement-new" })).error).toContain("must be a number");
 	// The host's number field sends the number, read by the person's region.
@@ -954,9 +965,10 @@ test("Add document links a file where it is; the drawer says when it expires or 
 	const list = nodeIn(row(T, "Blue hatchback").pane, "card", "Documents").children[0];
 	expect(list.of).toBe("documents");
 	// Its state at a glance as a pill after the title: a missing file, expired, or expiring soon.
-	expect(list.items.map((i: any) => [i.title, i.icon, i.suffix?.text, i.meta])).toEqual([
-		["Old manual", "file-x", "File missing", "Expired Jan 1, 2026"],
-		["policy.pdf", `file:${policy}`, undefined, "Expires Mar 1, 2027"],
+	// Below the title, when it expires and the file's name.
+	expect(list.items.map((i: any) => [i.title, i.icon, i.suffix?.text, i.subtitle])).toEqual([
+		["Old manual", "file-x", "File missing", "Expired Jan 1, 2026 · gone.pdf"],
+		["policy.pdf", `file:${policy}`, undefined, "Expires Mar 1, 2027 · policy.pdf"],
 	]);
 	expect(list.items[1].actions.map((a: any) => a.id)).toEqual(["open-document", "reveal-document", "edit-document", "remove-document"]);
 	// Opening: the file where it is, never a copy; a missing file says so.
@@ -975,7 +987,7 @@ test("Add document links a file where it is; the drawer says when it expires or 
 	await event(T, "field", { form: "document-draft", field: "path", value: policy });
 	const edited = await event(T, "save-document-edit", { dialog: "document-edit" });
 	expect(edited.records[0]).toMatchObject({ row: car, field: "Document", to: `Old manual (${policy}, expires 2026-01-01)` });
-	expect(nodeIn(row(T, "Blue hatchback").pane, "card", "Documents").children[0].items[0].meta).toBe("Expired Jan 1, 2026");
+	expect(nodeIn(row(T, "Blue hatchback").pane, "card", "Documents").children[0].items[0].subtitle).toBe("Expired Jan 1, 2026 · policy.pdf");
 	// Remove takes the link away; the file stays.
 	const removed = await event(T, "remove-document", { rowId: car, list: "documents", item: list.items[0].id });
 	expect(removed.records[0]).toMatchObject({ row: car, field: "Document", to: "—" });
@@ -992,15 +1004,15 @@ test("in a sandboxed profile, opening a document only says what it would do", as
 	expect(JSON.stringify(result.toasts)).toContain("Sandbox: World would open");
 	expect(opened).toEqual([]);
 	// The sample's files are World's own, kept relative to its data folder, which ToolBelt moves.
-	expect(doc.subtitle).toBe("World data/Sample documents/Car insurance policy.txt");
+	expect(withWorld((w) => w.shownPath(w.documentsOf(Number(car.id)).find((d) => d.title === "Car insurance policy")!))).toBe("World data/Sample documents/Car insurance policy.txt");
 	expect(withWorld((w) => w.documentsOf(Number(car.id)).map((d) => d.path))).toContain("world-data:Sample documents/Car insurance policy.txt");
 	// Editing it without touching its path keeps the path.
 	await event(T, "edit-document", { rowId: car.id, list: "documents", item: doc.id });
-	expect(tree(T).dialog.children.at(-1).fields.find((f: any) => f.id === "path").value).toBe(doc.subtitle);
+	expect(tree(T).dialog.children.at(-1).fields.find((f: any) => f.id === "path").value).toBe("World data/Sample documents/Car insurance policy.txt");
 	await event(T, "field", { form: "document-draft", field: "title", value: "Policy" });
 	expect((await event(T, "save-document-edit", { dialog: "document-edit" })).error).toBeUndefined();
 	const after = nodeIn(row(T, "Blue hatchback").pane, "card", "Documents").children[0].items.find((i: any) => i.id === doc.id);
-	expect([after.title, after.subtitle, after.meta]).toEqual(["Policy", doc.subtitle, "Expires Mar 1, 2027"]);
+	expect([after.title, after.subtitle]).toEqual(["Policy", doc.subtitle]);
 });
 
 test("deleting a thing deletes its measurements and document links, never the files", async () => {
@@ -1029,7 +1041,7 @@ test("a sandboxed profile starts with the fictional sample, once", async () => {
 	expect(nodeIn(row(T, "Blue hatchback").pane, "card", "Measurements").children[0].items[0]).toMatchObject({ label: "Odometer", value: "52,300\u00a0mi" });
 	expect(termTexts("Harbor View lease")[0]).toBe("Rent: Tenants pay Landlord $2,000.00 monthly from Jan 1, 2026; $2,100.00 from Mar 1, 2027");
 	const docs = nodeIn(row(T, "Blue hatchback").pane, "card", "Documents").children[0].items;
-	expect(docs.map((d: any) => [d.suffix?.text, d.meta])).toEqual([[undefined, "Expires Mar 1, 2027"], ["File missing", undefined]]);
+	expect(docs.map((d: any) => [d.suffix?.text, d.subtitle])).toEqual([[undefined, "Expires Mar 1, 2027 · Car insurance policy.txt"], ["File missing", "Owner's manual.pdf"]]);
 	expect(SAMPLE_MEASUREMENTS.length + SAMPLE_DOCUMENTS.length).toBeGreaterThan(0);
 	host!.close();
 	host = fakeHost(world({ file }), { sandbox: true });
@@ -1121,7 +1133,7 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 	await event(A, "add-term", { rowId: lease.id });
 	await event(A, "field", { form: "term-fields", field: "variable", value: true });
 	expect(tree(A).dialog.facts.variable).toBe(true);
-	expect(Object.keys(dialogFields())).toEqual(["type", "name", "notes", "debtor3", "creditor3", "variable", "estimate", "recurrence", "due"]);
+	expect(Object.keys(dialogFields())).toEqual(["type", "name", "debtor3", "creditor3", "variable", "estimate", "recurrence", "due", "notes"]);
 	await event(A, "field", { form: "term-fields", field: "recurrence", value: null });
 	await event(A, "field", { form: "term-head", field: "name", value: "Repairs" });
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
@@ -1222,10 +1234,10 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
 	await event(A, "field", { form: "term-head", field: "type", value: "renewal" });
 	expect(tree(A).dialog.facts).toMatchObject({ termType: "renewal", autoRenews: true });
-	expect(Object.keys(dialogFields())).toEqual(["type", "name", "notes", "autoRenews", "renewalMonths", "cancelNotice", "cancelNoticeUnit"]);
+	expect(Object.keys(dialogFields())).toEqual(["type", "name", "autoRenews", "renewalMonths", "cancelNotice", "cancelNoticeUnit", "notes"]);
 	await event(A, "field", { form: "term-fields", field: "autoRenews", value: false });
 	expect(tree(A).dialog.facts.autoRenews).toBeUndefined();
-	expect(Object.keys(dialogFields())).toEqual(["type", "name", "notes", "autoRenews", "renewalMonths"]);
+	expect(Object.keys(dialogFields())).toEqual(["type", "name", "autoRenews", "renewalMonths", "notes"]);
 	await event(A, "field", { form: "term-fields", field: "autoRenews", value: true });
 	await event(A, "field", { form: "term-fields", field: "cancelNotice", value: 60 });
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
@@ -1341,7 +1353,7 @@ test("a role that carries shares shows each one's share on its pills; changing o
 		const house = w.addThing({ name: "Oak house", kind: kindId(w, "Home") }).id;
 		w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[{ thing: w.selfId(), share: 5000 }, sam], [house]] });
 	});
-	const own = () => row(A, "Me and Sam own Oak house");
+	const own = () => row(A, "Sam and I own Oak house");
 	expect(own().facts).toMatchObject({ role1: true, role2: true, shares1: true });
 	const form = () => nodeIn(own().pane, "form");
 	const me = String(withWorld((w) => w.selfId()));
@@ -1441,7 +1453,7 @@ test("the sandbox's sample shares and terms", async () => {
 	]);
 	// The car's service: next due from the last Car service (130 days ago) and the odometer then, in miles for a US profile.
 	expect(termTexts("Car servicing")).toEqual(["Servicing: Car service every 12 months or 10,000 mi, by Provider. Next due: Aug 11, 2027 or at 59,600 mi, whichever comes first (last Aug 11, 2026; now 52,300 mi)."]);
-	const house = row(A, "Me and Sam Rivera own Maple Street house");
+	const house = row(A, "Sam Rivera and I own Maple Street house");
 	expect(nodeIn(house.pane, "form").fields.find((f: any) => f.id === "share1").value.map((t: any) => t.value)).toEqual(["50%", "50%"]);
 	expect(nodeIn(house.pane, "card", "Dates & history").children[0].items.map((i: any) => `${i.title} ${i.subtitle} ${i.meta ?? ""}`.trim())).toEqual([
 		"Me Owner · 50% Since Jan 1, 2023",

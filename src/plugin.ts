@@ -376,7 +376,9 @@ export function world(options: Options = {}): PluginDefinition {
 			else return false;
 		} else if (d.dialog === "measurement-new") {
 			if (field === "value") set({ value: typeof value === "number" || value === null ? value : text });
-			else if (["quantity", "unit", "date", "notes"].includes(field)) set({ [field]: text });
+			// A quantity it has had before brings its unit.
+			else if (field === "quantity") set({ quantity: text, unit: w().quantityUnit(text) || d.unit });
+			else if (["unit", "date", "notes"].includes(field)) set({ [field]: text });
 			else return false;
 		} else if (d.dialog === "document-new" || d.dialog === "document-edit") {
 			if (["path", "title", "expires", "notes"].includes(field)) set({ [field]: text });
@@ -781,7 +783,12 @@ export function world(options: Options = {}): PluginDefinition {
 					ctx.invalidate();
 					return;
 				case "add-measurement":
-					drafts.set(k, measurementDraft(thingOf(payload?.rowId).id, localDate(now())));
+				{
+					// The thing's latest reading's quantity and unit to start with: a new odometer reading is its value and ⌘↵.
+					const thing = thingOf(payload?.rowId).id;
+					const last = w().measurementsOf(thing)[0];
+					drafts.set(k, measurementDraft(thing, localDate(now()), last && { quantity: last.quantity, unit: last.unit }));
+				}
 					ctx.invalidate();
 					return;
 				case "add-document":
@@ -1205,7 +1212,7 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				case "field": {
 					const { form, field, value, rowId } = payload ?? {};
-					if (typeof form === "string" && (form.endsWith("-draft") || form === "arrangement-kind-roles" || form === "term-head" || form === "term-fields")) return draftField(k, field, value, ctx);
+					if (typeof form === "string" && (form.endsWith("-draft") || form === "arrangement-kind-roles" || form === "term-head" || form === "term-fields" || form === "term-notes")) return draftField(k, field, value, ctx);
 					const done = (r: { before: unknown; after: unknown } | undefined) => {
 						ctx.invalidate();
 						return r && r.before === r.after ? { unchanged: true } : undefined;

@@ -76,7 +76,8 @@ export function dueWords(date: string, today: string): string {
 }
 
 /** What World says about an occurrence: its status (from Money for a schedule, from the events for a service interval), due date, progress and summary. */
-export type OccurrenceState = { facets: RecordFacets; status: RecordStatusFacet; paid?: { select: string; screen: string } };
+/** `unconfirmed`: why nothing can say whether it was paid (Money isn't there), so a past one isn't called overdue. */
+export type OccurrenceState = { facets: RecordFacets; status: RecordStatusFacet; paid?: { select: string; screen: string }; unconfirmed?: string };
 
 /**
  * An occurrence's facets. A commitment schedule's status is Money's (`paid`, the key's answer);
@@ -92,7 +93,7 @@ export function occurrenceFacets(o: Occurrence, today: string, money: PaidView |
 	}
 	if (!money || !money.available) {
 		const status: RecordStatusFacet = { state: "open", reason: `${money?.reason ?? "Money isn't available"}: open until Money says it's paid` };
-		return { status, facets: { existence: "active", status, dates, summary: cut(`${due} · ${money?.reason ?? "Money isn't available"}`, FACET_LIMITS.summary) } };
+		return { status, unconfirmed: money?.reason ?? "Money isn't available", facets: { existence: "active", status, dates, summary: cut(`${due} · ${money?.reason ?? "Money isn't available"}`, FACET_LIMITS.summary) } };
 	}
 	const p = key ? money.paid.get(key) : undefined;
 	if (!p) {

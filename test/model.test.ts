@@ -134,7 +134,7 @@ test("an arrangement reads by its kind and parties until it has a name of its ow
 	const insurer = w.addThing({ name: "Harbor Mutual", kind: kindId(w, "Organization") });
 	const own = w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [car.id]] });
 	const ins = w.addArrangement({ kind: akindId(w, "Insurance"), parties: [[insurer.id], [car.id]], renews: "2027-03-01T09:00" });
-	expect(w.title(own)).toBe("Me owns Blue hatchback");
+	expect(w.title(own)).toBe("I own Blue hatchback");
 	expect(w.title(ins)).toBe("Harbor Mutual insures Blue hatchback");
 	expect(ins.renews).toBe("2027-03-01");
 	w.changeArrangement(ins.id, { name: "Car insurance" });
@@ -254,7 +254,7 @@ test("a thing's kind and a kind's deletion keep it fitting the roles it is in", 
 	const harbor = w.addThing({ name: "Harbor Mutual", kind: kindId(w, "Organization") }).id;
 	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
 	const ins = w.addArrangement({ kind: akindId(w, "Insurance"), parties: [[harbor], [car]] });
-	expect(() => w.changeThing(harbor, { kind: kindId(w, "Person") })).toThrow(`Harbor Mutual is Insurer in ${w.title(ins)}, which takes organization`);
+	expect(() => w.changeThing(harbor, { kind: kindId(w, "Person") })).toThrow(`Harbor Mutual is Insurer in "${w.title(ins)}", which takes organization`);
 	// Deleting Organization moves its things to Place, and the roles that took it take Place.
 	const place = kindId(w, "Place");
 	w.deleteKind(kindId(w, "Organization"), place);

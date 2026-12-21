@@ -119,7 +119,7 @@ test("subjects 1.1 lists arrangements and events too, by type, when asked", asyn
 	const answer = ((await host!.call("subjects", "list", { types: ["arrangement", "event"] })) as any).data;
 	// Ended ones are left out unless archived is asked for, as archived things are.
 	expect(answer.subjects.map((s: any) => [s.type, s.name, s.kindLabel])).toEqual([
-		["arrangement", "Me owns Blue hatchback", "Ownership"],
+		["arrangement", "I own Blue hatchback", "Ownership"],
 		["arrangement", "Car insurance", "Insurance"],
 		["event", "Windshield claim", "Event"],
 	]);
@@ -128,7 +128,7 @@ test("subjects 1.1 lists arrangements and events too, by type, when asked", asyn
 	expect(answer.subjects.map((s: any) => s.screen)).toEqual(["arrangements", "arrangements", "events"]);
 	expect(answer.subjects[2]).toMatchObject({ typeLabel: "Event", kind: "", date: "2026-11-02", label: "Windshield claim, Nov 2, 2026" });
 	const all = ((await host!.call("subjects", "list", { types: ["thing", "arrangement"], archived: true, query: "harbor" })) as any).data;
-	expect(all.subjects.map((s: any) => s.name)).toEqual(["Harbor Mutual", "Car insurance", "Harbor Mutual rents to Me"]);
+	expect(all.subjects.map((s: any) => s.name)).toEqual(["Harbor Mutual", "Car insurance", "Harbor Mutual rents to me"]);
 	expect(await host!.call("subjects", "list", { types: ["task"] })).toMatchObject({ ok: false, error: { code: "invalid" } });
 	expect(await host!.call("subjects", "list", { types: [] })).toMatchObject({ ok: false, error: { code: "invalid" } });
 	// get answers any of the three; an arrangement's dates are its own.
@@ -276,7 +276,7 @@ test("an arrangement's tasks are those about it; Make a renewal task is due when
 	expect(tasks.actions.map((a: any) => a.id)).toEqual(["make-task", "make-renewal-task"]);
 	expect(tasks.children[0].items[0].title).toBe("#42 Renew the car insurance");
 	// Without a date, there's nothing to renew by.
-	const owned = row(A, "Me owns Blue hatchback");
+	const owned = row(A, "I own Blue hatchback");
 	expect(owned.facts).toEqual({ tasks: true, role1: true, role2: true, shares1: true });
 	expect(card(owned, "Tasks").actions.map((a: any) => a.id)).toEqual(["make-task"]);
 
