@@ -11,5 +11,5 @@ defineMigration(({ toSchema, targetDir, progress }) => {
 	const file = join(targetDir, "world.sqlite");
 	if (!existsSync(file)) return;
 	const from = upgrade(file);
-	if (from !== SCHEMA) progress("Kinds and kinds of arrangement are yours to edit; arrangements have roles of their own");
+	if (from !== SCHEMA) progress(from < 4 ? "Kinds and kinds of arrangement are yours to edit; arrangements have roles of their own" : "World keeps reminders now");
 });

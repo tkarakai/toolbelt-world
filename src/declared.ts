@@ -58,6 +58,9 @@ const ROLE_FACTS = Object.fromEntries(
 	]),
 );
 
+/** What reminders are, for agents. */
+const REMINDERS = "What World can remind the person of with a task in OnTrack: each due date of a commitment schedule, each due point of a service interval, an arrangement's last day to cancel and its end, a document's expiry. An item's Remind me… turns it on or off and sets the days before; World makes one task per due date or deadline when it's that close, never twice.";
+
 /** What happened, for agents: a past fact, not a plan. */
 const HAPPENED = "What happened, in a few words (Oil change, Rabies vaccination, Bought a new laptop). Only something that happened: something to do later is a task in OnTrack.";
 const INVOLVED = "The people, things and arrangements it happened to or involved, as tags: key thing for a person or thing, key arrangement for an arrangement, each by its name in Vocabulary; the person themselves is Me. A value replaces the whole list.";
@@ -184,6 +187,7 @@ export const ui = declarePlugin({
 					forms: ["thing"],
 					lists: {
 						measurements: { label: "Measurements", item: "A reading: what was measured, its value with its unit, and the day", describe: "Newest first. The drawer's Add measurement adds one." },
+						"expiry-reminders": { label: "Reminders", item: "<document> expires (<date>): Off, or how long before and the next task in OnTrack", describe: REMINDERS },
 						documents: { label: "Documents", item: "A link to one of the person's files: its title, path and expiry", describe: "World links to files where they are and never copies, moves or changes them. The drawer's Add document adds one." },
 					},
 				},
@@ -199,6 +203,7 @@ export const ui = declarePlugin({
 					forms: ["arrangement"],
 					lists: {
 						terms: { label: "Terms", item: "<name>: how it reads, each change with the day it holds from", describe: `Its typed terms: ${TERM_TYPE_WORDS} Add term adds one; an item's Edit corrects it, Change from a date records a change in the world (rent rising from a day), Delete removes it.` },
+						reminders: { label: "Reminders", item: "<term, Last day to cancel or Ends>: Off, or how long before and the next task in OnTrack", describe: REMINDERS },
 						assignments: { label: "Dates & history", item: "<role>: <person or thing>, its share in a role that carries shares, from and until", describe: "Who or what is or was in each role, with its share where the role carries shares and its dates (empty: from the arrangement's start, and still). The role fields set who is in them now; Edit dates corrects when and the share. Roles are the kind's, set in Settings." },
 					},
 				},
@@ -269,6 +274,9 @@ export const ui = declarePlugin({
 		"change-term": { effect: "view", label: "Change from a date", on: "items:terms", opens: "term-change", icon: "calendar-arrow-up", describe: "Records a change in the world from a day on (rent rising from Mar 1): the term has the new fields from then, the old ones before. It opens the dialog, whose Save records it." },
 		"save-term-change": { effect: "write", describe: "The Change from a date dialog's Save: records the change." },
 		"delete-term": { effect: "destructive", label: "Delete", on: "items:terms", confirm: "Delete this term for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes the term for good." },
+		remind: { effect: "view", label: "Remind me…", on: ["items:reminders", "items:expiry-reminders"], opens: "reminder", icon: "bell", describe: "Turns its reminder on or off and sets how many days before. It opens the Remind me dialog, whose Save sets it." },
+		"save-reminder": { effect: "write", describe: "The Remind me dialog's Save: turns the reminder on (World makes the tasks in OnTrack when they're due) or off (no new tasks; those made stay)." },
+		"open-occurrence": { effect: "view", agent: false, label: "Open", on: "details:arrangements", icon: "arrow-up-right" },
 		"make-renewal-task": { effect: "view", label: "Make a renewal task", on: "details:arrangements", when: { tasks: true, dated: true }, opens: "task-new", icon: "list-plus", describe: "Makes a task in OnTrack to renew it, due when it renews (or ends), about the arrangement. It opens the Make a task dialog, filled in, whose Save makes it." },
 		// ── Events ──
 		"new-event": { effect: "view", label: "New event", on: `toolbar:${EVENTS}`, opens: "event-new", icon: "plus", primary: true, key: "n", describe: "Records something that happened. It opens the New event dialog, whose Save adds it." },
@@ -307,6 +315,7 @@ export const ui = declarePlugin({
 		"document-new": { title: "Add document", forms: ["document-draft"], submit: ["save-document"] },
 		"document-edit": { title: "Edit document", forms: ["document-draft"], submit: ["save-document-edit"] },
 		"task-new": { title: "Make a task", forms: ["task-draft"], submit: ["save-task"] },
+		reminder: { title: "{title}", forms: ["reminder-draft"], submit: ["save-reminder"], facts: { active: { describe: "The reminder is on: field days shows." } } },
 		"assignment-edit": { title: "{title}", forms: ["assignment-draft"], submit: ["save-assignment"], facts: { shares: { describe: "Its role carries shares: field share shows." } } },
 		"term-new": { title: "Add term", forms: ["term-head", "term-fields"], submit: ["save-term"], facts: TERM_DIALOG_FACTS },
 		"term-edit": { title: "Edit {name}", forms: ["term-head", "term-fields"], submit: ["save-term-edit"], facts: TERM_DIALOG_FACTS },
@@ -442,6 +451,13 @@ export const ui = declarePlugin({
 				due: { label: "Due", type: "datetime", time: false, describe: "When it's due, if it is." },
 				about: { label: "About", type: "tags", keys: { vocabulary: "about-tag" }, describe: ABOUT },
 				notes: { label: "Notes", type: "textarea", describe: "Becomes the task's description." },
+			},
+		},
+		"reminder-draft": {
+			effect: "view",
+			fields: {
+				active: { label: "Remind me", type: "switch", describe: "On: World makes a task in OnTrack for each due date or deadline, the days below before it. Off: no new tasks; those made stay." },
+				days: { label: "Days before", type: "text", when: { active: true }, describe: "How many days before it's due the task comes (0: on the day), 0 to 366." },
 			},
 		},
 		// ── Settings ──

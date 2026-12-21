@@ -102,9 +102,9 @@ test("subjects.list answers the people and things in the screen's order, searche
 	// A kind is named by its id: the person can rename it.
 	const kinds = withWorldKinds();
 	expect(answer.subjects).toEqual([
-		{ id: String(ids.me), type: "thing", typeLabel: "Person or thing", name: "Me", label: "Me", kind: kinds.person, kindLabel: "Person", icon: "user", archived: false, self: true, screen: "things" },
-		{ id: String(ids.insurer), type: "thing", typeLabel: "Person or thing", name: "Harbor Mutual", label: "Harbor Mutual", kind: kinds.organization, kindLabel: "Organization", icon: "building-2", archived: false, self: false, screen: "things" },
-		{ id: String(ids.car), type: "thing", typeLabel: "Person or thing", name: "Blue hatchback", label: "Blue hatchback", kind: kinds.vehicle, kindLabel: "Vehicle", icon: "car", archived: false, self: false, screen: "things" },
+		{ id: String(ids.me), type: "thing", typeLabel: "Person or thing", name: "Me", label: "Me", kind: kinds.person, kindLabel: "Person", icon: "user", archived: false, self: true, screen: "things", facets: { existence: "active" } },
+		{ id: String(ids.insurer), type: "thing", typeLabel: "Person or thing", name: "Harbor Mutual", label: "Harbor Mutual", kind: kinds.organization, kindLabel: "Organization", icon: "building-2", archived: false, self: false, screen: "things", facets: { existence: "active" } },
+		{ id: String(ids.car), type: "thing", typeLabel: "Person or thing", name: "Blue hatchback", label: "Blue hatchback", kind: kinds.vehicle, kindLabel: "Vehicle", icon: "car", archived: false, self: false, screen: "things", facets: { existence: "active", dates: [{ id: expect.stringMatching(/^doc-\d+-expires$/), label: "Policy expires", date: "2027-02-01", kind: "expires" }] } },
 	]);
 	expect(((await host!.call("subjects", "list", { query: "8,000" })) as any).data.subjects.map((s: any) => s.name)).toEqual(["Blue hatchback"]);
 	expect(((await host!.call("subjects", "list", { archived: true, limit: 1 })) as any).data).toMatchObject({ total: 4, subjects: [{ name: "Me" }] });
@@ -672,15 +672,21 @@ test("a term added, changed or deleted, or a share changed, tells subjects' cons
 	await host!.event(A, "field", { form: "term-head", field: "name", value: "Premium" });
 	await host!.event(A, "field", { form: "term-fields", field: "amount", value: "84" });
 	expect((await host!.event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
-	expect(notified()).toEqual([{ service: "subjects", ids: [lease] }]);
+	// The arrangement, and the premium's occurrences in subjects.list's window (1.7).
+	const occurrences = (n: number) => notified()[n].ids!.filter((id: string) => id !== lease);
+	expect(notified()[0].ids![0]).toBe(lease);
+	expect(occurrences(0).length).toBeGreaterThan(0);
+	expect(occurrences(0).every((id: string) => /^o\d+-\d{8}$/.test(id))).toBe(true);
 	const term = String(withWorld((w) => w.termsOf(ids.insurance)[0].id));
 	await host!.event(A, "change-term", { rowId: lease, item: term });
 	await host!.event(A, "field", { form: "term-head", field: "from", value: "2027-03-01" });
 	await host!.event(A, "field", { form: "term-fields", field: "amount", value: "90" });
 	expect((await host!.event(A, "save-term-change", { dialog: "term-change" })).error).toBeUndefined();
+	// A change from Mar 1 changes the arrangement; its occurrences' dates stay, so none of them.
 	expect(notified()[1]).toEqual({ service: "subjects", ids: [lease] });
 	await host!.event(A, "delete-term", { rowId: lease, item: term });
-	expect(notified()[2]).toEqual({ service: "subjects", ids: [lease] });
+	expect(notified()[2].ids![0]).toBe(lease);
+	expect(occurrences(2).sort()).toEqual(occurrences(0).sort());
 	// A share: the ownership's id.
 	const own = withWorld((w) => w.arrangementsOf(ids.car).find((a) => w.arrangementKindOf(a).name === "Ownership")!.id);
 	await host!.event(A, "field", { form: "arrangement", field: "share1", value: [{ key: String(ids.me), value: "100" }], rowId: String(own) });

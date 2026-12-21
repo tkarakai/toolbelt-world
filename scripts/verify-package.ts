@@ -79,9 +79,9 @@ try {
 	db.close();
 	if (!vehicle || !kept.some((t) => t.name === "Blue hatchback" && t.kind === vehicle)) throw Error(`Expected world.sqlite to keep the new vehicle, got ${JSON.stringify(kept)}`);
 
-	// The migration, on copies of a World 0.1.0, a World 0.4.0 and a schema 3 (unreleased) database in staged folders.
+	// The migration, on copies of a World 0.1.0, a World 0.4.0 and a schema 3 and 4 (unreleased) database in staged folders.
 	if (!m.migration) throw Error("Expected the manifest to declare a migration");
-	for (const [fromVersion, fromSchema, fixture] of [["0.1.0", 1, "world-0.1.0"], ["0.4.0", 2, "world-0.4.0"], ["0.4.0", 3, "world-schema-3"]] as const) {
+	for (const [fromVersion, fromSchema, fixture] of [["0.1.0", 1, "world-0.1.0"], ["0.4.0", 2, "world-0.4.0"], ["0.4.0", 3, "world-schema-3"], ["0.4.0", 4, "world-schema-4"]] as const) {
 		const staged = join(root, `staged-${fixture}`);
 		mkdirSync(staged);
 		copyFileSync(`test/fixtures/${fixture}.sqlite`, join(staged, "world.sqlite"));
@@ -105,7 +105,7 @@ try {
 		const owner = kinds.find((k) => k.name === "Ownership")?.roles.find((r: any) => r.name === "Owner");
 		if (!owner?.shares || !owner.owns) throw Error(`Expected Ownership's Owner to hold shares and own the subject after the migration from ${fixture}`);
 	}
-	console.log("Clean package: screen, adding a thing, its revision in world.sqlite, prepare, shutdown and the migrations from World 0.1.0, 0.4.0 and schema 3 pass.");
+	console.log("Clean package: screen, adding a thing, its revision in world.sqlite, prepare, shutdown and the migrations from World 0.1.0, 0.4.0 and schemas 3 and 4 pass.");
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }

@@ -3,18 +3,24 @@
 // what happened) and uses `tasks` (OnTrack's tasks about
 // them). Both contracts are public and versioned: README "For plugin authors" and
 // docs/architecture.md "Services".
-import { InvalidInput, ServiceCallError, type Context, type ServiceDefinition } from "@toolbelt/sdk";
+import { InvalidInput, ServiceCallError, type Context, type LinkPolicy, type RecordFacets, type ServiceDefinition } from "@toolbelt/sdk";
 import { ARRANGEMENTS, EVENTS, SUBJECT_TYPES, THINGS } from "./declared";
-import { DATES, localDate, type Arrangement, type Event, type SubjectType, type Thing, type World } from "./model";
+import { arrangementFacets, eventFacets, occurrenceFacets, thingFacets } from "./facets";
+import { DATES, localDate, type Arrangement, type Document, type Event, type Thing, type World } from "./model";
+import { moneyKey, occurrenceOf, occurrencesNow, parseOccurrenceId, SCHEDULE, type Occurrence } from "./occurrences";
+import type { PaidView } from "./obligations";
 import { termType } from "./terms";
 import { Invalid, stable } from "./store";
 import { matches } from "./ui";
 
 /** The API World provides `subjects` at. */
-export const SUBJECTS_API = "1.6.0";
+export const SUBJECTS_API = "1.7.0";
 export const SUBJECTS_LIMIT = 500;
-/** The types a subject can be (1.1); 1.0 callers only ever see things. */
-export const TYPES = ["thing", "arrangement", "event"] as const satisfies readonly SubjectType[];
+/** The types a subject can be (1.1; `occurrence` 1.7); 1.0 callers only ever see things. */
+export const TYPES = ["thing", "arrangement", "event", "occurrence"] as const;
+export type ServiceType = (typeof TYPES)[number];
+/** An occurrence's `typeLabel` and `kindLabel`'s fallback. */
+export const OCCURRENCE_LABEL = "Occurrence";
 /**
  * The type `event` went by before 1.6: callers written for 1.1–1.5 still ask for it in `list`'s
  * `types`, and it means `event`. Answers say `event`. Accepted throughout `subjects` 1.x (docs/architecture.md).
@@ -27,7 +33,27 @@ export const OLD_EVENT_TYPE = "happening";
  * event (1.1): `kind` "", `kindLabel` "Event" and its `date`. `screen` (1.2): the World screen
  * that shows it, where `id` selects it (`ctx.navigate(screen, { plugin: "world", select: id })`).
  */
-export type Subject = { id: string; type: SubjectType; typeLabel: string; name: string; label: string; kind: string; kindLabel: string; icon: string; archived: boolean; self: boolean; date?: string; screen: string };
+export type Subject = {
+	id: string;
+	type: ServiceType;
+	typeLabel: string;
+	name: string;
+	label: string;
+	kind: string;
+	kindLabel: string;
+	icon: string;
+	archived: boolean;
+	self: boolean;
+	date?: string;
+	screen: string;
+	/** 1.7: the row `screen` selects, when it isn't `id` (an occurrence's arrangement). */
+	select?: string;
+	/** 1.7: an occurrence's arrangement and term, as ids. */
+	arrangement?: string;
+	term?: string;
+	/** 1.7: the SDK's record facets. */
+	facets?: RecordFacets;
+};
 /** What's coming up about a subject: an arrangement's renewal or end, a document's expiry. */
 export type SubjectDate = { what: string; date: string };
 
@@ -50,11 +76,17 @@ export type RoleRef = { role: string; roleLabel: string; things: string[] };
  */
 export type TermDetail = { id: string; type: string; typeLabel: string; name: string; notes: string; reads: string; timeline: { from: string; until: string; fields: Record<string, unknown> }[] };
 /** An arrangement with its roles, shares and terms (1.4, `arrangements`). */
-export type ArrangementDetail = { id: string; name: string; label: string; kind: string; kindLabel: string; starts: string; renews: string; ends: string; ended: boolean; screen: string; roles: RoleDetail[]; terms: TermDetail[] };
+export type ArrangementDetail = { id: string; name: string; label: string; kind: string; kindLabel: string; starts: string; renews: string; ends: string; ended: boolean; screen: string; roles: RoleDetail[]; terms: TermDetail[]; facets: RecordFacets };
 
 const object = (params: unknown): Record<string, unknown> => {
 	if (params !== undefined && (typeof params !== "object" || params === null || Array.isArray(params))) throw new InvalidInput("Params must be an object.");
 	return (params ?? {}) as Record<string, unknown>;
+};
+const isSubjectId = (x: unknown): x is string => typeof x === "string" && (/^\d+$/.test(x) || parseOccurrenceId(x) !== undefined);
+/** Subject ids as given: World's record ids (digits) and occurrence ids (`o<term>-<YYYYMMDD>`). */
+const subjectIds = (v: unknown, field: string): string[] => {
+	if (!Array.isArray(v) || v.length > SUBJECTS_LIMIT || !v.every(isSubjectId)) throw new InvalidInput(`${field} must be a list of at most ${SUBJECTS_LIMIT} subject ids.`);
+	return v as string[];
 };
 const ids = (v: unknown, field: string): number[] => {
 	if (!Array.isArray(v) || v.length > SUBJECTS_LIMIT || !v.every((x) => typeof x === "string" && /^\d+$/.test(x))) throw new InvalidInput(`${field} must be a list of at most ${SUBJECTS_LIMIT} subject ids.`);
@@ -65,7 +97,7 @@ const text = (v: unknown, field: string, required = false): string => {
 	if (typeof v !== "string") throw new InvalidInput(`${field} must be text.`);
 	return v;
 };
-const types = (v: unknown): SubjectType[] => {
+const types = (v: unknown): ServiceType[] => {
 	if (v === undefined) return ["thing"];
 	if (!Array.isArray(v) || !v.length || !v.every((x) => (TYPES as readonly string[]).includes(x) || x === OLD_EVENT_TYPE)) throw new InvalidInput(`types must be a list of ${TYPES.join(", ")}.`);
 	return TYPES.filter((t) => v.includes(t) || (t === "event" && v.includes(OLD_EVENT_TYPE)));
@@ -73,7 +105,7 @@ const types = (v: unknown): SubjectType[] => {
 
 /** How a subject reads, over a World: the builders `list`, `get` and change signals share. */
 function subjectsOf(world: World) {
-	const thingSubject = (t: Thing, labels: Map<number, string>): Subject => ({
+	const thingSubject = (t: Thing, labels: Map<number, string>, documents: Document[]): Subject => ({
 		id: String(t.id),
 		type: "thing",
 		typeLabel: SUBJECT_TYPES.thing,
@@ -85,6 +117,7 @@ function subjectsOf(world: World) {
 		archived: t.archived,
 		self: world.isSelf(t),
 		screen: THINGS,
+		facets: thingFacets(t, documents),
 	});
 	const arrangementSubject = (a: Arrangement, labels: Map<number, string>, arrangements: Map<number, string>): Subject => ({
 		id: String(a.id),
@@ -98,6 +131,7 @@ function subjectsOf(world: World) {
 		archived: world.ended(a),
 		self: false,
 		screen: ARRANGEMENTS,
+		facets: arrangementFacets(world, a),
 	});
 	const eventSubject = (h: Event, events: Map<number, string>): Subject => ({
 		id: String(h.id),
@@ -112,7 +146,30 @@ function subjectsOf(world: World) {
 		self: false,
 		date: h.date,
 		screen: EVENTS,
+		facets: eventFacets(h),
 	});
+	/** An occurrence (1.7): named "Rent, Jan 2027", labeled with its arrangement, shown on its arrangement's row. */
+	const occurrenceSubject = (o: Occurrence, facets: RecordFacets, arrangements: Map<number, string>): Subject => {
+		const where = arrangements.get(o.arrangement) ?? "";
+		return {
+			id: o.id,
+			type: "occurrence",
+			typeLabel: OCCURRENCE_LABEL,
+			name: o.label,
+			label: where ? `${o.label} (${where})` : o.label,
+			kind: o.type,
+			kindLabel: o.type === SCHEDULE ? "Payment due" : "Service due",
+			icon: o.type === SCHEDULE ? "receipt" : "wrench",
+			archived: false,
+			self: false,
+			date: o.date,
+			screen: ARRANGEMENTS,
+			select: String(o.arrangement),
+			arrangement: String(o.arrangement),
+			term: String(o.term),
+			facets,
+		};
+	};
 	/** What's coming up, soonest first: renewals and ends of the arrangements, expiries of the documents. */
 	const dates = (arrangements: Arrangement[], documents: { title: string; expires: string }[], labels: Map<number, string>): SubjectDate[] => {
 		const today = localDate(world.now());
@@ -171,9 +228,10 @@ function subjectsOf(world: World) {
 					screen: ARRANGEMENTS,
 					roles,
 					terms,
+					facets: arrangementFacets(world, a),
 				};
 			};
-			return { thingSubject, arrangementSubject, eventSubject, dates, arrangementDetail };
+			return { thingSubject, arrangementSubject, eventSubject, occurrenceSubject, dates, arrangementDetail };
 		}
 
 /**
@@ -189,11 +247,14 @@ export function subjectAnswers(world: World): Map<string, string> {
 	const out = new Map<string, string>();
 	for (const t of world.things()) {
 		const theirs = arrangements.filter((a) => a.assignments.some((s) => s.thing === t.id));
-		out.set(String(t.id), stable({ ...thingSubject(t, labels), dates: dates(theirs, documents.filter((d) => d.thing === t.id), labels), notes: t.notes }));
+		const docs = documents.filter((d) => d.thing === t.id);
+		out.set(String(t.id), stable({ ...thingSubject(t, labels, docs), dates: dates(theirs, docs, labels), notes: t.notes }));
 	}
 	// An arrangement's answer includes `arrangements`' (1.4): its roles, shares and terms.
 	for (const a of arrangements) out.set(String(a.id), stable({ ...arrangementSubject(a, labels, arrangementLabels), dates: dates([a], [], labels), notes: a.notes, parties: a.assignments.map((x) => labels.get(x.thing) ?? ""), detail: arrangementDetail(a, labels, arrangementLabels) }));
 	for (const h of world.events()) out.set(String(h.id), stable({ ...eventSubject(h, eventLabels), notes: h.notes }));
+	// Occurrences (1.7), as World alone answers them: whether Money says they're paid is Money's to signal.
+	for (const o of occurrencesNow(world)) out.set(o.id, stable(o));
 	return out;
 }
 
@@ -203,13 +264,25 @@ export function changedSubjects(before: Map<string, string>, after: Map<string, 
 	return [...ids].filter((id) => before.get(id) !== after.get(id));
 }
 
-/** The subjects service, over the running plugin's World. */
-export function subjectsService(w: () => World): ServiceDefinition {
+/** What `subjects` needs of Money: whether schedule occurrences are paid, by Money's keys. */
+export type PaidSource = (ctx: Context, keys: string[]) => Promise<PaidView>;
+
+/** The facets of some occurrences: a schedule's ask Money for theirs, at once. */
+export async function occurrenceStates(world: World, list: Occurrence[], ctx: Context, paid?: PaidSource) {
+	const keys = list.filter((o) => o.type === SCHEDULE).map((o) => moneyKey(o.term, o.date));
+	const money = keys.length && paid ? await paid(ctx, keys) : undefined;
+	const today = world.today();
+	return new Map(list.map((o) => [o.id, occurrenceFacets(o, today, o.type === SCHEDULE ? (money ?? { available: false, reason: "Money isn't available" }) : undefined, moneyKey(o.term, o.date))]));
+}
+
+/** The subjects service, over the running plugin's World; `paid` asks Money whether schedule occurrences are paid. */
+export function subjectsService(w: () => World, paid?: PaidSource): ServiceDefinition {
 	/** Records an event, as New event does; `skipEvents` leaves events out of its subjects (`recordHappening`). */
 	function recordEvent(params: unknown, ctx: Context, skipEvents: boolean) {
 		const p = object(params);
 		try {
-			const given = ids(p.subjects ?? [], "subjects");
+			// An occurrence (1.7) stands for its arrangement: what happened happened to it.
+			const given = [...new Set(subjectIds(p.subjects ?? [], "subjects").flatMap((id) => (/^\d+$/.test(id) ? [Number(id)] : (occurrenceOf(w(), id)?.arrangement ?? []))))];
 			const subjects = given.filter((id) => !skipEvents || !w().event(id));
 			if (given.length && !subjects.length) throw new InvalidInput("It's about events only: what happened is recorded about people, things and arrangements.");
 			const h = w().addEvent({ title: text(p.title, "title", true), ...(p.date !== undefined && { date: text(p.date, "date") }), involved: subjects, notes: text(p.notes, "notes") });
@@ -222,7 +295,7 @@ export function subjectsService(w: () => World): ServiceDefinition {
 	}
 	return {
 		methods: {
-			list(params) {
+			async list(params, _call, ctx) {
 				const p = object(params);
 				const query = text(p.query, "query");
 				const limit = p.limit === undefined ? 200 : p.limit;
@@ -230,8 +303,9 @@ export function subjectsService(w: () => World): ServiceDefinition {
 				if (p.archived !== undefined && typeof p.archived !== "boolean") throw new InvalidInput("archived must be true or false.");
 				const wanted = types(p.types);
 				const world = w();
-				const { thingSubject, arrangementSubject, eventSubject } = subjectsOf(world);
+				const { thingSubject, arrangementSubject, eventSubject, occurrenceSubject } = subjectsOf(world);
 				const { thing: labels, arrangement: arrangementLabels, event: eventLabels } = world.subjectLabels();
+				const documents = world.documents();
 				const found: Subject[] = [];
 				if (wanted.includes("thing")) {
 					const self = world.selfId();
@@ -241,7 +315,7 @@ export function subjectsService(w: () => World): ServiceDefinition {
 						.things()
 						.filter((t) => (p.archived || !t.archived) && matches(t, world.kindOf(t).name, query, t.id === self))
 						.sort((a, b) => at(a) - at(b) || Number(b.id === self) - Number(a.id === self) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id - b.id);
-					found.push(...things.map((t) => thingSubject(t, labels)));
+					found.push(...things.map((t) => thingSubject(t, labels, documents.filter((d) => d.thing === t.id))));
 				}
 				if (wanted.includes("arrangement")) {
 					const order = new Map(world.arrangementKinds().map((k, i) => [k.id, i]));
@@ -256,17 +330,32 @@ export function subjectsService(w: () => World): ServiceDefinition {
 					const all = world.events().filter((h) => hasWords(`${h.title}\n${h.notes}`, query));
 					found.push(...all.map((h) => eventSubject(h, eventLabels)));
 				}
+				if (wanted.includes("occurrence")) {
+					const all = occurrencesNow(world).filter((o) => hasWords(`${o.label}\n${arrangementLabels.get(o.arrangement) ?? ""}`, query));
+					const shown = all.slice(0, Math.max(0, limit - found.length));
+					const states = await occurrenceStates(world, shown, ctx, paid);
+					found.push(...shown.map((o) => occurrenceSubject(o, states.get(o.id)!.facets, arrangementLabels)), ...all.slice(shown.length).map((o) => occurrenceSubject(o, {}, arrangementLabels)));
+				}
 				return { subjects: found.slice(0, limit), total: found.length };
 			},
-			get(params) {
+			async get(params, _call, ctx) {
 				const p = object(params);
 				const world = w();
-				const { thingSubject, arrangementSubject, eventSubject, dates } = subjectsOf(world);
+				const { thingSubject, arrangementSubject, eventSubject, occurrenceSubject, dates } = subjectsOf(world);
 				const { thing: labels, arrangement: arrangementLabels, event: eventLabels } = world.subjectLabels();
+				const asked = subjectIds(p.ids, "ids");
+				// Occurrences (1.7): only those still due on their day; a deleted or unknown one is left out.
+				const occurrences = asked.flatMap((id) => (/^\d+$/.test(id) ? [] : (occurrenceOf(world, id) ?? [])));
+				const states = await occurrenceStates(world, occurrences, ctx, paid);
 				return {
-					subjects: ids(p.ids, "ids").flatMap((id) => {
+					subjects: asked.flatMap((given): (Subject & { dates: SubjectDate[] })[] => {
+						if (!/^\d+$/.test(given)) {
+							const o = occurrences.find((x) => x.id === given);
+							return o ? [{ ...occurrenceSubject(o, states.get(o.id)!.facets, arrangementLabels), dates: [] }] : [];
+						}
+						const id = Number(given);
 						const t = world.thing(id);
-						if (t) return [{ ...thingSubject(t, labels), dates: dates(world.arrangementsOf(t.id), world.documentsOf(t.id), labels) }];
+						if (t) return [{ ...thingSubject(t, labels, world.documentsOf(t.id)), dates: dates(world.arrangementsOf(t.id), world.documentsOf(t.id), labels) }];
 						const a = world.arrangement(id);
 						if (a) return [{ ...arrangementSubject(a, labels, arrangementLabels), dates: dates([a], [], labels) }];
 						const h = world.event(id);
@@ -325,6 +414,8 @@ export const TASKS_FRESH_MS = 2000;
 export const TASKS_POLL_MS = 30_000;
 /** The `tasks` API from which OnTrack says when its tasks change (capability `services.changes`). */
 export const TASKS_SIGNALS_API = "1.2";
+/** The `tasks` API from which `create` takes a link policy per subject (`{ id, policy }`). */
+export const TASKS_POLICY_API = "1.3";
 
 /**
  * The open tasks about World's people and things, asked of the `tasks` provider when a screen
@@ -358,6 +449,19 @@ export class Tasks {
 		if (!ctx.capabilities.has("services") || !ctx.capabilities.has("services.changes")) return false;
 		const s = ctx.services.state("tasks");
 		return s.state === "available" && atLeast(s.provider.api, TASKS_SIGNALS_API);
+	}
+
+	/** Whether the provider takes a link policy per subject (`tasks` 1.3): without it, World's reminder tasks go without one. */
+	static policies(ctx: Context): boolean {
+		if (!ctx.capabilities.has("services")) return false;
+		const s = ctx.services.state("tasks");
+		return s.state === "available" && atLeast(s.provider.api, TASKS_POLICY_API);
+	}
+
+	/** The tasks about one subject, settled and archived ones too: how World finds a task it may have made before a restart. */
+	async about(ctx: Context, subject: string): Promise<Task[]> {
+		const r = await ctx.services.call<{ tasks?: unknown }>("tasks", "about", { subjects: [subject], open: false });
+		return Array.isArray(r?.tasks) ? r.tasks.filter(isTask) : [];
 	}
 
 	/** A task from the last answer, by its id, to open it where its provider shows it. */
@@ -427,12 +531,16 @@ export class Tasks {
 		}
 	}
 
-	/** Makes a task in OnTrack about some of World's subjects. */
-	async create(ctx: Context, task: { title: string; subjects: number[]; due: string; notes: string }): Promise<{ number: number; title: string }> {
+	/**
+	 * Makes a task in OnTrack about some of World's subjects. `policies` (`tasks` 1.3) gives a subject
+	 * a link policy: it goes as `{ id, policy }`, the others as plain ids.
+	 */
+	async create(ctx: Context, task: { title: string; subjects: (number | string)[]; due: string; notes: string; policies?: Map<string, LinkPolicy> }): Promise<{ id: string; number: number; title: string }> {
 		try {
-			const r = await ctx.services.call<{ id?: unknown; number?: unknown }>("tasks", "create", { title: task.title, subjects: task.subjects.map(String), ...(task.due && { due: task.due }), ...(task.notes && { notes: task.notes }) });
+			const subjects = task.subjects.map(String).map((id) => (task.policies?.has(id) ? { id, policy: task.policies.get(id)! } : id));
+			const r = await ctx.services.call<{ id?: unknown; number?: unknown }>("tasks", "create", { title: task.title, subjects, ...(task.due && { due: task.due }), ...(task.notes && { notes: task.notes }) });
 			this.stale();
-			return { number: typeof r?.number === "number" ? r.number : 0, title: task.title };
+			return { id: typeof r?.id === "string" ? r.id : String(r?.number ?? ""), number: typeof r?.number === "number" ? r.number : 0, title: task.title };
 		} catch (e) {
 			if (!(e instanceof ServiceCallError)) throw e;
 			const why = e.code === "invalid" ? e.message : e.code === "unauthorized" ? "World isn't allowed to use OnTrack's tasks: allow it in Settings → Plugins → Services." : e.code === "unavailable" ? "OnTrack isn't running." : `OnTrack didn't make it (${e.code}).`;

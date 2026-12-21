@@ -19,6 +19,10 @@ data, on one Mac: there are no accounts and no sharing.
 | `src/upgrade.ts` | Upgrades an older `world.sqlite` to the schema the code reads. |
 | `src/migrate.ts` | The manifest's migration entry (`migrate.js`): runs `upgrade.ts` on ToolBelt's staged data. |
 | `src/services.ts` | The `subjects` service World provides, and its use of OnTrack's `tasks`. |
+| `src/facets.ts` | Record facets: each subject type's, an occurrence's status from Money or the events, an arrangement's renewal and last day to cancel. |
+| `src/occurrences.ts` | Occurrences: a commitment schedule's due dates and a service interval's due points, their ids and Money's keys. |
+| `src/obligations.ts` | Its use of Money's `obligations`: whether each schedule occurrence is paid, kept until Money says it changed. |
+| `src/reminders.ts` | Remind me: the `reminder` records, their deadlines and the runner that makes their tasks in OnTrack. |
 | `src/money.ts` | Its use of Money's `attributions`: this year's answers per subject, kept until Money says they changed. |
 | `src/sample.ts` | The fictional data a sandboxed profile starts with. |
 
@@ -31,8 +35,8 @@ event returns, so `prepare` always answers ready.
 
 | Table | Columns |
 | --- | --- |
-| `meta` | `key`, `value`: `schema`, the data schema (4), checked on open; `self`, Me's id; `seeded`, set once the default kinds are made |
-| `record` | `id` (one AUTOINCREMENT sequence: a deleted record's id is never given to another, of any type), `type` (`kind`, `arrangement-kind`, `thing`, `arrangement`, `term`, `event`, `measurement`, `document`), `created` (epoch ms) |
+| `meta` | `key`, `value`: `schema`, the data schema (5), checked on open; `self`, Me's id; `seeded`, set once the default kinds are made |
+| `record` | `id` (one AUTOINCREMENT sequence: a deleted record's id is never given to another, of any type), `type` (`kind`, `arrangement-kind`, `thing`, `arrangement`, `term`, `event`, `measurement`, `document`, `reminder`), `created` (epoch ms) |
 | `revision` | `record`, `rev` (1, 2, …), `state` (JSON), `valid_from`, `recorded_at` |
 
 **Facts are never overwritten.** Every change adds a revision holding the record's whole state
@@ -78,6 +82,12 @@ their ids and every revision as it was (an event's state has the same fields: `t
 `involved`, `notes`). `test/fixtures/world-schema-3.sqlite`, made by World's own code at schema 3
 (the 0.4.0 fixture upgraded, with a second event involving a thing and an arrangement, corrected
 once), is what the tests and `verify-package.ts` upgrade from schema 3.
+
+**Schema 4 → 5** (unreleased, with 3 → 4 in the same transaction from older databases): adds the
+`reminder` record type (Reminders, below). No record changes: a schema 4 database has no
+reminders, and the step refuses one that does. `test/fixtures/world-schema-4.sqlite`, made by
+World's own code at schema 4 (a lease with its rent, a car's ownership with a service interval and
+its event, a passport that expires), is what the tests and `verify-package.ts` upgrade from schema 4.
 
 ### Kinds
 
@@ -348,6 +358,20 @@ paths relative to the data folder, resolved with `dataDir()` when used (`filePat
 absolute path into the data folder doesn't last. Only World adds such paths; a person's path is
 always absolute.
 
+### Reminders
+
+`{ target, for, days, active, since, tasks }`: Remind me, on one target. `for` is `occurrences`
+(`target` a commitment schedule or service interval term: each due date or due point),
+`cancel-by` or `ends` (`target` an arrangement: its last day to cancel, its end) or `expires`
+(`target` a document). One record per target and `for`; turning it off or on, or changing `days`
+(0–366: how many days before the deadline its task is made), adds a revision. `since` is the day
+it was last turned on: deadlines before it get no task. `tasks` are the tasks made for it, newest
+last (at most 400): `{ key, due, title, asked, pending?, task?, number?, policy? }`, `key` the
+deadline (an occurrence's id, `cancel-by:<date>`, `ends:<date>`, `doc-<id>:<date>`), `pending`
+while World asked OnTrack and hasn't kept its answer, `policy` whether the task was made with a
+link policy. A reminder whose target is deleted stays and has no deadlines. "Reminders" below says
+how they become tasks.
+
 A refused change throws `Invalid`, which the plugin turns into `InvalidInput` with the same
 words, so the person and agents read why.
 
@@ -508,10 +532,10 @@ without stays missing, to show that state.
 The contracts are public and versioned: a new major `api` for anything that breaks callers, a new
 minor for additions. Both need capability `services` (optional: without it, World works alone).
 
-### `subjects` (World provides, API 1.6.0)
+### `subjects` (World provides, API 1.7.0)
 
-A subject is one of World's things, arrangements or events: `{ id, type, typeLabel, name,
-label, kind, kindLabel, icon, archived, self, date?, screen }`. `id` is World's id as text and stays when the
+A subject is one of World's things, arrangements, events or (1.7) occurrences: `{ id, type, typeLabel, name,
+label, kind, kindLabel, icon, archived, self, date?, screen, facets }`. `id` is World's id as text and stays when the
 person renames it; `type` is `thing`, `arrangement` or `event` (1.1, `event` since 1.6: see
 "Callers written before 1.6"; `typeLabel` "Person or thing", "Arrangement", "Event"); `label` is the name as World's choices show it, unique. A
 thing's `kind` is the id of the person's kind, as text (`kindLabel` its name: the person can rename
@@ -523,9 +547,53 @@ of arrangement's, and it is `archived` once it has ended. An event's `kind` is "
 caller opens it by `ctx.navigate(screen, { plugin: "world", select: id })`. Every caller
 sees the same subjects: they are the person's, not the caller's.
 
+**Facets (1.7).** Every subject carries `facets`, the SDK's `RecordFacets` (docs/plugins.md in
+ToolBelt, "Record facets"), within `FACET_LIMITS`, so a consumer reconciles what it keeps about a
+subject (a task's link policy) without knowing World's types:
+
+| Type | Facets |
+| --- | --- |
+| thing | `existence` `archived` or `active`; `dates`: each document's expiry, `{ id: "doc-<id>-expires", label: "<title> expires", date, kind: "expires" }`, soonest first |
+| arrangement | `existence` `active` (an arrangement isn't archived: ended is its phase); `phase` `upcoming` (starts after today), `ended` (ended before today) or `active`, with its `starts` and `ends`; `dates` with ids `starts`, `renews` (rolled on as the renewal term says), `cancel-by` (the next renewal less the renewal term's notice, when it renews automatically) and `ends` |
+| event | `existence` `active`; `summary` "Happened on Nov 2, 2026" |
+| occurrence | `existence` `active`; `status`; `dates` `[{ id: "due", kind: "due" }]`; `progress` from Money (paid of the amount, minor units, `unit` the currency); `summary` ("Due in 5 days", "Overdue since Dec 1, 2026 · $500 of $2,000 paid", "Paid on Dec 5, 2026") |
+
+**Occurrences (1.7).** An occurrence is one due point of a commitment schedule (a payment) or of a
+service interval (a service): type `occurrence` (`typeLabel` "Occurrence"), `kind` the
+term's type, `kindLabel` "Payment due" or "Service due", `name` "Rent, Jan 2027" (the month for a
+monthly or yearly schedule, the day for weekly or daily, the name alone for a schedule due once)
+or "Car service 2027" (the year for a yearly interval, "Car service, Aug 2027" for a shorter one),
+`label` with its arrangement ("Rent, Jan 2027 (Harbor View lease)"), `date` its due date, `screen`
+`arrangements` with `select` its arrangement's id, and `arrangement` and `term` the ids it comes
+from. It is never archived.
+
+Its `id` is `o<termId>-<YYYYMMDD>`; it maps one to one to Money's key for the same occurrence,
+`world:<termId>:<YYYY-MM-DD>` (`occurrenceId`, `parseOccurrenceId`, `moneyKey`, `fromMoneyKey`).
+A schedule's due dates are the SDK's occurrences of each timeline segment's repeat from its `due`,
+within the segment and the arrangement's start and end. A service interval's due points come from
+the matching events: each event about the arrangement or its subject whose title contains the
+interval's `what` (one a day) opens the next due point, the repeat's next date after it. An
+occurrence's id names its day, so an edited event or a schedule moved to another day ends one
+occurrence (its id answers nothing) and starts another.
+
+Status: a schedule's is Money's `obligations` answer for its key (below): `succeeded` when
+settled, `canceled` when voided or no longer scheduled, `open` otherwise; World never answers
+`failed`, as Money doesn't. A consumer works out overdue from the due date. Without Money (not
+installed, not allowed, an older host) it is `open`, its `reason` and `summary` saying why ("Money
+isn't available"); a key Money keeps nothing for is `open`, "Not in Money's books"; a failed call
+`open` with what failed. A service interval's due point `succeeds` once the next matching event is
+logged (`since` its date) and reopens when that event is deleted.
+
+`list` with `occurrence` in `types` answers those due from 60 days ago to 90 days ahead
+(`OCCURRENCE_PAST_DAYS`, `OCCURRENCE_AHEAD_DAYS`) and each service interval's open due point,
+soonest first, after the other types; `query` matches its name and arrangement. `get` answers any
+occurrence id whose term still has a due point on that day, however old, and leaves out a deleted
+or unknown one; `dates` is `[]`. `recordEvent` takes an occurrence id among `subjects` as its
+arrangement's: logging "Car service" about a service interval's occurrence completes it.
+
 | Method | Params | Answer |
 | --- | --- | --- |
-| `list` | `{ query?, limit?, archived?, types? }`: `types` (1.1) some of `thing`, `arrangement`, `event` (`thing` alone when left out, as 1.0 answered); `query` matches every word in a name, kind or notes (an arrangement's people and things too); `limit` 1–500 (200); archived things and ended arrangements only with `archived: true` | `{ subjects, total }`: things in People & things' order, then arrangements in Arrangements' order, then events newest first; `total` counts all that matched |
+| `list` | `{ query?, limit?, archived?, types? }`: `types` (1.1) some of `thing`, `arrangement`, `event`, `occurrence` (1.7) (`thing` alone when left out, as 1.0 answered); `query` matches every word in a name, kind or notes (an arrangement's people and things too); `limit` 1–500 (200); archived things and ended arrangements only with `archived: true` | `{ subjects, total }`: things in People & things' order, then arrangements in Arrangements' order, then events newest first, then occurrences soonest first; `total` counts all that matched |
 | `get` | `{ ids: [...] }`, at most 500 | `{ subjects }`, each with `dates`: `[{ what, date }]` from today on, soonest first: a thing's arrangements' renewals and ends and its documents' expiries, an arrangement's own, none for an event; ids World doesn't have are left out |
 | `recordEvent` (1.6) | `{ title, date?, subjects?, notes? }`: as New event takes them, `date` today or earlier (today); `subjects` things or (1.1) arrangements | `{ id }` of the event |
 | `recordHappening` | deprecated: `recordEvent`'s name before 1.6, for callers written for 1.0–1.5 (below) | as `recordEvent` |
@@ -555,13 +623,14 @@ before 1.6, `happening` and `recordHappening` (OnTrack does, by the provider's `
 
 **Arrangements in detail (1.4).** `arrangements` is a method of its own, so `get` and `list` answer
 1.0–1.3 consumers exactly as before. 1.5 adds types of term, nothing else; 1.6 renames happenings
-events, as above. An `ArrangementDetail` is:
+events, as above; 1.7 adds `facets` (as the subject's). An `ArrangementDetail` is:
 
 ```ts
 {
   id, name, label, kind, kindLabel,          // as the subject answers them
   starts, renews, ends: string,              // local dates or ""
   ended: boolean, screen: "arrangements",
+  facets: RecordFacets,                      // 1.7, as the arrangement's subject
   roles: [{
     id: string, name: string, participation: "participant" | "subject",
     shares: boolean,                         // its assignments carry shares
@@ -622,10 +691,12 @@ consumer allowed to use `subjects` what a change altered, once it has committed:
 | --- | --- |
 | A thing, an arrangement or an event added, changed or deleted (in a drawer, a dialog, a revert, an agent's change, `recordEvent`) | `ids`: its id, and the ids of every other subject whose answer (with `get`'s `dates`) or the words `list` searches it by changed with it: renaming a thing renames the arrangements it's in and changes their parties' words, an arrangement's renewal is in its people's and things' dates, deleting a thing takes it out of its arrangements and events |
 | A document added, changed or removed | `ids`: its thing's, when its title or expiry is in the thing's `dates` |
-| A term added, changed (a correction or a change from a date) or deleted, or a share or its dates changed | `ids`: the arrangement's (`subjectAnswers` includes each arrangement's `ArrangementDetail`) |
+| A term added, changed (a correction or a change from a date) or deleted, or a share or its dates changed | `ids`: the arrangement's (`subjectAnswers` includes each arrangement's `ArrangementDetail`), and those of the occurrences in `list`'s window it added, removed or changed |
+| An event added, changed or deleted that matches a service interval | also the ids of the due points it completed, reopened, added or removed |
+| Money says an occurrence's status or outstanding amount changed (`onServiceChange("obligations")`) | `ids`: those occurrences' (Money's keys mapped); for Money's `all`, every schedule occurrence in `list`'s window |
 | A kind or a kind of arrangement added, renamed, recolored, given another icon, reordered or deleted, or its roles changed | no ids (`all`): it can change how many subjects read and the order `list` answers in |
 | More than 100 subjects changed at once | no ids (`all`) |
-| A measurement, settings | none: not in any answer |
+| A measurement, a reminder, settings | none: not in any answer |
 
 Ids are the subjects' ids, as `subjects` answers them. Time passing (an arrangement ending, a date
 moving into the past) sends nothing; the next signal includes what it changed. The plugin
@@ -636,7 +707,7 @@ schedules that from the change's own async context, so an event recorded answeri
 `recordEvent` reaches that consumer as `yours`. Without the capability it keeps no answers and
 sends nothing.
 
-### `tasks` (World uses, API 1.0)
+### `tasks` (World uses, API 1.0; 1.3 for link policies)
 
 OnTrack provides it. Its subjects are World's ids, kept apart from other callers' by the caller's
 plugin id.
@@ -644,7 +715,7 @@ plugin id.
 | Method | Params | Answer |
 | --- | --- | --- |
 | `about` | `{ subjects?, open? }`: World's ids (all of World's when left out); `open` (true) leaves settled and archived tasks out | `{ tasks: [{ id, number, title, state, stateLabel, done, due, subjects, screen? }] }`; `screen` (1.1) the provider's screen that shows the task, where `id` selects it |
-| `create` | `{ title, subjects, due?, notes? }`: `due` `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, `notes` the description | `{ id, number }` of the new task |
+| `create` | `{ title, subjects, due?, notes? }`: `due` `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, `notes` the description; from 1.3 a subject is an id or `{ id, policy? }`, `policy` the SDK's `LinkPolicy` | `{ id, number }` of the new task |
 
 World asks `about` when People & things or Arrangements draw (`Tasks.current`), waits at most
 `TASKS_WAIT_MS` (1.5 s) and keeps the answer `TASKS_FRESH_MS` (2 s), so a burst of renders asks
@@ -671,6 +742,31 @@ nothing: the task is OnTrack's. With `ui.list-open` and `navigate.plugins` (Tool
 from a provider whose tasks say their `screen`, clicking a task opens it there (`open-task`:
 `ctx.navigate(screen, { plugin: <the provider>, select: id })`), and Back returns; otherwise a task
 isn't a link.
+
+Reminders' tasks (below) are made with `create` too: with a provider at `tasks` 1.3 or later
+(`TASKS_POLICY_API`, `Tasks.policies`) each names its subject as `{ id, policy }`; with an older one
+as a plain id, without a policy, and the drawer's Reminders card says the person settles those
+tasks themselves.
+
+### `obligations` (World uses, API 1.0)
+
+Money provides it; its contract is in Money's `docs/architecture.md`, "The obligations service".
+World sends only the keys of the schedule occurrences it answers, draws or reminds about.
+
+| Method | Params | Answer |
+| --- | --- | --- |
+| `status` | `{ keys }`: at most 200 of Money's occurrence keys, `world:<termId>:<YYYY-MM-DD>` (`OBLIGATIONS_BATCH`) | `{ items: [{ key, status, amount, outstanding, currency, decimals, due, settledOn?, screen, select }] }`; a key Money keeps nothing for is left out |
+
+`Obligations.paid` asks for the keys it has no answer for, or that Money said changed, in calls of
+at most 200, waiting at most `OBLIGATIONS_WAIT_MS` (1.5 s): a slower answer leaves those
+occurrences open for this answer, and the next asks again. Answers are kept until Money says they
+changed (`onServiceChange("obligations")`, by key or `all`), or, without `services.changes`, for
+`OBLIGATIONS_FRESH_MS` (30 s). A change of the service's state drops them. A change from Money
+draws again, tells `subjects` consumers the occurrences' ids and runs the reminders, so a paid
+occurrence's pending reminder isn't made. In the arrangement drawer, with `ui.list-open` and
+`navigate.plugins`, an occurrence of a schedule opens Money's obligation (`open-occurrence`:
+`ctx.navigate(screen, { plugin: <the provider>, select })`), and a done service interval's due
+point the event that completed it.
 
 ### `attributions` (World uses, API 1.0)
 
@@ -702,6 +798,46 @@ card. With `ui.list-open` and `navigate.plugins`, clicking a line opens its entr
 (`open-money-line`: `ctx.navigate(screen, { plugin: <the provider>, select })`); otherwise lines
 are only text. World records nothing.
 
+## Reminders
+
+World coordinates the reminder tasks for everything that comes from an arrangement's terms; Money
+only says whether a payment is made, and OnTrack keeps the tasks. In an arrangement's drawer the
+**Reminders** card lists each commitment schedule and service interval, its last day to cancel
+(when it has one) and its end (when it's ahead); a thing's drawer lists each document that
+expires. Each says "Off" or how it reminds and what's next: "5 days before each due date · next:
+Rent, Feb 2027 → OnTrack #142" (or "task on Jan 27, 2027" before it's made, "asking OnTrack…"
+while pending). Its Remind me… (`remind`) opens the `reminder` dialog: a switch and Days before,
+5 by default before each due date or due point (0: on the day), 14 before the last day to cancel,
+30 before an end or an expiry. Save (`save-reminder`) writes the record; turning off one that was
+never on changes nothing. While OnTrack's `tasks` isn't available the card says why; with an
+OnTrack before 1.3 it says its tasks come without a link.
+
+`ReminderRunner` makes the tasks, one run at a time (a run asked for during one runs again after
+it): at start, every hour (`REMINDER_CHECK_MS`), after a change to a term, an arrangement, an event
+or a document commits, when a reminder is saved, when OnTrack's or Money's service changes and
+when Money signals. For each active reminder it takes the deadlines due from 7 days ago
+(`GRACE_DAYS`: World may have been off) to `days` ahead, on or after `since`, leaving out a service
+due point already done and a schedule occurrence Money says isn't open. A deadline with a task
+kept is skipped, so none is made twice. Otherwise World first keeps a pending entry, then calls
+`create` with:
+
+- `title` "Pay Rent, Jan 2027" when Me is in the debtor role that day, "Check Rent, Jan 2027 is
+  paid" when Me is the creditor, else the occurrence's name; "Car service 2027"; "Cancel Car
+  insurance or let it renew"; "Harbor View lease ends"; "Renew Passport";
+- `subjects`: the occurrence's id, or the arrangement's, or the document's thing's, with (1.3) the
+  policy `{ outcomes: ["succeeded", "failed", "canceled"], cancelWhen: ["archived", "deleted",
+  "ended"], due: { date, daysBefore: 0 }, mirror: true }`, `date` `due` for an occurrence,
+  `cancel-by` or `ends` for an arrangement, `doc-<id>-expires` for an expiry;
+- `due` the deadline, `notes` "From World: …".
+
+It then keeps the task's id and number in place of the pending entry. A refusal drops the entry,
+so the next run tries again, and the card shows OnTrack's words; no answer in time keeps it
+pending. A pending entry found by a later run (World stopped, or OnTrack was slow) is looked for
+among OnTrack's tasks about its subject (`about` with `open: false`) by its title, and kept when
+found, before it's made again; if OnTrack can't say, it waits for the next run. Turning a reminder
+off stops its future tasks and leaves those made: OnTrack settles, cancels or moves them by their
+policies.
+
 ## Agents
 
 The manifest declares `agent.access: "act"`. `declared.ts` is the map agents read and the
@@ -728,7 +864,10 @@ fields the type shows (role fields such as `debtorN`, `rateDebtorN` or `noticeBy
 roles, as positions, `"0"` for either party; amounts as text in the currency's way, "2,000.50" in
 USD or "2.000,50" in EUR, or plain digits; choices by value; Repeats as a `Recurrence`); Edit,
 Change from a date and Delete are item actions. A role
-that shares is set with `shareN`, each pill's value its share ("60%").
+that shares is set with `shareN`, each pill's value its share ("60%"). Reminders are lists
+(`reminders` on Arrangements, `expiry-reminders` on People & things): Remind me… (`remind`, `view`)
+opens the dialog and its Save (`save-reminder`) is the one change. Opening an occurrence in Money
+or Events (`open-occurrence`) is the person's only.
 
 ## Tests
 
@@ -749,8 +888,18 @@ changing from a date for any type, correcting, merging, the segment on a day), h
 kind changes and role removals that terms refuse, and deletes.
 `test/upgrade.test.ts` upgrades the 0.1.0 fixture (kinds, roles, every revision, a failure that
 leaves it as it was), the 0.4.0 fixture (the role flags, Ownership's new revision, a renamed
-kind left alone, its happening an event, a failure) and the schema 3 fixture (events with their ids,
-states and both times of every revision, a failure). `test/currency-copy.test.ts`: `src/currency.ts`
+kind left alone, its happening an event, a failure), the schema 3 fixture (events with their ids,
+states and both times of every revision, a failure) and the schema 4 fixture (records unchanged, a
+reminder added after, a failure that leaves it at 4). `test/coordination.test.ts`: facets of each
+type within the SDK's limits (archived things and document dates, arrangement phases and dates with
+the last day to cancel, events), occurrence ids and Money's keys, `list`'s window and `get` of old,
+unknown and deleted ids, statuses from a fake `obligations` (settled, partly paid with progress,
+expected, voided, unknown), Money absent, not allowed and failing, a rent turning succeeded on
+Money's signal with the occurrence's id signaled, a service interval done by an event recorded
+about it and reopened when it's deleted, the drawer's occurrences opening Money's obligation and
+the event; Remind me for each kind of deadline with its policy and date id, one task per deadline
+across reruns and restarts, a paid occurrence skipped, turning off, a pending task found in
+OnTrack rather than made again, OnTrack refusing and not answering, and an OnTrack before 1.3. `test/currency-copy.test.ts`: `src/currency.ts`
 is the copy Money keeps (its pinned SHA-256). `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
 refusals, callers written before 1.6 (`happening` in `types`, `recordHappening` leaving events out), Make a task and Make a renewal task, a failed and a slow provider, not allowed, absent,
 and an older host; change signals: the ids a thing's, an arrangement's and an event's change
@@ -771,5 +920,5 @@ owns switches, Add term for every type (fields a choice or a switch shows, eithe
 measurements and documents (opening through an injected opener, the sandbox's refusal to open, the
 sample's relative paths), and hosts without `ui.history` or `ui.list-open`. `scripts/verify-package.ts` runs the built
 archive as ToolBelt does, adds a thing through events and checks `world.sqlite` keeps it, then runs
-`migrate.js` on copies of the 0.1.0, 0.4.0 and schema 3 fixtures as ToolBelt's migration request
-does, checking that no happening is left.
+`migrate.js` on copies of the 0.1.0, 0.4.0, schema 3 and schema 4 fixtures as ToolBelt's migration
+request does, checking that no happening is left.
