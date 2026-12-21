@@ -3,7 +3,8 @@
 // arrangement's start and end; a service interval's follow World's events: each event about the
 // arrangement or its subject whose title contains what's due opens the next due point, which the next
 // such event completes. Pure reads of a World: nothing here is kept.
-import { nextOccurrence, occurrences as ruleDates, type Recurrence } from "@toolbelt/sdk";
+import { formatMonth, nextOccurrence, occurrences as ruleDates, type Recurrence } from "@toolbelt/sdk";
+import { realDate } from "./format";
 import { dateWords, type Arrangement, type Event, type Term, type World } from "./model";
 import { shiftDate } from "./terms";
 
@@ -28,11 +29,6 @@ export function parseOccurrenceId(id: string): { term: number; date: string } | 
 	const date = m && `${m[2]}-${m[3]}-${m[4]}`;
 	return m && date && realDate(date) ? { term: Number(m[1]), date } : undefined;
 }
-/** Whether a YYYY-MM-DD date is one the calendar has (not Feb 30). */
-const realDate = (date: string) => {
-	const d = new Date(`${date}T00:00:00Z`);
-	return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === date;
-};
 /** Money's key for a commitment schedule's occurrence (Money's `occurrenceKey`). */
 export const moneyKey = (term: number, date: string) => `world:${term}:${date}`;
 /** The occurrence id for one of Money's keys, or undefined when it isn't one. */
@@ -47,9 +43,8 @@ export function fromMoneyKey(key: string): string | undefined {
  */
 export type Occurrence = { id: string; term: number; type: OccurrenceTerm; arrangement: number; date: string; label: string; termName: string; done?: { event: number; date: string } };
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** "Jan 2027": part of an occurrence's name, the same in every region, as Money names it too. */
-const shortMonth = (date: string) => `${MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
+/** "Jan 2027": part of an occurrence's name, the same in every region (the SDK's `formatMonth`), as Money names it too. */
+export const shortMonth = (date: string) => formatMonth({ year: Number(date.slice(0, 4)), month: Number(date.slice(5, 7)) });
 
 /** A commitment schedule's occurrence as Money names it: "Rent, Jan 2027" (the day for weekly and daily, the name alone for once). */
 export function scheduleLabel(name: string, recurrence: Recurrence | null, date: string): string {

@@ -127,7 +127,8 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 		case "choice":
 			return [[id, { ...base, type: "select", options: f.options, when }]];
 		case "switch":
-			return [[id, { ...base, type: "switch", when }]];
+			// A switch drawn as two segments ("Fixed", "Variable") is a select of their values.
+			return [[id, f.segments ? { ...base, type: "select", options: f.segments, when } : { ...base, type: "switch", when }]];
 		case "recurrence":
 			return [[id, { ...base, type: "recurrence", ...(f.none && { none: f.none }), when }]];
 		case "date":

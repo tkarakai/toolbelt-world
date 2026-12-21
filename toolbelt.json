@@ -46,7 +46,9 @@
       "ui.group-add",
       "preferences",
       "ui.collapsible-cards",
-      "ui.card-segments"
+      "ui.card-segments",
+      "ui.date-styles",
+      "ui.segmented-field"
     ]
   },
   "data": {
@@ -86,17 +88,20 @@
     {
       "id": "things",
       "title": "People & things",
+      "icon": "users",
       "default": true,
       "role": "content"
     },
     {
       "id": "arrangements",
       "title": "Arrangements",
+      "icon": "handshake",
       "role": "content"
     },
     {
       "id": "events",
       "title": "Events",
+      "icon": "history",
       "role": "content"
     },
     {

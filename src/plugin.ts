@@ -8,7 +8,7 @@ import { ARRANGEMENTS, bindIcons, bindLists, EVENTS, ROLE_SLOTS, SETTINGS, SHARE
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { ARRANGEMENT, ARRANGEMENT_KIND, EVENT, ICONS, isHue, isParticipation, KIND, listWords, MAX_ROLES, MEASUREMENT, parseShare, shareWords, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType, type Term } from "./model";
 import { preferences, readNumber, setPreferences } from "./format";
-import { formatFields, formId, parseFields, roleFieldId, termType, TERM_TYPES } from "./terms";
+import { formatFields, formId, parseFields, roleFieldId, switchOn, termType, TERM_TYPES } from "./terms";
 import { sampleFor } from "./sample";
 import { Invalid, Store } from "./store";
 import { Money, type As } from "./money";
@@ -445,7 +445,7 @@ export function world(options: Options = {}): PluginDefinition {
 				if (!f) return false;
 				// Money fields send { minor, currency } and number fields numbers; an agent may write either as text.
 				const kept = value === null || typeof value === "number" || (f.type === "money" && typeof value === "object");
-				const v = f.type === "switch" ? value === true : f.type === "recurrence" ? (value ?? null) : ["money", "number", "decimal"].includes(f.type) && kept ? value : text;
+				const v = f.type === "switch" ? switchOn(f, value) : f.type === "recurrence" ? (value ?? null) : ["money", "number", "decimal"].includes(f.type) && kept ? value : text;
 				// An amount's currency, picked in its field, is the term's.
 				const picked = f.type === "money" && v && typeof v === "object" && "currency" in v ? String(v.currency) : "";
 				const currency = picked && f.currency;

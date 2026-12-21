@@ -12,12 +12,14 @@ import {
 	currencyOf,
 	DEFAULT_PREFERENCES,
 	formatDate,
+	formatMonth,
 	formatMoney,
 	formatNumber,
 	formatQuantity,
+	localToday,
 	parseMoney as readMoney,
 	parseNumber as sdkParseNumber,
-	regionOf,
+	type DateStyle,
 	type Measurement,
 	type Money,
 	type Preferences,
@@ -32,16 +34,39 @@ export function setPreferences(p: Preferences) {
 	current = p;
 }
 
+/**
+ * The day a moment falls on in the person's time zone (`preferences.timeZone`), as `YYYY-MM-DD`:
+ * the SDK's `localToday`. World's "today" is this for its clock's now (`World.today`), so overdue,
+ * upcoming, reminders and a term's period in effect follow the zone the person picked in Settings.
+ */
+export const localDate = (at: number) => localToday(current, at);
+
+/** Whole days from `from` to `to` (`YYYY-MM-DD`). */
+export const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+/** Whether a `YYYY-MM-DD` is a day the calendar has (not Feb 30). */
+export function realDate(date: string): boolean {
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+	const [y, m, d] = date.split("-").map(Number);
+	const at = new Date(Date.UTC(y, m - 1, d));
+	return at.getUTCFullYear() === y && at.getUTCMonth() === m - 1 && at.getUTCDate() === d;
+}
+
 /** A local date (`YYYY-MM-DD`) as the person's region writes it: "Mar 3, 2027", "3 Mar 2027". */
 export const dateWords = (date: string) => formatDate(date, current);
 
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-/** A month as the region writes it ("December 2026"; "2026 December" where the year comes first): a group of events. */
-export function monthWords(date: string): string {
-	const [y, m] = date.split("-").map(Number);
-	const month = MONTHS[m - 1] ?? "";
-	return regionOf(current.region).order === "ymd" ? `${y} ${month}` : `${month} ${y}`;
+/**
+ * How a date near today reads: without its year when it's within half a year of today, so a date
+ * without a year is always the nearest such day (next January's, in December). `weekday` adds the
+ * day of the week, for what's coming up ("Mon, Dec 28"); otherwise "day" ("Dec 28", "28 Dec"). Any
+ * other date keeps its year ("medium").
+ */
+export function nearStyle(date: string, today: string, weekday = false): DateStyle {
+	return Math.abs(daysBetween(today, date)) <= 182 ? (weekday ? "weekday" : "day") : "medium";
 }
+
+/** A month and its year, a group of events: "December 2026". */
+export const monthWords = (date: string) => formatMonth({ year: Number(date.slice(0, 4)), month: Number(date.slice(5, 7)) }, true);
 
 /** A currency World can count in: any ISO 4217 code the SDK's table has, by its code (any case). */
 export const knownCurrency = (code: unknown): string | undefined => {

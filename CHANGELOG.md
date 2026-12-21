@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **Dates read shorter on screen.** A date within half a year of today drops its year ("Dec 28", "28 Dec" in Germany), and what's due shows its weekday ("Due Mon, Jan 4"): payments, tasks, a reminder's next task, documents' expiry, readings, arrangements' Renews and Ends, Money's lines and the Events table (whose months already say the year). Further dates keep their year. What World tells OnTrack and agents, term readings and card headers keep the full date.
+- **"Today" follows the time zone you picked in Settings → Language & Region,** not the Mac's: overdue payments, reminders, a term's period in effect and new events count from it.
+- **Segmented controls** for short choices in a term's dialog: a schedule's amount is Fixed or Variable (it was a Variable amount switch), and days, weeks or months, a rate's Fixed or Variable, APR or Nominal and how it compounds, and a loan's term and repayment are side by side instead of in a dropdown; a role's place in a kind of arrangement is Participant or Subject. Arrow keys move the pick. Older ToolBelts show dropdowns.
+- On a phone, the tables keep what matters: an arrangement's Renews and Ends, an event's Involved and When, a thing's Updated and the kinds' counts move to the row's second line instead of disappearing. The Events table shows When before Involved. In Settings, the kinds' tables keep each kind's name readable and drop Only for roles and Roles first. The People & things, Arrangements and Events tabs have icons, which a phone's tab bar shows.
+- A reminder's next payment names its month as ToolBelt writes it ("next: Rent, Jan 2027"), which agents read with its date.
+- Needs SDK 0.39.0; works with ToolBelt 0.49.0, and uses ToolBelt 0.50.0's date styles and segmented controls when there.
 
 ## 0.5.1 — 2026-12-21
 - **No false "Reopened" on startup.** While Money is still starting, or its answer is on its way, World no longer says a payment is open: its status is left out until Money answers, so OnTrack keeps a reminder task it settled settled instead of reopening and settling it again on every cold start. World tells OnTrack once Money's answer comes, and keeps each answer it knew while Money is away. A past payment reads Checking while World asks, and Not confirmed only when Money really can't be asked; "Money isn't available" no longer flashes while ToolBelt starts.
