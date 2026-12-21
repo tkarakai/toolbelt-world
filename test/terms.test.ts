@@ -176,7 +176,8 @@ test("money is parsed exactly in a currency's minor units and read back in words
 	expect(moneyWords(200_000, "GBP")).toBe("£2,000");
 	expect(moneyWords(200_050, "CHF")).toBe("CHF\u00a02'000.50");
 	expect(moneyWords(123_456_750, "HUF")).toBe("1\u00a0234\u00a0567,50\u00a0Ft");
-	expect(moneyWords(1_200, "JPY")).toBe("¥1,200");
+	// ICU builds differ on the yen sign for ja-JP: "¥" on macOS, full-width "￥" on Linux.
+	expect(moneyWords(1_200, "JPY")).toMatch(/^[¥￥]1,200$/);
 	expect(moneyWords(200_000, "CAD")).toBe("$2,000");
 	expect(moneyWords(200_000, "AUD")).toBe("$2,000");
 	expect(moneyWords(12_345, "KWD")).not.toMatch(/[٠-٩]/);
