@@ -46,7 +46,7 @@
     ]
   },
   "data": {
-    "schema": 4
+    "schema": 5
   },
   "migration": {
     "entry": "migrate.js"
@@ -55,21 +55,26 @@
     "provides": [
       {
         "id": "subjects",
-        "api": "1.6.0",
+        "api": "1.7.0",
         "title": "People, things & arrangements",
-        "description": "The people, things and places in your life, their arrangements (with who holds what share, and terms such as rent or a premium) and what happened, so other plugins can say what something is about, record what happened to them, and plan payments from an arrangement's terms."
+        "description": "The people and things in your life, their arrangements (who holds what share, terms such as rent), each payment or service due and what happened, with their status and dates, so other plugins can say what something is about, record what happened, plan payments and follow their state."
       }
     ],
     "uses": [
       {
         "id": "tasks",
         "api": "1.0",
-        "purpose": "Show the open tasks about your people and things, and make one from World (a renewal, say). World sends the task's name, due date, notes and who it's about."
+        "purpose": "Show the tasks about your people and things, make one from World, and make the reminders you switch on, linked to what each is about. World sends a task's name, due date, notes and what it's about."
       },
       {
         "id": "attributions",
         "api": "1.0",
         "purpose": "Show in each drawer what Money's books say was spent on and earned from it this year, with the latest transactions. World sends Money only the ids of what it shows."
+      },
+      {
+        "id": "obligations",
+        "api": "1.0",
+        "purpose": "Say whether each payment of your arrangements' schedules (rent, premiums) is paid, in the drawer and for reminder tasks. World sends Money only the payments' keys."
       }
     ]
   },

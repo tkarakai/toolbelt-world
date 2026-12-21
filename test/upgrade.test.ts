@@ -1,5 +1,5 @@
 // Upgrading older world.sqlite files, each made by that World's own code: 0.1.0 (schema 1), 0.4.0
-// (schema 2) and unreleased 0.5.0 work (schema 3), to the schema this code reads (4).
+// (schema 2) and unreleased 0.5.0 work (schemas 3 and 4), to the schema this code reads (5).
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,11 +21,11 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const open = () => new World(new Store(file), () => Date.parse("2026-12-19T12:00:00"));
 
 test("schema 1 can't be read until it's upgraded; then it is schema 4", () => {
-	expect(() => new Store(file)).toThrow("world.sqlite has data schema 1; this version reads 4");
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 1; this version reads 5");
 	expect(upgrade(file)).toBe(1);
 	expect(upgrade(file)).toBe(SCHEMA);
 	const w = open();
-	expect(w.store.meta("schema")).toBe("4");
+	expect(w.store.meta("schema")).toBe("5");
 	w.store.close();
 });
 
@@ -116,11 +116,11 @@ const from040 = () => {
 
 test("schema 2 can't be read until it's upgraded; then it is schema 4, its happenings events", () => {
 	from040();
-	expect(() => new Store(file)).toThrow("world.sqlite has data schema 2; this version reads 4");
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 2; this version reads 5");
 	expect(upgrade(file, Date.parse("2026-12-21T08:00:00"))).toBe(2);
 	expect(upgrade(file)).toBe(SCHEMA);
 	const w = open();
-	expect(w.store.meta("schema")).toBe("4");
+	expect(w.store.meta("schema")).toBe("5");
 	expect(w.events().map((e) => [e.id, e.title, e.date, e.involved])).toEqual([[30, "Oil change", "2026-12-01", [21]]]);
 	const db = new Database(file);
 	expect(db.query<{ type: string }, []>("select distinct type from record order by type").all().map((r) => r.type)).toEqual(["arrangement", "arrangement-kind", "document", "event", "kind", "measurement", "thing"]);
@@ -214,7 +214,7 @@ test("schema 3's happenings become events: the same ids, states and both times o
 	const others = db0.query<{ n: number }, []>("select count(*) as n from record where type != 'happening'").get()!.n;
 	db0.close();
 	expect(before).toHaveLength(3);
-	expect(() => new Store(file)).toThrow("world.sqlite has data schema 3; this version reads 4");
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 3; this version reads 5");
 	expect(upgrade(file)).toBe(3);
 	expect(upgrade(file)).toBe(SCHEMA);
 	const db = new Database(file, { readonly: true });
@@ -224,7 +224,7 @@ test("schema 3's happenings become events: the same ids, states and both times o
 	db.close();
 	const w = open();
 	try {
-		expect(w.store.meta("schema")).toBe("4");
+		expect(w.store.meta("schema")).toBe("5");
 		expect(w.events().map((e) => [e.id, e.title, e.involved, e.notes])).toEqual([
 			[33, "Windscreen claim", [21, 27], "Stone chip on the motorway."],
 			[30, "Oil change", [21], ""],
@@ -247,4 +247,53 @@ test("a failed upgrade from schema 3 leaves the database as it was", () => {
 	const db = new Database(file, { readonly: true });
 	expect(db.query<{ n: number }, []>("select count(*) as n from record where type = 'happening'").get()!.n).toBe(2);
 	db.close();
+});
+
+// ── schema 4 → 5: reminders are a new type of record (test/fixtures/world-schema-4.sqlite: made by
+// World main's own code at schema 4, 91c2067: a lease with its rent, a car's service interval with
+// its last service, and Me's passport with an expiry) ──
+
+const fromSchema4 = () => {
+	copyFileSync(join(import.meta.dir, "fixtures", "world-schema-4.sqlite"), file);
+};
+
+test("schema 4 takes reminders as they come: every record and revision stays as it was", () => {
+	fromSchema4();
+	const read = () => {
+		const db = new Database(file, { readonly: true });
+		try {
+			return db.query("select r.id, r.type, r.created, v.rev, v.state, v.valid_from, v.recorded_at from record r join revision v on v.record = r.id order by r.id, v.rev").all();
+		} finally {
+			db.close();
+		}
+	};
+	const before = read();
+	expect(before.length).toBeGreaterThan(20);
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 4; this version reads 5");
+	expect(upgrade(file)).toBe(4);
+	expect(upgrade(file)).toBe(SCHEMA);
+	expect(read()).toEqual(before);
+	const w = open();
+	try {
+		expect(w.store.meta("schema")).toBe("5");
+		expect(w.terms().map((t) => [t.type, t.name])).toEqual([
+			["commitment-schedule", "Rent"],
+			["service-interval", "Car service"],
+		]);
+		// A reminder is kept from now on.
+		const passport = w.documents()[0];
+		expect(passport.title).toBe("Passport");
+		expect(w.store.add("reminder", { target: passport.id, for: "expires", days: 30, active: true, since: "2026-12-20", tasks: [] }, Date.now()).id).toBeGreaterThan(passport.id);
+	} finally {
+		w.store.close();
+	}
+});
+
+test("a failed upgrade from schema 4 leaves the database as it was", () => {
+	fromSchema4();
+	const db0 = new Database(file);
+	db0.run("create trigger refuse before update on meta when new.value = '5' begin select raise(abort, 'refused'); end");
+	db0.close();
+	expect(() => upgrade(file)).toThrow("refused");
+	expect(() => new Store(file)).toThrow("data schema 4");
 });

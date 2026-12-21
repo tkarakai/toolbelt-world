@@ -12,7 +12,13 @@ import { formatFields, formId, parseFields, roleFieldId, termType, TERM_TYPES } 
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_EVENTS, SAMPLE_MEASUREMENTS, SAMPLE_TERMS } from "./sample";
 import { Invalid, Store } from "./store";
 import { Money, type As } from "./money";
-import { changedSubjects, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
+import { changedSubjects, occurrenceStates, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
+import { Obligations, OBLIGATIONS } from "./obligations";
+import { fromMoneyKey, OCCURRENCE_TERMS, occurrencesNow, SCHEDULE, termOccurrences, type Occurrence } from "./occurrences";
+import { DEFAULT_DAYS, REMINDER, REMINDER_CHECK_MS, ReminderRunner, reminderOf, reminders, setReminder, type ReminderFor } from "./reminders";
+import { shiftDate } from "./terms";
+import { renewalDates } from "./facets";
+import { NO_COORDINATION, type CoordinationView, type ReminderDraft } from "./ui";
 import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, eventDraft, eventsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingDraftIn, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type DraftParty, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView, type TermDraft } from "./ui";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
@@ -133,6 +139,54 @@ export function world(options: Options = {}): PluginDefinition {
 	const money = new Money(now, () => live?.invalidate());
 	/** What a screen shows of Money: things as what money was for, arrangements and events as what it was part of. */
 	const moneyView = (ctx: Context, as: As, ids: number[]) => money.current(ctx, as, ids.map(String));
+	/** Whether schedule occurrences are paid (Money's `obligations`), asked when World answers or draws them. */
+	const obligations = new Obligations(now);
+	const paid = (ctx: Context, keys: string[]) => obligations.paid(ctx, keys);
+	/** Makes the tasks reminders are due to make (OnTrack's `tasks`), one run at a time. */
+	const runner = new ReminderRunner({ world: w, paid, now });
+	let reminderTimer: ReturnType<typeof setInterval> | undefined;
+	/** Runs the reminders on a later tick, once a change has committed. */
+	let remindSoon = false;
+	function remindLater() {
+		if (remindSoon || !live) return;
+		remindSoon = true;
+		setTimeout(() => {
+			remindSoon = false;
+			if (live && model) void runner.run(live);
+		}, 0);
+	}
+	/** The occurrences a term's drawer shows: a schedule's two before today and the next; a service interval's last done and its open one. */
+	function shownOccurrences(): Occurrence[] {
+		const world = w();
+		const today = world.today();
+		return world.terms().flatMap((t) => {
+			if (!(OCCURRENCE_TERMS as readonly string[]).includes(t.type)) return [];
+			const all = termOccurrences(world, t, shiftDate(today, -400, "days"), shiftDate(today, 400, "days"), true);
+			const past = all.filter((o) => o.date < today);
+			const next = all.filter((o) => o.date >= today);
+			return t.type === SCHEDULE ? [...past.slice(-2), ...next.slice(0, 1)] : [...all.filter((o) => o.done).slice(-1), ...all.filter((o) => !o.done).slice(0, 1)];
+		});
+	}
+	/** What the drawers show of occurrences and reminders. */
+	async function coordination(ctx: Context, withOccurrences: boolean): Promise<CoordinationView> {
+		const world = w();
+		const t = Tasks.status(ctx);
+		const view: CoordinationView = { ...NO_COORDINATION, reminders: reminders(world), tasks: { available: t.available, ...(!t.available && t.reason && { reason: t.reason }), policies: Tasks.policies(ctx) }, ...(runner.problem && { problem: runner.problem }) };
+		if (!withOccurrences) return view;
+		const list = shownOccurrences();
+		const states = await occurrenceStates(world, list, ctx, ctx.capabilities.has("services") ? paid : undefined);
+		const byTerm = new Map<number, { o: Occurrence; state: ReturnType<typeof states.get> & object }[]>();
+		for (const o of list) byTerm.set(o.term, [...(byTerm.get(o.term) ?? []), { o, state: states.get(o.id)! }]);
+		return { ...view, occurrences: byTerm };
+	}
+	/** Tells `subjects` consumers the occurrences Money's answers changed for (no ids: anything may have). */
+	function occurrencesChanged(keys: string[] | undefined) {
+		if (!live || !answers) return;
+		if (!keys) return live.services.notify("subjects", { ids: occurrencesNow(w()).filter((o) => o.type === SCHEDULE).map((o) => o.id).slice(0, LIMITS.serviceChangeIds) });
+		const ids = [...new Set(keys.flatMap((k) => fromMoneyKey(k) ?? []))];
+		if (ids.length > LIMITS.serviceChangeIds) live.services.notify("subjects");
+		else if (ids.length) live.services.notify("subjects", { ids });
+	}
 
 	// Change signals for `subjects` (capability `services.changes`): after a change commits, World
 	// tells its consumers the ids of the things, arrangements and events it wrote, and of every
@@ -149,8 +203,10 @@ export function world(options: Options = {}): PluginDefinition {
 	/** The subjects written since the last comparison. */
 	const subjectsWritten = new Set<string>();
 	function written(type: string, id: number) {
-		// A measurement isn't in any subject's answer.
-		if (!answers || type === MEASUREMENT) return;
+		// Reminders follow terms, events, arrangements and documents: look again once this commits.
+		if (type !== REMINDER && type !== MEASUREMENT) remindLater();
+		// A measurement and a reminder aren't in any subject's answer.
+		if (!answers || type === MEASUREMENT || type === REMINDER) return;
 		if (type === KIND || type === ARRANGEMENT_KIND) kindsWritten = true;
 		if (type === THING || type === ARRANGEMENT || type === EVENT) subjectsWritten.add(String(id));
 		if (comparing) return;
@@ -358,6 +414,10 @@ export function world(options: Options = {}): PluginDefinition {
 		} else if (d.dialog === "assignment-edit") {
 			if (field === "from" || field === "to" || field === "share") set({ [field]: text });
 			else return false;
+		} else if (d.dialog === "reminder") {
+			if (field === "active") set({ active: value === true });
+			else if (field === "days") set({ days: text });
+			else return false;
 		} else if (d.dialog === "term-new" || d.dialog === "term-edit" || d.dialog === "term-change") {
 			const a = w().arrangement(d.arrangement);
 			if (!a) throw new InvalidInput("That arrangement is no longer here.");
@@ -531,10 +591,43 @@ export function world(options: Options = {}): PluginDefinition {
 		return { dialog, arrangement: a.id, term: t.id, type: t.type, name: t.name, notes: t.notes, at: "", from: dialog === "term-edit" ? seg.from : "", segment: at, raw: formatFields(type, seg.fields, w().termRoles(a)), touched: false };
 	}
 
+	/** The reminder an item of a drawer's Reminders names: a term's occurrences, an arrangement's deadline, a document's expiry. */
+	function reminderTarget(s: string, rowId: unknown, item: unknown): { target: number; kind: ReminderFor; title: string } {
+		const it = typeof item === "string" ? item : "";
+		if (s === surface(THINGS)) {
+			const t = thingOf(rowId);
+			const d = w().documentsOf(t.id).find((x) => `expires:${x.id}` === it);
+			if (!d || !d.expires) throw new InvalidInput("That document has no expiry date now.");
+			return { target: d.id, kind: "expires", title: `Remind me before ${d.title} expires` };
+		}
+		const a = arrangementOf(rowId);
+		if (it.startsWith("term:")) {
+			const t = w().term(Number(it.slice(5)));
+			if (!t || t.arrangement !== a.id || !(OCCURRENCE_TERMS as readonly string[]).includes(t.type)) throw new InvalidInput("That term is no longer here.");
+			return { target: t.id, kind: "occurrences", title: t.type === SCHEDULE ? `Remind me before each ${t.name}` : `Remind me when ${t.name} is due` };
+		}
+		if (it === "cancel-by") {
+			if (!renewalDates(w(), a).cancelBy) throw new InvalidInput("It has no last day to cancel now: give it a Renews date and a renewal term with notice.");
+			return { target: a.id, kind: "cancel-by", title: "Remind me before the last day to cancel" };
+		}
+		if (it === "ends") {
+			if (!a.ends) throw new InvalidInput("It has no end date now.");
+			return { target: a.id, kind: "ends", title: "Remind me before it ends" };
+		}
+		throw new InvalidInput("That reminder is no longer here.");
+	}
+
 	return {
 		declared: ui,
-		services: { subjects: subjectsService(w) },
+		services: { subjects: subjectsService(w, paid) },
 		onServiceState(service, _status, ctx) {
+			// Money came, went or changed: occurrences' statuses may differ now.
+			if (service === OBLIGATIONS) {
+				obligations.stale();
+				occurrencesChanged(undefined);
+				void runner.run(ctx);
+				return ctx.invalidate();
+			}
 			// Money came, went or changed: ask it again when a screen draws.
 			if (service === "attributions") {
 				money.stale();
@@ -544,6 +637,7 @@ export function world(options: Options = {}): PluginDefinition {
 			tasks.stale();
 			ctx.invalidate();
 			pollTasks(ctx);
+			void runner.run(ctx);
 		},
 		// OnTrack says its tasks changed: ask again, and draw again if they differ. World's own
 		// changes (`yours`, a task it made) are checked too: the answer says whether anything differs.
@@ -551,6 +645,14 @@ export function world(options: Options = {}): PluginDefinition {
 			if (service === "tasks") return tasks.check(ctx, true);
 			// Money says what it knows about some subjects changed: ask again for those, and draw again.
 			if (service === "attributions") return money.changed(change.all ? undefined : change.ids);
+			// Money says some occurrences' payments changed: ask again, tell `subjects` consumers, draw again.
+			if (service === OBLIGATIONS) {
+				const keys = change.all ? undefined : change.ids;
+				obligations.changed(keys);
+				occurrencesChanged(keys);
+				ctx.invalidate();
+				void runner.run(ctx);
+			}
 		},
 		onInView(view, ctx) {
 			const was = inView;
@@ -617,11 +719,19 @@ export function world(options: Options = {}): PluginDefinition {
 			}
 			// What consumers of `subjects` see now, to tell them what each change alters.
 			if (ctx.capabilities.has("services.changes")) answers = subjectAnswers(world);
+			// Reminders come due as days pass: look now and every hour while running.
+			if (ctx.capabilities.has("services")) {
+				void runner.run(ctx);
+				reminderTimer = setInterval(() => void runner.run(ctx), REMINDER_CHECK_MS);
+				(reminderTimer as { unref?: () => void }).unref?.();
+			}
 		},
 		prepare: () => ({ ready: true }),
 		stop() {
 			clearInterval(polling);
 			polling = undefined;
+			clearInterval(reminderTimer);
+			reminderTimer = undefined;
 			inView = false;
 			answers = undefined;
 			kindsWritten = false;
@@ -630,8 +740,8 @@ export function world(options: Options = {}): PluginDefinition {
 			model = undefined;
 		},
 		render: {
-			[surface(THINGS)]: async (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), await tasksView(ctx), await moneyView(ctx, "subject", w().things().map((t) => t.id))),
-			[surface(ARRANGEMENTS)]: async (ctx, view) => arrangementsPage(w(), view, ctx, drafts.get(key(surface(ARRANGEMENTS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().arrangements().map((a) => a.id))),
+			[surface(THINGS)]: async (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), await tasksView(ctx), await moneyView(ctx, "subject", w().things().map((t) => t.id)), await coordination(ctx, false)),
+			[surface(ARRANGEMENTS)]: async (ctx, view) => arrangementsPage(w(), view, ctx, drafts.get(key(surface(ARRANGEMENTS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().arrangements().map((a) => a.id)), await coordination(ctx, true)),
 			[surface(EVENTS)]: async (ctx, view) => eventsPage(w(), view, ctx, drafts.get(key(surface(EVENTS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().events().map((h) => h.id))),
 			[surface(SETTINGS)]: (ctx, view) => settingsPage(w(), ctx, drafts.get(key(surface(SETTINGS), view.instance))),
 		},
@@ -692,6 +802,54 @@ export function world(options: Options = {}): PluginDefinition {
 				}
 				case "save-task":
 					return saveTask(k, ctx);
+				case "remind": {
+					const { target, kind, title } = reminderTarget(s, payload?.rowId, payload?.item);
+					const r = reminderOf(w(), target, kind);
+					drafts.set(k, { dialog: "reminder", target, for: kind, title, active: r ? r.active : true, days: String(r?.days ?? DEFAULT_DAYS[kind]) } satisfies ReminderDraft);
+					ctx.invalidate();
+					return;
+				}
+				case "save-reminder": {
+					const d = drafts.get(k);
+					if (d?.dialog !== "reminder") return false;
+					try {
+						const days = d.days.trim() === "" ? DEFAULT_DAYS[d.for] : /^\d+$/.test(d.days.trim()) ? Number(d.days.trim()) : NaN;
+						if (!d.active && !reminderOf(w(), d.target, d.for)) {
+							drafts.delete(k);
+							ctx.invalidate();
+							return { unchanged: true };
+						}
+						guard(() => setReminder(w(), d.target, d.for, d.active, Number.isNaN(days) ? -1 : days));
+					} catch (e) {
+						if (e instanceof InvalidInput && drafts.get(k) === d) {
+							drafts.set(k, { ...d, error: e.message });
+							ctx.invalidate();
+						}
+						throw e;
+					}
+					drafts.delete(k);
+					ctx.toast(d.active ? `Reminder on: ${d.title}` : `Reminder off: ${d.title}`, "success");
+					ctx.invalidate();
+					void runner.run(ctx);
+					return;
+				}
+				case "open-occurrence": {
+					// A schedule's opens its monetary obligation in Money; a service interval's the event that completed it.
+					const item = typeof payload?.item === "string" ? payload.item : "";
+					const o = occurrencesNow(w()).find((x) => x.id === item) ?? shownOccurrences().find((x) => x.id === item);
+					if (!o) throw new InvalidInput("That occurrence is no longer due.");
+					if (o.type !== SCHEDULE) {
+						if (!o.done) throw new InvalidInput(`${o.label} isn't done yet: log an event when it is.`);
+						ctx.navigate(EVENTS, { select: String(o.done.event) });
+						return;
+					}
+					const view = obligations.known(ctx);
+					const p = view.available ? view.paid.get(`world:${o.term}:${o.date}`) : undefined;
+					const st = ctx.services.state(OBLIGATIONS);
+					if (!p || st.state !== "available") throw new InvalidInput(`Money can't show ${o.label} from here${view.available ? "" : `: ${view.reason}`}.`);
+					ctx.navigate(p.screen, { plugin: st.provider.id, select: p.select });
+					return;
+				}
 				case "dialog-close":
 					drafts.delete(k);
 					ctx.invalidate();

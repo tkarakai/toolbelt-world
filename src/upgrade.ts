@@ -9,8 +9,9 @@
 // World seeded it, gets a revision turning both on for its Owner role, as a new World has them.
 // Terms are a new type of record: there are none to upgrade. Schema 3 → 4: the records schemas 1–3
 // called happenings are events (`type` "event"); their revisions keep their states, which have
-// the same fields. Every revision is rewritten into the new shape: what was true and when stays as
-// it was.
+// the same fields. Schema 4 → 5: reminders ("Remind me when…") are a new type of record, kept from
+// then on; nothing older changes. Every revision is rewritten into the new shape: what was true and
+// when stays as it was.
 import { Database } from "bun:sqlite";
 import { ARRANGEMENT, ARRANGEMENT_KIND, DEFAULT_ARRANGEMENT_KINDS, EVENT, DEFAULT_KINDS, KIND, localDate, THING, type ArrangementState, type KindState, type RoleTemplate } from "./model";
 import { SCHEMA, stable } from "./store";
@@ -45,11 +46,12 @@ export function upgrade(file: string, now = Date.now()): number {
 	try {
 		const schema = Number(db.query<{ value: string }, []>("select value from meta where key = 'schema'").get()?.value ?? SCHEMA);
 		if (schema === SCHEMA) return schema;
-		if (schema !== 1 && schema !== 2 && schema !== 3) throw new Error(`world.sqlite has data schema ${schema}; this version upgrades 1, 2 and 3 to ${SCHEMA}`);
+		if (![1, 2, 3, 4].includes(schema)) throw new Error(`world.sqlite has data schema ${schema}; this version upgrades 1, 2, 3 and 4 to ${SCHEMA}`);
 		db.transaction(() => {
 			if (schema === 1) upgrade1to2(db, now);
 			if (schema <= 2) upgrade2to3(db, now);
-			upgrade3to4(db);
+			if (schema <= 3) upgrade3to4(db);
+			upgrade4to5(db);
 		})();
 		return schema;
 	} finally {
@@ -150,5 +152,11 @@ function upgrade2to3(db: Database, now: number) {
 function upgrade3to4(db: Database) {
 	// Happenings are events: the same records, ids and revisions, under their new type.
 	db.run("update record set type = ? where type = ?", [EVENT, OLD_EVENT]);
+	db.run("update meta set value = '4' where key = 'schema'");
+}
+
+function upgrade4to5(db: Database) {
+	// Reminders are records of a new type (`reminder`): a schema 4 database has none, and nothing else changes.
+	if (db.query<{ n: number }, []>("select count(*) as n from record where type = 'reminder'").get()!.n) throw new Error("world.sqlite at data schema 4 already has reminders");
 	db.run("update meta set value = ? where key = 'schema'", [String(SCHEMA)]);
 }

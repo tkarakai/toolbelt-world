@@ -80,8 +80,17 @@ changes it.
   renewal task, due then. With ToolBelt 0.47 and an OnTrack that says when its tasks change, a
   change in OnTrack shows in World at once, and a change in World shows in OnTrack at once;
   otherwise a change in OnTrack shows when you open World, and within 30 seconds while it's open. World keeps no
-  tasks and reminds of nothing itself: OnTrack does. OnTrack, allowed to use World's people and
+  tasks itself: OnTrack does. OnTrack, allowed to use World's people and
   things, can say what a task is about and record what happened.
+- **Remind me**: switch a reminder on once for a commitment schedule (a few days before each
+  payment), a service interval (when it's due), an arrangement's last day to cancel or its end,
+  or a document's expiry, and World makes one task in OnTrack for each, shortly before it's
+  needed, never twice. The drawer shows it ("5 days before each due date · next: Rent, Feb 2027 →
+  OnTrack #142") and turns it off; tasks already made stay. With OnTrack's tasks 1.3, each task is
+  linked to what it's about, so OnTrack settles it when the rent is paid or the service logged.
+- **Is it paid?**: an arrangement's Terms show each payment's and service's state ("Rent, Dec
+  2026: Settled · Jan 2027: Due in 13 days"), from Money for payments and from your events for
+  services; a payment opens in Money.
 - **Money's totals**: with Money installed and World allowed to use its attributions (Settings →
   Plugins → Services), the drawers of things, arrangements and events show what Money's books
   say was spent on and earned from them this year ("Spent 1.240 € · earned 0 € this year", in that currency's own way) and the
@@ -99,7 +108,7 @@ happened. Declare it in `toolbelt.json` and call it through
 ToolBelt:
 
 ```json
-"services": { "uses": [{ "id": "subjects", "api": "1.6", "purpose": "Say which of your people, things and arrangements a task is about." }] }
+"services": { "uses": [{ "id": "subjects", "api": "1.7", "purpose": "Say which of your people, things and arrangements a task is about." }] }
 ```
 
 ```ts
@@ -131,11 +140,22 @@ answers with, including ones a change reached indirectly and ones deleted), or `
 a change to a kind or a kind of arrangement, or when more than 100 changed. Ask again with `get` or
 `list`. An event you record with `recordEvent` comes back as `yours`.
 
+Since API 1.7, every subject has record facets (`facets`: existence, phase, dates, status,
+progress, summary; the SDK's `RecordFacets`), and `subjects` answers **occurrences**: each due
+point of a commitment schedule or service interval (`o<termId>-<YYYYMMDD>`, which is Money's key
+`world:<termId>:<YYYY-MM-DD>`), with its status from Money or World's events:
+
+```ts
+const { subjects } = await ctx.services.call("subjects", "list", { types: ["occurrence"] });
+// [{ id: "o12-20270101", name: "Rent, Jan 2027", facets: { status: { state: "open" }, dates: [{ id: "due", … }], … } }, …]
+```
+
 World uses `tasks` (API 1.0), which OnTrack provides; when a task says the screen that shows it
 (`screen`, `tasks` 1.1), World's drawers open it there, and from `tasks` 1.2, which says when its
-tasks change, World stops asking on a timer. It also uses Money's `attributions` (API 1.0) for
-the Money card. The methods, their limits and answers of
-all three are in [docs/architecture.md](docs/architecture.md#services). Check `ctx.services.state` and
+tasks change, World stops asking on a timer. From `tasks` 1.3 it gives each reminder task a link
+policy. It also uses Money's `attributions` (API 1.0) for
+the Money card and Money's `obligations` (API 1.0) for whether each payment is made. The methods,
+their limits and answers of all four are in [docs/architecture.md](docs/architecture.md#services). Check `ctx.services.state` and
 keep a fallback: the person decides whether a provider is there.
 
 ## Development

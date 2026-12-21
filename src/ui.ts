@@ -11,6 +11,10 @@ import type { Task } from "./services";
 import { dateWords, fileName, ICONS, listWords, MAX_ROLES, measured, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Thing, World } from "./model";
 import { numberWords } from "./amounts";
 import { formId, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, TERM_FACT_CHOICES, termType, type RawFields } from "./terms";
+import { renewalDates, type OccurrenceState } from "./facets";
+import { OCCURRENCE_TERMS, SERVICE, type Occurrence } from "./occurrences";
+import { nextDeadline, reminderWords, type Reminder, type ReminderFor } from "./reminders";
+import { shiftDate } from "./terms";
 
 /** A New dialog's draft, per instance, until Save or Cancel. */
 export type ThingDraft = { dialog: "thing-new"; name: string; kind: string; notes: string; error?: string };
@@ -43,7 +47,120 @@ export type RoleDraft = { key: string; id?: number; name: string; participation:
 export type ArrangementKindDraft = { dialog: "arrangement-kind"; id?: number; name: string; verb: string; color: Hue; icon: string; roles: RoleDraft[]; error?: string };
 /** Deleting a kind (or kind of arrangement) something is of: where those go. */
 export type MoveDraft = { dialog: "kind-delete" | "arrangement-kind-delete"; id: number; to: string; error?: string };
-export type Draft = ThingDraft | ArrangementDraft | EventDraft | MeasurementDraft | DocumentDraft | TaskDraft | KindChangeDraft | AssignmentDraft | TermDraft | KindDraft | ArrangementKindDraft | MoveDraft;
+/** Remind me's draft: the reminder's target and kind, on or off, and its days before as typed. */
+export type ReminderDraft = { dialog: "reminder"; target: number; for: ReminderFor; title: string; active: boolean; days: string; error?: string };
+export type Draft = ThingDraft | ArrangementDraft | EventDraft | MeasurementDraft | DocumentDraft | TaskDraft | KindChangeDraft | AssignmentDraft | TermDraft | KindDraft | ArrangementKindDraft | MoveDraft | ReminderDraft;
+
+/**
+ * What the drawers show of occurrences and reminders: each term's recent and next occurrences with
+ * their state, the reminders kept, whether OnTrack's tasks can be used (and take link policies), and
+ * what the last reminder run couldn't do.
+ */
+export type CoordinationView = {
+	occurrences: Map<number, { o: Occurrence; state: OccurrenceState }[]>;
+	reminders: Reminder[];
+	tasks: { available: boolean; reason?: string; policies: boolean };
+	problem?: string;
+};
+export const NO_COORDINATION: CoordinationView = { occurrences: new Map(), reminders: [], tasks: { available: false, policies: false } };
+
+/** An occurrence's state in a few words: "Settled · Paid on Dec 5, 2026", "Due in 5 days", "Overdue since Dec 1, 2026 · $500 of $2,000 paid". */
+export function occurrenceWords(o: Occurrence, s: OccurrenceState): string {
+	const state = s.status.state;
+	if (state === "succeeded") return `${o.type === SERVICE ? "Done" : "Settled"}${s.facets.summary ? ` · ${s.facets.summary}` : ""}`;
+	if (state === "canceled") return `Canceled${s.status.reason ? ` · ${s.status.reason}` : ""}`;
+	if (state === "failed") return `Failed${s.status.reason ? ` · ${s.status.reason}` : ""}`;
+	return s.facets.summary ?? "Open";
+}
+const occurrenceIcon = (s: OccurrenceState, today: string, date: string) =>
+	s.status.state === "succeeded" ? "circle-check" : s.status.state === "canceled" ? "circle-slash" : s.status.state === "failed" ? "circle-x" : date < today ? "circle-alert" : "circle-dashed";
+
+/** One reminder's line: off, or how long before, then the next deadline and its task ("next: Rent, Feb 2027 → OnTrack #142"). */
+function reminderLine(w: World, r: Reminder | undefined, service: boolean): string {
+	if (!r || !r.active) return "Off";
+	const next = nextDeadline(w, r);
+	const when = reminderWords(r, service);
+	if (!next) return when;
+	const { deadline, task } = next;
+	const then = task?.number ? ` → OnTrack #${task.number}` : task?.pending ? " → asking OnTrack…" : `, task on ${dateWords(shiftDate(deadline.due, -r.days, "days") < w.today() ? w.today() : shiftDate(deadline.due, -r.days, "days"))}`;
+	return `${when} · next: ${deadline.label}${then}`;
+}
+
+/** What the Reminders card says about OnTrack: nothing when its tasks take link policies. */
+function reminderNotes(c: CoordinationView): Node[] {
+	const notes: Node[] = [];
+	if (!c.tasks.available) notes.push({ type: "text", text: c.tasks.reason ?? "Reminders become tasks in OnTrack: with OnTrack's tasks allowed, World makes each one when it's due.", tone: "muted" });
+	else if (!c.tasks.policies) notes.push({ type: "text", text: "This OnTrack makes reminder tasks without a link to what they're about: settle them yourself. OnTrack with tasks 1.3 settles, cancels and moves them as World says.", tone: "muted" });
+	if (c.problem) notes.push({ type: "text", text: c.problem, tone: "danger" });
+	return notes;
+}
+
+/** An arrangement's reminders: one per schedule or interval term, its last day to cancel and its end. */
+function remindersCard(w: World, a: Arrangement, c: CoordinationView): Node[] {
+	const mine = (target: number, kind: ReminderFor) => c.reminders.find((r) => r.target === target && r.for === kind);
+	const items = [
+		...w
+			.termsOf(a.id)
+			.filter((t) => (OCCURRENCE_TERMS as readonly string[]).includes(t.type))
+			.map((t) => ({ id: `term:${t.id}`, title: t.name, subtitle: reminderLine(w, mine(t.id, "occurrences"), t.type === SERVICE), on: !!mine(t.id, "occurrences")?.active })),
+		...(() => {
+			const { cancelBy } = renewalDates(w, a);
+			return cancelBy ? [{ id: "cancel-by", title: `Last day to cancel (${dateWords(cancelBy)})`, subtitle: reminderLine(w, mine(a.id, "cancel-by"), false), on: !!mine(a.id, "cancel-by")?.active }] : [];
+		})(),
+		...(a.ends && a.ends >= w.today() ? [{ id: "ends", title: `Ends (${dateWords(a.ends)})`, subtitle: reminderLine(w, mine(a.id, "ends"), false), on: !!mine(a.id, "ends")?.active }] : []),
+	];
+	if (!items.length) return [];
+	return [
+		{
+			type: "card",
+			id: "reminders",
+			title: "Reminders",
+			children: [...reminderNotes(c), { type: "list", id: "reminders", of: "reminders", items: items.map(({ on, ...i }) => ({ ...i, icon: on ? "bell-ring" : "bell-off", actions: ui.itemActions("reminders") })) }],
+		},
+	];
+}
+
+/** A thing's expiry reminders: one per document with an expiry date. */
+function expiryRemindersCard(w: World, t: Thing, c: CoordinationView): Node[] {
+	const docs = w.documentsOf(t.id).filter((d) => d.expires && d.expires >= w.today());
+	if (!docs.length) return [];
+	return [
+		{
+			type: "card",
+			id: "expiry-reminders",
+			title: "Reminders",
+			children: [
+				...reminderNotes(c),
+				{
+					type: "list",
+					id: "expiry-reminders",
+					of: "expiry-reminders",
+					items: docs.map((d) => {
+						const r = c.reminders.find((x) => x.target === d.id && x.for === "expires");
+						return { id: `expires:${d.id}`, title: `${d.title} expires (${dateWords(d.expires)})`, subtitle: reminderLine(w, r, false), icon: r?.active ? "bell-ring" : "bell-off", actions: ui.itemActions("expiry-reminders") };
+					}),
+				},
+			],
+		},
+	];
+}
+
+/** Remind me: on or off, and how many days before. */
+export function reminderDialog(d: ReminderDraft) {
+	return ui.dialog("reminder", {
+		values: { title: d.title },
+		facts: { ...(d.active && { active: true }) },
+		submit: { label: "Save" },
+		children: [
+			...errorText(d.error),
+			ui.form("reminder-draft", {
+				facts: { ...(d.active && { active: true }) },
+				values: { active: d.active, days: d.days },
+				fields: { days: { placeholder: "5", description: d.for === "occurrences" ? "0 makes the task on the day it's due." : "0 makes the task on the day itself." } },
+			}),
+		],
+	});
+}
 
 /** What a screen knows of OnTrack's tasks: whether they can be used, why not, and the last answer. */
 export type TasksView = { available: boolean; reason?: string; answer?: { tasks: Task[] } | { error: string } };
@@ -311,7 +428,7 @@ function moneyCard(view: MoneyView, as: As, id: number, ctx: Context): Node[] {
 	return [{ type: "card", title: "Money", children }];
 }
 
-function thingRow(w: World, t: Thing, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView): Row {
+function thingRow(w: World, t: Thing, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView, c: CoordinationView = NO_COORDINATION): Row {
 	const labels = subjects.thing;
 	const kind = w.kindOf(t);
 	const self = w.isSelf(t);
@@ -336,6 +453,7 @@ function thingRow(w: World, t: Thing, subjects: SubjectLabels, ctx: Context, tas
 			...moneyCard(money, "subject", t.id, ctx),
 			...arrangementsCard(w, t, labels, ctx),
 			documentsCard(w, t),
+			...expiryRemindersCard(w, t, c),
 			measurementsCard(w, t),
 			happenedCard(w, t.id, subjects, ctx),
 			...history(ctx, t.id, t.created),
@@ -356,7 +474,7 @@ function thingDialog(d: ThingDraft) {
 	});
 }
 
-export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS, money: MoneyView = NO_MONEY): Node {
+export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS, money: MoneyView = NO_MONEY, c: CoordinationView = NO_COORDINATION): Node {
 	const all = w.things();
 	const self = w.selfId();
 	const kinds = w.kinds();
@@ -386,7 +504,7 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 				actions: ui.rowActions("things"),
 				// A + on each kind's header: New with that kind (`new-thing-in`).
 				...(ctx.capabilities.has("ui.group-add") && { groupAdd: ui.action("new-thing-in") }),
-				rows: shown.map((t) => thingRow(w, t, subjects, ctx, tasks, money)),
+				rows: shown.map((t) => thingRow(w, t, subjects, ctx, tasks, money, c)),
 				empty: filtered ? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" } : { title: "Nothing archived", icon: "archive" },
 			},
 		],
@@ -395,6 +513,7 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 		...(draft?.dialog === "measurement-new" && { dialog: measurementDialog(draft) }),
 		...((draft?.dialog === "document-new" || draft?.dialog === "document-edit") && { dialog: documentDialog(draft) }),
 		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
+		...(draft?.dialog === "reminder" && { dialog: reminderDialog(draft) }),
 		...catalogs(w, ctx, subjects),
 	};
 }
@@ -462,8 +581,11 @@ const partiesNow = (w: World, a: Arrangement, role: { id: number }): DraftParty[
 	w.inRole(a, role.id).map((thing) => ({ thing, share: a.assignments.find((s) => s.role === role.id && s.thing === thing && w.current(s))?.share ?? null }));
 
 /** An arrangement's terms: each in words, with Add term, and each item's Edit, Change from a date and Delete. */
-function termsCard(w: World, a: Arrangement): Node {
+function termsCard(w: World, a: Arrangement, c: CoordinationView = NO_COORDINATION, ctx?: Context): Node {
 	const terms = w.termsOf(a.id);
+	const today = w.today();
+	// Each schedule's and interval's recent and next occurrences, with whether they're paid or done; one opens in Money, or its event.
+	const occurrences = terms.flatMap((t) => c.occurrences.get(t.id) ?? []);
 	return {
 		type: "card",
 		id: "terms",
@@ -479,6 +601,16 @@ function termsCard(w: World, a: Arrangement): Node {
 						const next = w.termNext(t);
 						return { type: "text", text: next ? `${w.termWords(t)}. ${next}` : w.termWords(t), tone: "muted" };
 					}),
+					...(occurrences.length
+						? [
+								{
+									type: "list" as const,
+									id: "occurrences",
+									items: occurrences.map(({ o, state }) => ({ id: o.id, title: o.label, subtitle: occurrenceWords(o, state), icon: occurrenceIcon(state, today, o.date), ...(state.facets.progress?.text && state.facets.progress.value > 0 && state.status.state === "open" && { meta: state.facets.progress.text }) })),
+									...(ctx?.capabilities.has("ui.list-open") && ctx.capabilities.has("navigate.plugins") && { open: ui.action("open-occurrence") }),
+								},
+							]
+						: []),
 				],
 	};
 }
@@ -486,7 +618,7 @@ function termsCard(w: World, a: Arrangement): Node {
 
 /** An assignment's role and dates in a line: "Insurer · from Mar 1, 2026", or the role alone. */
 
-function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView): Row {
+function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView, c: CoordinationView = NO_COORDINATION): Row {
 	const labels = subjects.thing;
 	const arrangementLabels = subjects.arrangement;
 	const kind = w.arrangementKindOf(a);
@@ -534,7 +666,8 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 				},
 			}),
 			...tasksCard(tasks, [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task.", ctx),
-			termsCard(w, a),
+			termsCard(w, a, c, ctx),
+			...remindersCard(w, a, c),
 			...moneyCard(money, "context", a.id, ctx),
 			// The role fields say who is in it now; this says since when, and who was before.
 			...(assignments.length
@@ -738,7 +871,7 @@ const arrangementMatches = (w: World, a: Arrangement, labels: Map<number, string
 	return words(search).every((x) => text.includes(x));
 };
 
-export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS, money: MoneyView = NO_MONEY): Node {
+export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS, money: MoneyView = NO_MONEY, c: CoordinationView = NO_COORDINATION): Node {
 	const subjects = w.subjectLabels();
 	const labels = subjects.thing;
 	const all = w.arrangements();
@@ -770,7 +903,7 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 				actions: ui.rowActions("arrangements"),
 				// A + on each kind's header: New arrangement of that kind (`new-arrangement-in`).
 				...(ctx.capabilities.has("ui.group-add") && { groupAdd: ui.action("new-arrangement-in") }),
-				rows: shown.map((a) => arrangementRow(w, a, subjects, ctx, tasks, money)),
+				rows: shown.map((a) => arrangementRow(w, a, subjects, ctx, tasks, money, c)),
 				empty: filtered
 					? { title: "Nothing matches", description: "Try other words, or clear the filter.", icon: "search" }
 					: { title: "No arrangements yet", description: "Who insures, owns, employs or cares for what: your car insurance, your doctor, your lease.", icon: "link" },
@@ -782,6 +915,7 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 		...((draft?.dialog === "term-new" || draft?.dialog === "term-edit" || draft?.dialog === "term-change") && { dialog: termDialog(w, draft) }),
 		...(draft?.dialog === "event-new" && { dialog: eventDialog(draft, subjects, ctx) }),
 		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
+		...(draft?.dialog === "reminder" && { dialog: reminderDialog(draft) }),
 		...catalogs(w, ctx, subjects),
 	};
 }
