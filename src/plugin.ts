@@ -10,6 +10,7 @@ import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, ICONS, isHue, isParticipation
 import { DEFAULT_CURRENCY, formatFields, parseFields, roleFieldId, termType, TERM_TYPES } from "./terms";
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS, SAMPLE_TERMS } from "./sample";
 import { Invalid, Store } from "./store";
+import { Money, type As } from "./money";
 import { changedSubjects, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
 import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingDraftIn, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type DraftParty, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView, type TermDraft } from "./ui";
 
@@ -113,6 +114,10 @@ export function world(options: Options = {}): PluginDefinition {
 	/** The context of the running plugin, to draw its screens again when OnTrack's tasks come. */
 	let live: Context | undefined;
 	const tasks = new Tasks(now, () => live?.invalidate());
+	/** What Money's books say about World's subjects (`attributions`), asked when a screen draws. */
+	const money = new Money(now, () => live?.invalidate());
+	/** What a screen shows of Money: things as what money was for, arrangements and happenings as what it was part of. */
+	const moneyView = (ctx: Context, as: As, ids: number[]) => money.current(ctx, as, ids.map(String));
 
 	// Change signals for `subjects` (capability `services.changes`): after a change commits, World
 	// tells its consumers the ids of the things, arrangements and happenings it wrote, and of every
@@ -511,6 +516,11 @@ export function world(options: Options = {}): PluginDefinition {
 		declared: ui,
 		services: { subjects: subjectsService(w) },
 		onServiceState(service, _status, ctx) {
+			// Money came, went or changed: ask it again when a screen draws.
+			if (service === "attributions") {
+				money.stale();
+				return ctx.invalidate();
+			}
 			if (service !== "tasks") return;
 			tasks.stale();
 			ctx.invalidate();
@@ -518,13 +528,17 @@ export function world(options: Options = {}): PluginDefinition {
 		},
 		// OnTrack says its tasks changed: ask again, and draw again if they differ. World's own
 		// changes (`yours`, a task it made) are checked too: the answer says whether anything differs.
-		onServiceChange(service, _change, ctx) {
+		onServiceChange(service, change, ctx) {
 			if (service === "tasks") return tasks.check(ctx, true);
+			// Money says what it knows about some subjects changed: ask again for those, and draw again.
+			if (service === "attributions") return money.changed(change.all ? undefined : change.ids);
 		},
 		onInView(view, ctx) {
 			const was = inView;
 			inView = view?.plugin === "world";
 			if (inView && !was) void tasks.check(ctx);
+			// Without Money's change signals, coming back into view asks it again.
+			if (inView && !was && !ctx.capabilities.has("services.changes")) money.changed(undefined);
 			pollTasks(ctx);
 		},
 		views: {
@@ -594,9 +608,9 @@ export function world(options: Options = {}): PluginDefinition {
 			model = undefined;
 		},
 		render: {
-			[surface(THINGS)]: async (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), await tasksView(ctx)),
-			[surface(ARRANGEMENTS)]: async (ctx, view) => arrangementsPage(w(), view, ctx, drafts.get(key(surface(ARRANGEMENTS), view.instance)), await tasksView(ctx)),
-			[surface(HAPPENINGS)]: async (ctx, view) => happeningsPage(w(), view, ctx, drafts.get(key(surface(HAPPENINGS), view.instance)), await tasksView(ctx)),
+			[surface(THINGS)]: async (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), await tasksView(ctx), await moneyView(ctx, "subject", w().things().map((t) => t.id))),
+			[surface(ARRANGEMENTS)]: async (ctx, view) => arrangementsPage(w(), view, ctx, drafts.get(key(surface(ARRANGEMENTS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().arrangements().map((a) => a.id))),
+			[surface(HAPPENINGS)]: async (ctx, view) => happeningsPage(w(), view, ctx, drafts.get(key(surface(HAPPENINGS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().happenings().map((h) => h.id))),
 			[surface(SETTINGS)]: (ctx, view) => settingsPage(w(), ctx, drafts.get(key(surface(SETTINGS), view.instance))),
 		},
 		onClose(s, _ctx, { instance }) {
@@ -990,6 +1004,15 @@ export function world(options: Options = {}): PluginDefinition {
 					const s = ctx.services.state("tasks");
 					if (!task?.screen || s.state !== "available") throw new InvalidInput("OnTrack can't show that task from here: update it, or open it in OnTrack.");
 					ctx.navigate(task.screen, { plugin: s.provider.id, select: task.id });
+					return;
+				}
+				case "open-money-line": {
+					// Where Money shows the line's entry; the provider is whoever serves `attributions` now.
+					const [as, index] = typeof payload?.item === "string" ? payload.item.split(":") : [];
+					const line = (as === "subject" || as === "context") && typeof payload?.rowId === "string" ? money.line(as, payload.rowId, Number(index)) : undefined;
+					const s = ctx.services.state("attributions");
+					if (!line || s.state !== "available") throw new InvalidInput("Money can't show that from here: open it in Money.");
+					ctx.navigate(line.screen, { plugin: s.provider.id, select: line.select });
 					return;
 				}
 				case "open-linked":

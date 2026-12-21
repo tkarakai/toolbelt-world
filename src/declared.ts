@@ -263,6 +263,7 @@ export const ui = declarePlugin({
 		"open-happening": { effect: "view", agent: false, label: "Open", on: ["details:things", "details:arrangements"], icon: "arrow-up-right" },
 		"open-involved": { effect: "view", agent: false, label: "Open", on: "details:happenings", icon: "arrow-up-right" },
 		"open-task": { effect: "view", agent: false, label: "Open in OnTrack", on: ["details:things", "details:arrangements", "details:happenings"], icon: "arrow-up-right" },
+		"open-money-line": { effect: "view", agent: false, label: "Open in Money", on: ["details:things", "details:arrangements", "details:happenings"], icon: "arrow-up-right" },
 		// ── Settings ──
 		"new-kind": { effect: "view", label: "New kind", on: `page:${SETTINGS}`, opens: "kind", icon: "plus", primary: true, describe: "Adds a kind of person, thing or place. It opens the kind's dialog, whose Save adds it." },
 		"edit-kind": { effect: "view", label: "Edit", on: "rows:kinds", opens: "kind", icon: "pencil", key: "e", inline: true, describe: "Changes a kind: its name, group, color and icon." },

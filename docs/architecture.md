@@ -17,6 +17,7 @@ data, on one Mac: there are no accounts and no sharing.
 | `src/upgrade.ts` | Upgrades an older `world.sqlite` to the schema the code reads. |
 | `src/migrate.ts` | The manifest's migration entry (`migrate.js`): runs `upgrade.ts` on ToolBelt's staged data. |
 | `src/services.ts` | The `subjects` service World provides, and its use of OnTrack's `tasks`. |
+| `src/money.ts` | Its use of Money's `attributions`: this year's answers per subject, kept until Money says they changed. |
 | `src/sample.ts` | The fictional data a sandboxed profile starts with. |
 
 ## Data
@@ -518,6 +519,36 @@ from a provider whose tasks say their `screen`, clicking a task opens it there (
 `ctx.navigate(screen, { plugin: <the provider>, select: id })`), and Back returns; otherwise a task
 isn't a link.
 
+### `attributions` (World uses, API 1.0)
+
+Money provides it; its contract is in Money's `docs/architecture.md`, "The attributions service".
+World sends only the ids of the subjects it shows and keeps nothing of Money's beyond the answers
+in memory.
+
+| Method | Params | Answer |
+| --- | --- | --- |
+| `about` | `{ ids, as, from, to, lines }`: at most 100 of World's ids (`ATTRIBUTIONS_BATCH`); `as` `subject` for things (what money was for), `context` for arrangements and happenings (what it was part of); this year (`from` Jan 1, `to` Dec 31); `lines` 3 | `{ items: [{ id, currency, decimals, spent, earned, portions, lines: [{ entry, date, amount, counterparty, account, chart, screen, select }] }] }`, amounts in minor units, a line's `amount` money in (+) or out (−) |
+
+When People & things, Arrangements or Happenings draw, World asks `about` (`Money.current`) for
+that screen's things, or arrangements, or happenings it has no answer for, in calls of at most 100
+ids, waiting at most `MONEY_WAIT_MS` (1.5 s); a slower answer draws the screen again when it
+comes. Answers are kept by `as` and id for the year: when Money says some changed
+(`onServiceChange("attributions")`, capability `services.changes`), World marks those ids (all of
+them for `all`, including ones being asked) and draws again, and the render asks for them alone,
+showing the old answer until the new one comes. Without `services.changes`, answers are fresh for
+`MONEY_FRESH_MS` (30 s) and a screen coming into view asks again. A change of the service's state
+(`onServiceState`) or a new year drops them. A failed call says why in the card and is asked again
+at the next render.
+
+While `attributions` is available, a thing's, an arrangement's (after Terms) and a happening's
+drawers show **Money**: "Spent €1,240 · earned €0 this year" (whole amounts without cents), then the
+latest lines (counterparty, or the ledger account without one; the account and date; the signed
+amount), or "Nothing in Money for it this year." ("… as part of it …" for a context). While World
+isn't allowed yet, the card says ToolBelt's reason; without Money, or on older hosts, there is no
+card. With `ui.list-open` and `navigate.plugins`, clicking a line opens its entry in Money
+(`open-money-line`: `ctx.navigate(screen, { plugin: <the provider>, select })`); otherwise lines
+are only text. World records nothing.
+
 ## Agents
 
 The manifest declares `agent.access: "act"`. `declared.ts` is the map agents read and the
@@ -565,7 +596,9 @@ sends (with those it reaches), none for a measurement or an unchanged edit, no i
 signals asking again and drawing only when the tasks differ, asking once more after an answer on
 its way, and the timer off with signals and on without them or from an older provider;
 `arrangements` (roles, shares, terms with resolved roles, filters, refusals) and the signals terms
-and shares send. `test/plugin.test.ts` runs the plugin on the SDK's
+and shares send; Money's `attributions` (the Money card for a thing as subject, an arrangement and
+a happening as context, this year's params, lines opening in Money, asking again only for the ids
+Money says changed, lines without links, not allowed, unavailable, a failure and absent). `test/plugin.test.ts` runs the plugin on the SDK's
 fake host: every render is checked against the declaration (`host.rejected`) and every message
 against the host's validators (`host.invalid`); it covers the four screens (Settings with its two tables and their dialogs), their drawers, New
 dialogs and refusals, kind changes and role removals that ask first, Log a happening from a thing, an agent's dialog apart from the person's, drawer edits as revisions,

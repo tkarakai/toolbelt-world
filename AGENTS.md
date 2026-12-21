@@ -21,7 +21,7 @@ documents accurate when behavior or contracts change; write maintenance referenc
 - Depend on the pinned public SDK package. Do not copy SDK source or import a host checkout.
   New host needs are host/SDK contracts: add them in the Toolbelt repo, wait for the SDK release,
   then pin it here with a matching `requires.host`.
-- The services World provides, and how it uses OnTrack's, are public contracts documented in
+- The services World provides, and how it uses OnTrack's and Money's, are public contracts documented in
   docs/architecture.md: a change that breaks callers needs a new major `api`; additions a new
   minor. Every use of another plugin's service needs a fallback for when it isn't allowed or
   running.
