@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.4.0 — 2026-12-21
 - **Add right into a kind.** Hovering a kind's header on People & things or Arrangements shows a + at its right end: it opens New with that kind already chosen, so the + on Vehicles starts a new vehicle and the + on Insurance a new insurance arrangement with its role fields. With a kind's header selected, N does the same. Ended arrangements have no +, and Happenings, grouped by month, has none. Needs ToolBelt 0.48 or newer.
 
 ## 0.3.0 — 2026-12-20
