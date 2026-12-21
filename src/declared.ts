@@ -5,7 +5,6 @@
 // Things, arrangements and events each have a screen; Settings holds the kinds of both.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
 import { MAX_ROLES, PARTICIPATIONS, type Arrangement, type Thing } from "./model";
-import { CURRENCIES } from "./amounts";
 import { formId, roleFieldId, TERM_TYPES, type TermField, type TermType } from "./terms";
 
 /** The screens, by manifest id, and their surfaces. */
@@ -114,7 +113,13 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 				},
 			]);
 		case "currency":
-			return [[id, { ...base, type: "select", options: CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} · ${c.name}` })), when }]];
+			// A money field carries its currency: the form has no field of its own for it.
+			return [];
+		case "money":
+			return [[id, { ...base, type: "money", when }]];
+		case "number":
+		case "decimal":
+			return [[id, { ...base, type: "number", when }]];
 		case "choice":
 			return [[id, { ...base, type: "select", options: f.options, when }]];
 		case "switch":
@@ -126,7 +131,7 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 		case "quantity":
 			return [[id, { ...base, type: "combobox", options: { vocabulary: "quantities" }, freeform: true, when }]];
 		default:
-			// Money, numbers, decimals and text are typed.
+			// Text is typed.
 			return [[id, { ...base, type: "text", when }]];
 	}
 }
@@ -392,7 +397,7 @@ export const ui = declarePlugin({
 			fields: {
 				from: { label: "From", type: "datetime", time: false, describe: "Its first day in the role; empty: from the arrangement's start." },
 						to: { label: "Until", type: "datetime", time: false, describe: "Its last day in the role; empty: still." },
-						share: { label: "Share", type: "text", when: { shares: true }, describe: "Its share of the role as a percentage (60%), or empty when it isn't known. Shares in a role add up to at most 100% at a time." },
+						share: { label: "Share", type: "number", when: { shares: true }, describe: "Its share of the role as a percentage, from 0 to 100 with at most two decimals (60 or 33.33), or empty when it isn't known. Shares in a role add up to at most 100% at a time." },
 					},
 				},
 				// A term's dialogs: its name and notes (and type, when new), then its type's fields.
@@ -429,7 +434,7 @@ export const ui = declarePlugin({
 			effect: "view",
 			fields: {
 				quantity: { label: "What was measured", type: "text", describe: "What the reading is of, in the person's words: Odometer, Weight, Tyre tread, Electricity meter. One it has had before keeps its spelling and unit." },
-				value: { label: "Value", type: "text", describe: "The number read: 84,900 or 4.2." },
+				value: { label: "Value", type: "number", describe: 'The number read, in plain digits with "." as the decimal mark: 84900 or 4.2.' },
 				unit: { label: "Unit", type: "text", describe: "Its unit (km, kg, mm, kWh); left empty, the unit it had last." },
 				date: { label: "When", type: "datetime", time: false, describe: "The day it was read: today or earlier. Today unless set." },
 				notes: { label: "Notes", type: "textarea" },
@@ -457,7 +462,7 @@ export const ui = declarePlugin({
 			effect: "view",
 			fields: {
 				active: { label: "Remind me", type: "switch", describe: "On: World makes a task in OnTrack for each due date or deadline, the days below before it. Off: no new tasks; those made stay." },
-				days: { label: "Days before", type: "text", when: { active: true }, describe: "How many days before it's due the task comes (0: on the day), 0 to 366." },
+				days: { label: "Days before", type: "number", when: { active: true }, describe: "How many days before it's due the task comes (0: on the day), 0 to 366." },
 			},
 		},
 		// ── Settings ──

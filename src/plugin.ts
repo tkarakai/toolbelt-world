@@ -7,9 +7,9 @@ import { join } from "node:path";
 import { ARRANGEMENTS, bindIcons, bindLists, EVENTS, ROLE_SLOTS, SETTINGS, SHARE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { ARRANGEMENT, ARRANGEMENT_KIND, EVENT, ICONS, isHue, isParticipation, KIND, listWords, MAX_ROLES, MEASUREMENT, parseShare, shareWords, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType, type Term } from "./model";
-import { DEFAULT_CURRENCY, regionCurrency, setMacLocale } from "./amounts";
+import { preferences, readNumber, setPreferences } from "./format";
 import { formatFields, formId, parseFields, roleFieldId, termType, TERM_TYPES } from "./terms";
-import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_EVENTS, SAMPLE_MEASUREMENTS, SAMPLE_TERMS } from "./sample";
+import { sampleFor } from "./sample";
 import { Invalid, Store } from "./store";
 import { Money, type As } from "./money";
 import { changedSubjects, occurrenceStates, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
@@ -25,19 +25,8 @@ import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, 
 export type Opener = (path: string, reveal: boolean) => void;
 const openWithMac: Opener = (path, reveal) => void Bun.spawn(["/usr/bin/open", ...(reveal ? ["-R"] : []), path], { stdout: "ignore", stderr: "ignore" });
 
-/** The Mac's region and language ("en_HU" → "en-HU"): a new term's currency, and how a currency World doesn't list is written. */
-function macLocale(): string | undefined {
-	try {
-		const r = Bun.spawnSync(["/usr/bin/defaults", "read", "-g", "AppleLocale"], { stdout: "pipe", stderr: "ignore", timeout: 2000 });
-		const locale = r.success ? r.stdout.toString().trim().split("@")[0].replace(/_/g, "-") : "";
-		return locale || undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-/** Tests pass their own clock, database file, file opener, how often to ask OnTrack again and the Mac's locale. */
-export type Options = { now?: () => number; file?: string; open?: Opener; pollMs?: number; locale?: () => string | undefined };
+/** Tests pass their own clock, database file, file opener and how often to ask OnTrack again. */
+export type Options = { now?: () => number; file?: string; open?: Opener; pollMs?: number };
 
 /** What an archive or unarchive's record puts back. */
 type ArchiveRevert = { archived: boolean };
@@ -122,9 +111,6 @@ const groupsOf = (payload: unknown): unknown[] => (payload && typeof payload ===
 export function world(options: Options = {}): PluginDefinition {
 	const now = options.now ?? Date.now;
 	const open = options.open ?? openWithMac;
-	/** The Mac's locale, read once, when first needed. */
-	let locale: { value: string | undefined } | undefined;
-	const macRegion = () => (locale ??= { value: (options.locale ?? macLocale)() }).value;
 	let model: World | undefined;
 	const w = () => {
 		if (model) return model;
@@ -389,7 +375,8 @@ export function world(options: Options = {}): PluginDefinition {
 			else if (field === "kind") set({ kind: kindName(value) });
 			else return false;
 		} else if (d.dialog === "measurement-new") {
-			if (["quantity", "value", "unit", "date", "notes"].includes(field)) set({ [field]: text });
+			if (field === "value") set({ value: typeof value === "number" || value === null ? value : text });
+			else if (["quantity", "unit", "date", "notes"].includes(field)) set({ [field]: text });
 			else return false;
 		} else if (d.dialog === "document-new" || d.dialog === "document-edit") {
 			if (["path", "title", "expires", "notes"].includes(field)) set({ [field]: text });
@@ -412,11 +399,12 @@ export function world(options: Options = {}): PluginDefinition {
 			} else if ((ARRANGEMENT_TEXT as readonly string[]).includes(field) || field === "replaces" || field === "parent") set({ [field]: text });
 			else return false;
 		} else if (d.dialog === "assignment-edit") {
-			if (field === "from" || field === "to" || field === "share") set({ [field]: text });
+			if (field === "from" || field === "to") set({ [field]: text });
+			else if (field === "share") set({ share: typeof value === "number" || value === null ? value : text });
 			else return false;
 		} else if (d.dialog === "reminder") {
 			if (field === "active") set({ active: value === true });
-			else if (field === "days") set({ days: text });
+			else if (field === "days") set({ days: typeof value === "number" || value === null ? value : text });
 			else return false;
 		} else if (d.dialog === "term-new" || d.dialog === "term-edit" || d.dialog === "term-change") {
 			const a = w().arrangement(d.arrangement);
@@ -443,10 +431,15 @@ export function world(options: Options = {}): PluginDefinition {
 				const count = Math.min(roles.length, MAX_ROLES);
 				const f = type.fields.find((x) => (x.type === "role" ? roleFieldId(formId(x), count) : formId(x)) === field);
 				if (!f) return false;
-				const v = f.type === "switch" ? value === true : f.type === "recurrence" ? (value ?? null) : text;
+				// Money fields send { minor, currency } and number fields numbers; an agent may write either as text.
+				const kept = value === null || typeof value === "number" || (f.type === "money" && typeof value === "object");
+				const v = f.type === "switch" ? value === true : f.type === "recurrence" ? (value ?? null) : ["money", "number", "decimal"].includes(f.type) && kept ? value : text;
+				// An amount's currency, picked in its field, is the term's.
+				const picked = f.type === "money" && v && typeof v === "object" && "currency" in v ? String(v.currency) : "";
+				const currency = picked && f.currency;
 				// A reading chosen for a service interval brings its unit, unless one is given.
 				const unit = f.type === "quantity" && text && type.fields.some((x) => x.id === "unit") && !String(d.raw.unit ?? "") ? w().quantityUnit(text) : "";
-				set({ raw: { ...d.raw, [f.id]: v, ...(unit && { unit }) }, touched: true });
+				set({ raw: { ...d.raw, [f.id]: v, ...(currency && { [currency]: picked }), ...(unit && { unit }) }, touched: true });
 			}
 		} else if (d.dialog === "kind" || d.dialog === "arrangement-kind") {
 			if (field === "name" || field === "plural" || field === "verb") set({ [field]: text });
@@ -561,13 +554,13 @@ export function world(options: Options = {}): PluginDefinition {
 	/** A thing's words in history records. */
 	const thingName = (id: number) => w().thing(id)?.name ?? "—";
 
-	/** The currency a new term starts with: the one the newest term with money counts in, else the Mac's region's, else US dollars. */
+	/** The currency a new term starts with: the one the newest term with money counts in, else the person's (`ctx.preferences.currency`). */
 	const defaultCurrency = () => {
 		for (const t of w().terms().reverse()) {
 			const code = t.timeline.at(-1)?.fields.currency;
 			if (typeof code === "string" && code) return code;
 		}
-		return regionCurrency(macRegion()) ?? DEFAULT_CURRENCY;
+		return preferences().currency;
 	};
 	/** The term an item names, on the arrangement row it's in. */
 	function termOfItem(rowId: unknown, item: unknown): Term {
@@ -654,6 +647,16 @@ export function world(options: Options = {}): PluginDefinition {
 				void runner.run(ctx);
 			}
 		},
+		// The person changed their language and region: World's own text (readings, summaries,
+		// reason lines) reads by them from now on; the SDK draws the screens again, and `subjects`
+		// consumers hear that every answer may read differently.
+		onPreferences(p, ctx) {
+			setPreferences(p);
+			if (answers && model) {
+				answers = subjectAnswers(model);
+				ctx.services.notify("subjects");
+			}
+		},
 		onInView(view, ctx) {
 			const was = inView;
 			inView = view?.plugin === "world";
@@ -670,6 +673,7 @@ export function world(options: Options = {}): PluginDefinition {
 		},
 		start(ctx) {
 			live = ctx;
+			setPreferences(ctx.preferences);
 			const world = w();
 			// The vocabularies: every thing by the name choices show for it, the kinds and the arrangements.
 			bindLists({
@@ -682,10 +686,10 @@ export function world(options: Options = {}): PluginDefinition {
 				quantities: () => world.quantityNames().slice(0, DECLARED_LIMITS.entries),
 			});
 			bindIcons(ICONS.map((i) => i.label));
-			setMacLocale(macRegion());
 			const self = world.selfId();
 			// A sandboxed profile starts with fictional people and things, so the screens have something to show.
 			if (ctx.sandbox && world.things().length === 1) {
+				const { things: SAMPLE, arrangements: SAMPLE_ARRANGEMENTS, terms: SAMPLE_TERMS, events: SAMPLE_EVENTS, measurements: SAMPLE_MEASUREMENTS, documents: SAMPLE_DOCUMENTS } = sampleFor(ctx.preferences.currency, ctx.preferences.measurement);
 				const ids = new Map(SAMPLE.map((t) => [t.name, world.addThing({ name: t.name, notes: t.notes, kind: world.kindNamed(t.kind)!.id }).id]));
 				const id = (name: string) => (name === "Me" ? self : ids.get(name)!);
 				const made = new Map<string, number>();
@@ -805,7 +809,7 @@ export function world(options: Options = {}): PluginDefinition {
 				case "remind": {
 					const { target, kind, title } = reminderTarget(s, payload?.rowId, payload?.item);
 					const r = reminderOf(w(), target, kind);
-					drafts.set(k, { dialog: "reminder", target, for: kind, title, active: r ? r.active : true, days: String(r?.days ?? DEFAULT_DAYS[kind]) } satisfies ReminderDraft);
+					drafts.set(k, { dialog: "reminder", target, for: kind, title, active: r ? r.active : true, days: r?.days ?? DEFAULT_DAYS[kind] } satisfies ReminderDraft);
 					ctx.invalidate();
 					return;
 				}
@@ -813,7 +817,8 @@ export function world(options: Options = {}): PluginDefinition {
 					const d = drafts.get(k);
 					if (d?.dialog !== "reminder") return false;
 					try {
-						const days = d.days.trim() === "" ? DEFAULT_DAYS[d.for] : /^\d+$/.test(d.days.trim()) ? Number(d.days.trim()) : NaN;
+						const typed = guard(() => readNumber(d.days, "Days before", 0));
+						const days = typed === null ? DEFAULT_DAYS[d.for] : Number.isInteger(typed) ? typed : NaN;
 						if (!d.active && !reminderOf(w(), d.target, d.for)) {
 							drafts.delete(k);
 							ctx.invalidate();
@@ -981,7 +986,7 @@ export function world(options: Options = {}): PluginDefinition {
 					return inDialog(k, (d): d is KindChangeDraft => d.dialog === "kind-change", ctx, (d) => changeKind(d.arrangement, d.kind || arrangementKindFrom(d.newKind, true)!.id, true, ctx));
 				case "edit-assignment": {
 					const { a, s: x } = assignmentOf(payload?.rowId, payload?.item);
-					drafts.set(k, { dialog: "assignment-edit", arrangement: a.id, assignment: x.id, from: x.from, to: x.to, share: x.share === undefined ? "" : shareWords(x.share) });
+					drafts.set(k, { dialog: "assignment-edit", arrangement: a.id, assignment: x.id, from: x.from, to: x.to, share: x.share === undefined ? null : x.share / 100 });
 					ctx.invalidate();
 					return;
 				}

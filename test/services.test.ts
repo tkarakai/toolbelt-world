@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PERSON, ServiceCallError, type PluginMessage } from "@toolbelt/sdk";
+import { PERSON, ServiceCallError } from "@toolbelt/sdk";
 import { fakeHost, type FakeService } from "@toolbelt/sdk/testing";
 import { ARRANGEMENTS, EVENTS, SETTINGS, surface, THINGS } from "../src/declared";
 import { World } from "../src/model";
@@ -17,7 +17,7 @@ const kindId = (w: World, name: string) => w.kindNamed(name)!.id;
 const akindId = (w: World, name: string) => w.arrangementKindNamed(name)!.id;
 
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "navigate", "ui.list-open", "ui.cell-suffix", "services"];
+const CAPS = ["ui.core", "ui.typed-values", "preferences", "agent.declared-map", "ui.tag-multiple", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "navigate", "ui.list-open", "ui.cell-suffix", "services"];
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
 const H = surface(EVENTS);
@@ -59,7 +59,7 @@ async function start(services: Record<string, FakeService> = {}, caps = CAPS) {
 	const w = new World(new Store(file), () => clock);
 	seed(w);
 	w.store.close();
-	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock, open: () => {} }), { services });
+	host = fakeHost(world({ file, now: () => ++clock, open: () => {} }), { services });
 	await host.hello(caps);
 	await host.open(T);
 	await host.open(A);
@@ -68,7 +68,8 @@ async function start(services: Record<string, FakeService> = {}, caps = CAPS) {
 }
 
 const tree = (s: string, instance = PERSON): any =>
-	(host!.messages.filter((m): m is Extract<PluginMessage, { type: "render" }> => m.type === "render" && m.surface === s && m.instance === instance).at(-1) as any)?.tree;
+	// As the person reads it: typed values formatted by the preferences (US English).
+	host!.shown(s, instance) as any;
 const row = (s: string, title: string) => tree(s).children[0].rows.find((r: any) => (s === T ? r.cells.name.text : r.cells.title.text) === title);
 const card = (r: any, title: string) => r.pane.find((n: any) => n.type === "card" && n.title === title);
 
@@ -334,13 +335,13 @@ test("not allowed yet, the drawer says how; without OnTrack, or on older hosts, 
 	expect(card(row(T, "Blue hatchback"), "Tasks").children[0].items).toHaveLength(1);
 	host!.close();
 
-	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock }), { services: { tasks: { state: { state: "unavailable", reason: "No installed plugin provides tasks." } } } });
+	host = fakeHost(world({ file, now: () => ++clock }), { services: { tasks: { state: { state: "unavailable", reason: "No installed plugin provides tasks." } } } });
 	await host.hello(CAPS);
 	await host.open(T);
 	expect(card(row(T, "Blue hatchback"), "Tasks")).toBeUndefined();
 	host.close();
 
-	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock }));
+	host = fakeHost(world({ file, now: () => ++clock }));
 	await host.hello(CAPS.filter((c) => c !== "services"));
 	await host.open(T);
 	expect(card(row(T, "Blue hatchback"), "Tasks")).toBeUndefined();
@@ -359,7 +360,7 @@ test("a slow OnTrack doesn't hold the screen: it draws without the tasks, then w
 	const w = new World(new Store(file), () => clock);
 	seed(w);
 	w.store.close();
-	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock }), { services: { tasks: slow } });
+	host = fakeHost(world({ file, now: () => ++clock }), { services: { tasks: slow } });
 	await host.hello(CAPS);
 	const opening = host.open(T);
 	await Bun.sleep(1700);
@@ -376,7 +377,7 @@ test("while a World screen is in view, World asks OnTrack again and draws what c
 	const w = new World(new Store(file), () => clock);
 	seed(w);
 	w.store.close();
-	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock, pollMs: 40 }), { services: { tasks: { methods: { about: () => ({ tasks }) } } } });
+	host = fakeHost(world({ file, now: () => ++clock, pollMs: 40 }), { services: { tasks: { methods: { about: () => ({ tasks }) } } } });
 	await host.hello([...CAPS, "in-view"]);
 	await host.open(T);
 	const titles = (name: string) => card(row(T, name), "Tasks").children[0].items?.map((i: any) => i.title) ?? [];
@@ -518,7 +519,7 @@ test("a change while an answer is on its way asks once more after it", async () 
 	const w = new World(new Store(file), () => clock);
 	seed(w);
 	w.store.close();
-	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock }), { services: { tasks: slow } });
+	host = fakeHost(world({ file, now: () => ++clock }), { services: { tasks: slow } });
 	await host.hello(SIGNALS);
 	await host.inView({ plugin: "world", screen: "things" });
 	expect(answer).toHaveLength(1);
@@ -543,7 +544,7 @@ test("with change signals World doesn't ask on a timer; without them, or from an
 	};
 	const asking = async (service: FakeService, caps: string[]) => {
 		host?.close();
-		host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock, pollMs: 30 }), { services: { tasks: service } });
+		host = fakeHost(world({ file, now: () => ++clock, pollMs: 30 }), { services: { tasks: service } });
 		await host.hello(caps);
 		await host.inView({ plugin: "world", screen: "things" });
 		await Bun.sleep(10);
@@ -560,7 +561,7 @@ test("with change signals World doesn't ask on a timer; without them, or from an
 
 	// OnTrack stops and starts again as an older version: World asks on a timer again.
 	host!.close();
-	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock, pollMs: 30 }), { services: { tasks: signalling({ methods: { about } }) } });
+	host = fakeHost(world({ file, now: () => ++clock, pollMs: 30 }), { services: { tasks: signalling({ methods: { about } }) } });
 	await host.hello(SIGNALS);
 	await host.inView({ plugin: "world", screen: "things" });
 	await host.serviceState("tasks", { state: "available", provider: { id: "ontrack", name: "OnTrack", version: "0.8.0", api: "1.1.0" } });
@@ -605,7 +606,7 @@ test("subjects.arrangements answers roles with their flags and dated shares, and
 			typeLabel: "Commitment schedule",
 			name: "Premium",
 			notes: "",
-			reads: "Insured pays Insurer 84\u00a0€ monthly from Mar 1, 2026; 90\u00a0€ from Mar 1, 2027",
+			reads: "Insured pays Insurer €84.00 monthly from Mar 1, 2026; €90.00 from Mar 1, 2027",
 			timeline: [
 				{ from: "", until: "2027-03-01", fields: { debtor: { role: insured, roleLabel: "Insured", things: [String(ids.car)] }, creditor: { role: insurer, roleLabel: "Insurer", things: [String(ids.insurer)] }, variable: false, amount: 8400, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-03-01" } },
 				{ from: "2027-03-01", until: "", fields: expect.objectContaining({ amount: 9000 }) },
@@ -741,16 +742,17 @@ test("Money's card: spent and earned this year for a thing (as subject), an arra
 	await host!.open(A);
 	await host!.open(H);
 	const car = card(row(T, "Blue hatchback"), "Money");
-	expect(car.children[0].text).toBe("Spent 1.240\u00a0€ · earned 0\u00a0€ this year");
+	const figures = (c: any) => c.children[0].items.map((i: any) => [i.label, i.value]);
+	expect(figures(car)).toEqual([["Spent this year", "€1,240.00"], ["Earned this year", "€0.00"]]);
 	expect(car.children[1].items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
-		["Northside Garage", "Transport: Fuel · Dec 4, 2026", "−60\u00a0€"],
-		["Transport: Car upkeep", "Nov 2, 2026", "−1.180\u00a0€"],
+		["Northside Garage", "Transport: Fuel · Dec 4, 2026", "-€60.00"],
+		["Transport: Car upkeep", "Nov 2, 2026", "-€1,180.00"],
 	]);
 	expect(car.children[1].open).toMatchObject({ id: "open-money-line" });
 	expect(card(row(T, "Me"), "Money").children[0].text).toBe("Nothing in Money for it this year.");
-	expect(card(row(A, "Car insurance"), "Money").children[0].text).toBe("Spent 84\u00a0€ · earned 0\u00a0€ this year");
-	expect(card(row(H, "Windshield claim"), "Money").children[0].text).toBe("Spent 0\u00a0€ · earned 250,50\u00a0€ this year");
-	expect(card(row(H, "Windshield claim"), "Money").children[1].items[0].meta).toBe("+250,50\u00a0€");
+	expect(figures(card(row(A, "Car insurance"), "Money"))).toEqual([["Spent this year", "€84.00"], ["Earned this year", "€0.00"]]);
+	expect(figures(card(row(H, "Windshield claim"), "Money"))).toEqual([["Spent this year", "€0.00"], ["Earned this year", "€250.50"]]);
+	expect(card(row(H, "Windshield claim"), "Money").children[1].items[0].meta).toBe("+€250.50");
 	// A line opens its entry where Money shows it; the provider is whoever serves `attributions` now.
 	const opened = await host!.event(T, "open-money-line", { rowId: String(ids.car), item: car.children[1].items[1].id });
 	expect(opened.error).toBeUndefined();
@@ -770,7 +772,7 @@ test("Money's card asks again only for what Money says changed, and hides when M
 	await host!.serviceChange("attributions", { ids: [String(ids.car)] });
 	await host!.idle();
 	expect(calls.slice(before).map((c) => c.ids)).toEqual([[String(ids.car)]]);
-	expect(card(row(T, "Blue hatchback"), "Money").children[0].text).toBe("Spent 60\u00a0€ · earned 0\u00a0€ this year");
+	expect(card(row(T, "Blue hatchback"), "Money").children[0].items[0].value).toBe("€60.00");
 	// Without links (no navigate.plugins), lines are only text.
 	expect(card(row(T, "Blue hatchback"), "Money").children[1].open).toBeUndefined();
 	// Not allowed: the drawer says how to allow it; gone: no card.

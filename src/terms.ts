@@ -9,7 +9,7 @@
 // Candidates, not built: a coverage limit or deductible, a premium with what it covers, price
 // indexation (how a schedule's amount moves with an index).
 import { describeRecurrence, nextOccurrence, parseRecurrence, recurrenceProblem, type Recurrence } from "@toolbelt/sdk";
-import { currency, moneyText, moneyWords, parseMoney } from "./amounts";
+import { dateWords, knownCurrency, moneyWords, numberWords, readAmount } from "./format";
 import { Invalid } from "./store";
 
 /** A role a term can name, as the arrangement's kind has it now. */
@@ -37,12 +37,17 @@ export type TermField = {
 	 */
 	type: "role" | "money" | "currency" | "switch" | "recurrence" | "date" | "text" | "number" | "decimal" | "choice" | "quantity";
 	describe: string;
-	/** `money`: the id of the currency field it counts in. */
+	/** `money`: the id of the currency field it counts in. A money field carries its currency: the form has no field for the currency. */
 	currency?: string;
+	/** `number` and `decimal`: the digits after the mark (0 when left out for `number`), the bounds, and a unit shown beside it ("%", "days"). */
+	decimals?: number;
+	min?: number;
+	max?: number;
+	unit?: string;
 	/** Shown only while this switch or choice field of the type has this value. */
 	when?: { field: string; is: boolean | string };
 	placeholder?: string;
-	/** `money`: an example amount, in whole units, shown in the currency's way as the placeholder. */
+	/** `money`: an example amount, in whole units, shown in the person's way as the placeholder ("2,000"). */
 	example?: number;
 	/** It must have a value (while shown). */
 	required?: boolean;
@@ -104,12 +109,13 @@ export function pluralNoun(name: string): string {
 // ── shared pieces ──
 
 const recurrenceWords = (r: Recurrence | null) => (r ? describeRecurrence(r).replace(/^./, (c) => c.toLowerCase()) : "once");
-export const shortDate = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+/** A date in a reading, by the person's region: "Jan 1, 2026", "1 Jan 2026". */
+export const shortDate = (date: string) => dateWords(date);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const isDay = (v: unknown): v is string => typeof v === "string" && DATE.test(v) && sameDay(v);
 const positive = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 const count = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-const plainNumber = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 6 });
+const plainNumber = (n: number) => numberWords(n);
 const money = (f: TermFields, field = "amount") => moneyWords(Number(f[field]), String(f.currency));
 
 /** A role by its id, checked against the arrangement's; null only when the field allows none. */
@@ -136,8 +142,9 @@ function text(v: unknown, label: string, max = 200): string {
 	return t;
 }
 function checkCurrency(v: unknown): string {
-	if (!currency(String(v))) throw new Invalid("Choose its currency.");
-	return String(v);
+	const code = knownCurrency(v);
+	if (!code) throw new Invalid("Choose its currency.");
+	return code;
 }
 function checkRule(v: unknown, label: string): Recurrence | null {
 	const rule = v ?? null;
@@ -183,10 +190,10 @@ export function shiftDate(date: string, n: number, unit: "days" | "weeks" | "mon
 	return `${String(ny).padStart(4, "0")}-${String(nm + 1).padStart(2, "0")}-${String(Math.min(d, last)).padStart(2, "0")}`;
 }
 
-/** The currency field of a type that counts money: stored as `currency` in each, a form field of its own in each so it shows in its type's order. */
-const currencyField = (form?: string): TermField => ({ id: "currency", ...(form && { form }), label: "Currency", type: "currency", required: true, describe: "Its currency, by ISO code (EUR, USD). Amounts are written that currency's way: 2,000.50 in USD, 2.000,50 in EUR." });
+/** The currency of a type that counts money: stored as `currency` in each; the form's money field carries it (its picker beside the amount). */
+const currencyField = (form?: string): TermField => ({ id: "currency", ...(form && { form }), label: "Currency", type: "currency", required: true, describe: "Its currency, by ISO code (EUR, USD): the amount fields carry it." });
 /** How the money fields describe what they take. */
-const AMOUNT_WORDS = "written the currency's way (2,000.50 in USD, 2.000,50 in EUR; digits alone, 2000, always work)";
+const AMOUNT_WORDS = 'with its currency, in plain digits with "." as the decimal mark ("2000.50 EUR"; without a code, the currency it has)';
 
 /** Most kinds name the one paid first and the one paying second (Landlord, Tenant; Lender, Borrower): the positions of a new term's roles. */
 const at = (roles: TermRole[], i: number) => (roles[i] ? String(i + 1) : "");
@@ -212,7 +219,7 @@ export const COMMITMENT_SCHEDULE: TermType = {
 		{ id: "recurrence", label: "Repeats", type: "recurrence", none: "Once", anchor: "due", describe: "How often it's due, counted from the first due date; Once when it's due a single time." },
 		{ id: "due", label: "First due", type: "date", required: true, describe: "The first day it's due: a repeat counts from it." },
 	],
-	initial: (roles, code, due) => ({ debtor: at(roles, 1), creditor: at(roles, 0), variable: false, amount: "", estimate: "", currency: code, recurrence: { freq: "monthly", interval: 1 }, due }),
+	initial: (roles, code, due) => ({ debtor: at(roles, 1), creditor: at(roles, 0), variable: false, amount: null, estimate: null, currency: code, recurrence: { freq: "monthly", interval: 1 }, due }),
 	check: (f, roles) => {
 		const [debtor, creditor] = two(roles, f.debtor, f.creditor, ["pays", "receives"], ["Pays", "Receives"]);
 		const variable = f.variable === true;
@@ -256,7 +263,7 @@ const COMPOUNDING: Choice[] = [
 	{ value: "annual", label: "Annually" },
 ];
 /** "6.25% fixed APR", "5.1% variable nominal (12-month SOFR + 2.25%)". */
-const rateWords = (f: TermFields) => `${f.rate}% ${f.rateType} ${f.quoted === "apr" ? "APR" : "nominal"}${f.rateType === "variable" && f.index ? ` (${f.index})` : ""}`;
+const rateWords = (f: TermFields) => `${numberWords(Number(f.rate), (String(f.rate).split(".")[1] ?? "").length)}% ${f.rateType} ${f.quoted === "apr" ? "APR" : "nominal"}${f.rateType === "variable" && f.index ? ` (${f.index})` : ""}`;
 
 /** An interest rate (LifeOR2 §3.3: a rate is exact decimal text): what one role pays another on a balance. */
 export const INTEREST_RATE: TermType = {
@@ -266,13 +273,13 @@ export const INTEREST_RATE: TermType = {
 	fields: [
 		{ id: "debtor", form: "rateDebtor", label: "Pays", type: "role", required: true, describe: "The role that pays the interest: the borrower on a loan, the bank on savings." },
 		{ id: "creditor", form: "rateCreditor", label: "Receives", type: "role", required: true, describe: "The role that receives it; another role than Pays." },
-		{ id: "rate", label: "Rate (%)", type: "decimal", required: true, placeholder: "6.25", describe: "The yearly rate in percent, exactly as written: 6.25 or 4.125 (at most four decimals), without the % sign." },
+		{ id: "rate", label: "Rate", type: "decimal", required: true, decimals: 4, min: -1000, max: 1000, unit: "%", describe: "The yearly rate in percent, exactly as written: 6.25 or 4.125 (at most four decimals), without the % sign." },
 		{ id: "rateType", label: "Fixed or variable", type: "choice", options: RATE_TYPES, required: true, describe: "fixed: it stays until a change is recorded; variable: it follows an index." },
 		{ id: "index", form: "rateIndex", label: "Index and margin", type: "text", when: { field: "rateType", is: "variable" }, placeholder: "12-month SOFR + 2.25%", describe: "What a variable rate follows, in the contract's words (12-month SOFR + 2.25%); optional." },
 		{ id: "quoted", label: "Quoted as", type: "choice", options: QUOTED, required: true, describe: "apr: the annual percentage rate, fees included; nominal: the rate before compounding and fees." },
 		{ id: "compounding", label: "Compounds", type: "choice", options: COMPOUNDING, required: true, describe: "How often interest is added to the balance: monthly, daily or annual." },
 	],
-	initial: (roles) => ({ debtor: at(roles, 1), creditor: at(roles, 0), rate: "", rateType: "fixed", index: "", quoted: "apr", compounding: "monthly" }),
+	initial: (roles) => ({ debtor: at(roles, 1), creditor: at(roles, 0), rate: null, rateType: "fixed", index: "", quoted: "apr", compounding: "monthly" }),
 	check: (f, roles) => {
 		const [debtor, creditor] = two(roles, f.debtor, f.creditor, ["pays the interest", "receives it"], ["Pays", "Receives"]);
 		if (typeof f.rate !== "string" || !f.rate) throw new Invalid("Give the rate, in percent.");
@@ -318,11 +325,11 @@ export const LOAN: TermType = {
 		currencyField("loanCurrency"),
 		{ id: "disbursed", label: "Paid out", type: "date", required: true, describe: "The day the money was paid out (disbursed)." },
 		{ id: "termBy", form: "loanTermBy", label: "Term", type: "choice", options: TERM_BY, required: true, describe: "months: its term is a number of months from the day it was paid out (Months); maturity: it runs until a date (Matures)." },
-		{ id: "months", form: "loanMonths", label: "Months", type: "number", when: { field: "termBy", is: "months" }, required: true, placeholder: "300", describe: "Its term in months from the day it was paid out (300 for 25 years)." },
+		{ id: "months", form: "loanMonths", label: "Months", type: "number", when: { field: "termBy", is: "months" }, required: true, min: 1, max: 1200, unit: "months", placeholder: "300", describe: "Its term in months from the day it was paid out (300 for 25 years)." },
 		{ id: "maturity", label: "Matures", type: "date", when: { field: "termBy", is: "maturity" }, required: true, describe: "The day it's due in full (its maturity date)." },
 		{ id: "repayment", label: "Repayment", type: "choice", options: REPAYMENTS, required: true, describe: "amortizing: each payment repays principal and interest; interest-only: the payments are interest, the principal is due at the end; balloon: smaller payments, then a large last one." },
 	],
-	initial: (roles, code, due) => ({ lender: at(roles, 0), borrower: at(roles, 1), principal: "", currency: code, disbursed: due, termBy: "months", months: "", maturity: "", repayment: "amortizing" }),
+	initial: (roles, code, due) => ({ lender: at(roles, 0), borrower: at(roles, 1), principal: null, currency: code, disbursed: due, termBy: "months", months: null, maturity: "", repayment: "amortizing" }),
 	check: (f, roles) => {
 		const [lender, borrower] = two(roles, f.lender, f.borrower, ["lends", "borrows"], ["Lender", "Borrower"]);
 		const code = checkCurrency(f.currency);
@@ -358,7 +365,7 @@ export const DEPOSIT: TermType = {
 		{ id: "refundable", label: "Refundable", type: "switch", describe: "On when it's paid back at the end (less any agreed deductions)." },
 		{ id: "due", form: "depositDue", label: "Due", type: "date", describe: "The day it's due, if it has one." },
 	],
-	initial: (roles, code, due) => ({ holder: at(roles, 0), payer: at(roles, 1), amount: "", currency: code, refundable: true, due }),
+	initial: (roles, code, due) => ({ holder: at(roles, 0), payer: at(roles, 1), amount: null, currency: code, refundable: true, due }),
 	check: (f, roles) => {
 		const [holder, payer] = two(roles, f.holder, f.payer, ["holds it", "paid it"], ["Held by", "Paid by"]);
 		const code = checkCurrency(f.currency);
@@ -400,9 +407,9 @@ export const BILLING_RATE: TermType = {
 		currencyField("billingCurrency"),
 		{ id: "per", label: "Per", type: "choice", options: PER, required: true, describe: "What the rate is for: hour, day, week, month, or fixed (one fee for the whole work)." },
 		{ id: "cadence", label: "Invoiced", type: "recurrence", none: "On completion", describe: "How often it invoices (monthly, every 2 weeks); On completion (none) when it invoices once the work is done." },
-		{ id: "net", label: "Payment due (days)", type: "number", placeholder: "30", describe: "How many days after an invoice payment is due (30 for net 30; 0 on receipt); empty when not agreed." },
+		{ id: "net", label: "Payment due", type: "number", min: 0, max: 365, unit: "days", placeholder: "30", describe: "How many days after an invoice payment is due (30 for net 30; 0 on receipt); empty when not agreed." },
 	],
-	initial: (roles, code) => ({ creditor: at(roles, 0), debtor: at(roles, 1), amount: "", currency: code, per: "hour", cadence: { freq: "monthly", interval: 1 }, net: "30" }),
+	initial: (roles, code) => ({ creditor: at(roles, 0), debtor: at(roles, 1), amount: null, currency: code, per: "hour", cadence: { freq: "monthly", interval: 1 }, net: 30 }),
 	check: (f, roles) => {
 		const [creditor, debtor] = two(roles, f.creditor, f.debtor, ["bills", "is billed"], ["Bills", "Billed"]);
 		const code = checkCurrency(f.currency);
@@ -433,12 +440,12 @@ export const NOTICE_PERIOD: TermType = {
 	label: "Notice period",
 	describe: "How much notice must be given, by whom and for what: a length in days, weeks or months; a role that must give it, or either party; and what for (ending it, not renewing it, a rent change). A lease's, a job's or a service agreement's notice.",
 	fields: [
-		{ id: "length", form: "noticeLength", label: "Notice", type: "number", required: true, placeholder: "60", describe: "How long, as a whole number of In's units (60)." },
+		{ id: "length", form: "noticeLength", label: "Notice", type: "number", required: true, min: 1, max: 1000, placeholder: "60", describe: "How long, as a whole number of In's units (60)." },
 		{ id: "unit", form: "noticeUnit", label: "In", type: "choice", options: UNITS, required: true, describe: "days, weeks or months." },
 		{ id: "by", form: "noticeBy", label: "Given by", type: "role", none: "Either party", describe: 'The role that must give it, or "0" for either party.' },
 		{ id: "purpose", form: "noticePurpose", label: "For", type: "choice", options: PURPOSES, required: true, describe: "termination: to end it; non-renewal: not to renew it; rent-change: before the rent changes." },
 	],
-	initial: () => ({ length: "", unit: "days", by: "0", purpose: "termination" }),
+	initial: () => ({ length: null, unit: "days", by: "0", purpose: "termination" }),
 	check: (f, roles) => {
 		if (!(positive(f.length) && f.length <= 1000)) throw new Invalid("Give the notice's length, from 1 to 1000.");
 		return { length: f.length, unit: oneOf(f.unit, UNITS, "days, weeks or months"), by: role(roles, f.by, "must give notice", true), purpose: oneOf(f.purpose, PURPOSES, "what it's for") };
@@ -461,11 +468,11 @@ export const RENEWAL: TermType = {
 	describe: "Whether it renews automatically, for how many months each time, and the notice needed to cancel before a renewal. The arrangement's Renews date is when it next renews: World shows the next renewal and the last day to cancel from it.",
 	fields: [
 		{ id: "auto", form: "autoRenews", label: "Renews automatically", type: "switch", describe: "On when it renews by itself unless cancelled in time." },
-		{ id: "months", form: "renewalMonths", label: "Renews for (months)", type: "number", placeholder: "12", describe: "How many months each renewal lasts (12); needed when it renews automatically." },
-		{ id: "notice", form: "cancelNotice", label: "Notice to cancel", type: "number", when: { field: "auto", is: true }, placeholder: "60", describe: "How long before a renewal it must be cancelled, in Notice in's units; empty when not stated." },
+		{ id: "months", form: "renewalMonths", label: "Renews for", type: "number", min: 1, max: 600, unit: "months", placeholder: "12", describe: "How many months each renewal lasts (12); needed when it renews automatically." },
+		{ id: "notice", form: "cancelNotice", label: "Notice to cancel", type: "number", when: { field: "auto", is: true }, min: 0, max: 1000, placeholder: "60", describe: "How long before a renewal it must be cancelled, in Notice in's units; empty when not stated." },
 		{ id: "noticeUnit", form: "cancelNoticeUnit", label: "Notice in", type: "choice", options: UNITS, when: { field: "auto", is: true }, required: true, describe: "days, weeks or months." },
 	],
-	initial: () => ({ auto: true, months: "12", notice: "", noticeUnit: "days" }),
+	initial: () => ({ auto: true, months: 12, notice: null, noticeUnit: "days" }),
 	check: (f) => {
 		const auto = f.auto === true;
 		if (f.months !== null && f.months !== undefined && !(positive(f.months) && f.months <= 600)) throw new Invalid("A renewal lasts from 1 to 600 months.");
@@ -515,11 +522,11 @@ export const SERVICE_INTERVAL: TermType = {
 		{ id: "what", form: "serviceWhat", label: "What's due", type: "text", required: true, placeholder: "Car service", describe: "What's due, as the person logs it when it happens (Car service): the newest event about the subject whose title contains it counts as the last one." },
 		{ id: "recurrence", form: "serviceRepeats", label: "Repeats", type: "recurrence", none: "No set time", describe: "How often it's due (every 12 months), counted from the last time it happened; none when only a reading counts." },
 		{ id: "quantity", form: "serviceQuantity", label: "Or by reading", type: "quantity", placeholder: "Odometer", describe: 'A quantity measured on the arrangement\'s subject (Vocabulary "quantities": Odometer), when it\'s due every so much of it; empty when only the repeat counts.' },
-		{ id: "every", form: "serviceEvery", label: "Every", type: "number", placeholder: "10,000", describe: "How much of that quantity between services (10,000)." },
+		{ id: "every", form: "serviceEvery", label: "Every", type: "number", min: 1, placeholder: "10,000", describe: "How much of that quantity between services (10,000)." },
 		{ id: "unit", form: "serviceUnit", label: "Unit", type: "text", placeholder: "km", describe: "Its unit (km, mi, hours); the quantity's last unit when empty." },
 		{ id: "responsible", form: "serviceResponsible", label: "Responsible", type: "role", required: true, describe: "The role responsible for seeing it done." },
 	],
-	initial: (roles) => ({ what: "", recurrence: { freq: "monthly", interval: 12 }, quantity: "", every: "", unit: "", responsible: at(roles, 0) }),
+	initial: (roles) => ({ what: "", recurrence: { freq: "monthly", interval: 12 }, quantity: "", every: null, unit: "", responsible: at(roles, 0) }),
 	check: (f, roles) => {
 		const what = text(f.what, "What's due");
 		if (!what) throw new Invalid("Say what's due (Car service).");
@@ -649,8 +656,13 @@ export function parseFields(type: TermType, raw: RawFields, roles: TermRole[]): 
 			out[f.id] = text;
 		} else if (f.type === "text" || f.type === "quantity") out[f.id] = String(v ?? "").trim();
 	}
-	// Money counts in its currency, parsed after it.
-	for (const f of type.fields) if (f.type === "money" && shown(type, f, raw)) out[f.id] = parseMoney(raw[f.id], String(out[f.currency!] ?? ""), f.label);
+	// Money counts in its currency, read after it: a money field's value carries its currency, which is the term's.
+	for (const f of type.fields) {
+		if (f.type !== "money" || !shown(type, f, raw)) continue;
+		const amount = readAmount(raw[f.id], String(out[f.currency!] ?? ""), f.label);
+		out[f.id] = amount?.minor ?? null;
+		if (amount) out[f.currency!] = amount.currency;
+	}
 	return type.check(out, roles);
 }
 
@@ -660,7 +672,7 @@ function sameDay(date: string): boolean {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` === date;
 }
 
-/** A segment's fields as its form fields show them: a role by its position ("0" for none), money and numbers as text. */
+/** A segment's fields as its form fields show them: a role by its position ("0" for none), money as `{ minor, currency }`, numbers and rates as numbers. */
 export function formatFields(type: TermType, fields: TermFields, roles: TermRole[]): RawFields {
 	const out: RawFields = {};
 	for (const f of type.fields) {
@@ -668,8 +680,9 @@ export function formatFields(type: TermType, fields: TermFields, roles: TermRole
 		if (f.type === "role") {
 			const at = roles.findIndex((r) => r.id === v);
 			out[f.id] = at >= 0 ? String(at + 1) : f.none && v === null ? "0" : "";
-		} else if (f.type === "money") out[f.id] = typeof v === "number" ? moneyText(v, String(fields[f.currency!] ?? "")) : "";
-		else if (f.type === "number") out[f.id] = typeof v === "number" ? String(v) : "";
+		} else if (f.type === "money") out[f.id] = typeof v === "number" ? { minor: v, currency: String(fields[f.currency!] ?? "") } : null;
+		else if (f.type === "number") out[f.id] = typeof v === "number" ? v : null;
+		else if (f.type === "decimal") out[f.id] = typeof v === "string" && v ? Number(v) : null;
 		else if (f.type === "switch") out[f.id] = v === true;
 		else if (f.type === "recurrence") out[f.id] = v ?? null;
 		else out[f.id] = typeof v === "string" ? v : "";

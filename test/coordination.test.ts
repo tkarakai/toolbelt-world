@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { facetsProblem, PERSON, ServiceCallError, type PluginMessage, type RecordStatusFacet } from "@toolbelt/sdk";
+import { facetsProblem, PERSON, ServiceCallError, type RecordStatusFacet } from "@toolbelt/sdk";
 import { fakeHost, type FakeService } from "@toolbelt/sdk/testing";
 import { ARRANGEMENTS, surface, THINGS } from "../src/declared";
 import { World } from "../src/model";
@@ -15,7 +15,7 @@ import { world } from "../src/plugin";
 import { REMINDER, reminderOf, setReminder, type ReminderState } from "../src/reminders";
 import { Store } from "../src/store";
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "navigate", "navigate.plugins", "ui.list-open", "ui.cell-suffix", "services", "in-view", "services.changes"];
+const CAPS = ["ui.core", "ui.typed-values", "preferences", "agent.declared-map", "ui.tag-multiple", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "navigate", "navigate.plugins", "ui.list-open", "ui.cell-suffix", "services", "in-view", "services.changes"];
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
 
@@ -113,7 +113,7 @@ async function start(services: Record<string, FakeService> = {}, opts: { seed?: 
 		seed(w);
 		w.store.close();
 	}
-	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock, open: () => {} }), { services });
+	host = fakeHost(world({ file, now: () => ++clock, open: () => {} }), { services });
 	await host.hello(CAPS);
 	await settled();
 	return host;
@@ -136,7 +136,8 @@ function withWorld<R>(fn: (w: World) => R): R {
 }
 
 const tree = (s: string, instance = PERSON): any =>
-	(host!.messages.filter((m): m is Extract<PluginMessage, { type: "render" }> => m.type === "render" && m.surface === s && m.instance === instance).at(-1) as any)?.tree;
+	// As the person reads it: typed values formatted by the preferences (US English).
+	host!.shown(s, instance) as any;
 const row = (s: string, title: string) => tree(s).children[0].rows.find((r: any) => (s === T ? r.cells.name.text : r.cells.title.text) === title);
 const card = (r: any, title: string) => r.pane.find((n: any) => n.type === "card" && n.title === title);
 const list = (c: any, id: string) => c.children.find((n: any) => n.type === "list" && n.id === id);
@@ -225,9 +226,9 @@ test("subjects lists occurrences due within its horizon, each with its status fr
 	for (const s of all) expect(facetsProblem(s.facets)).toBeUndefined();
 	const [nov, dec, jan, feb, mar, service] = all;
 	expect(nov).toMatchObject({ type: "occurrence", typeLabel: expect.any(String), label: "Rent, Nov 2026 (Harbor View lease)", screen: "arrangements", select: String(ids.lease), arrangement: String(ids.lease), term: String(ids.rent), archived: false });
-	expect(nov.facets).toEqual({ existence: "active", status: { state: "succeeded", reason: "Paid on Nov 2, 2026", since: "2026-11-02" }, dates: [{ id: "due", label: "Due", date: "2026-11-01", kind: "due" }], progress: { value: 200_000, target: 200_000, unit: "USD", text: "$2,000 of $2,000 paid" }, summary: "Paid on Nov 2, 2026" });
+	expect(nov.facets).toEqual({ existence: "active", status: { state: "succeeded", reason: "Paid on Nov 2, 2026", since: "2026-11-02" }, dates: [{ id: "due", label: "Due", date: "2026-11-01", kind: "due" }], progress: { value: 200_000, target: 200_000, unit: "USD", text: "$2,000.00 of $2,000.00 paid" }, summary: "Paid on Nov 2, 2026" });
 	// Open and overdue: the consumer works out overdue from the due date; the summary says it.
-	expect(dec.facets).toMatchObject({ status: { state: "open" }, progress: { value: 50_000, target: 200_000 }, summary: "Overdue since Dec 1, 2026 · $500 of $2,000 paid" });
+	expect(dec.facets).toMatchObject({ status: { state: "open" }, progress: { value: 50_000, target: 200_000 }, summary: "Overdue since Dec 1, 2026 · $500.00 of $2,000.00 paid" });
 	expect(jan.facets).toMatchObject({ status: { state: "open", reason: "Expected, not due yet" }, summary: "Due in 13 days" });
 	expect(feb.facets.status).toEqual({ state: "canceled", reason: "No longer scheduled" });
 	// A key Money keeps nothing for is open, and says so.
@@ -310,9 +311,10 @@ test("a service interval's due point succeeds when a matching event is logged, a
 	// The drawer shows it done, and the next due point a year after the event.
 	await host!.open(A);
 	expect(list(card(row(A, "Me owns Blue hatchback"), "Terms"), "occurrences").items.map((i: any) => [i.id, i.subtitle])).toEqual([
-		[due, "Done · Logged on Dec 19, 2026"],
+		[due, "Logged on Dec 19, 2026"],
 		[id(ids.service, "2027-12-19"), "Due Dec 19, 2027"],
 	]);
+	expect(list(card(row(A, "Me owns Blue hatchback"), "Terms"), "occurrences").items.map((i: any) => i.suffix.text)).toEqual(["Done", "Upcoming"]);
 	// It opens the event that completed it.
 	const opened = await host!.event(A, "open-occurrence", { rowId: String(ids.own), item: due });
 	expect(opened.navigations).toEqual([{ screen: "events", select: String(event) }]);
@@ -333,14 +335,13 @@ test("the arrangement drawer shows each occurrence's status, and opens a payment
 	await settled();
 	const terms = card(row(A, "Harbor View lease"), "Terms");
 	const items = list(terms, "occurrences").items;
-	expect(items.map((i: any) => [i.title, i.subtitle, i.icon])).toEqual([
-		["Rent, Nov 2026", "Settled · Paid on Nov 2, 2026", "circle-check"],
-		["Rent, Dec 2026", "Overdue since Dec 1, 2026 · $500 of $2,000 paid", "circle-alert"],
-		["Rent, Jan 2027", "Due in 13 days", "circle-dashed"],
+	// Each one's status at a glance as a pill, when it was due and what's paid below, the amount on the right.
+	expect(items.map((i: any) => [i.title, i.suffix?.text, i.suffix?.color, i.subtitle, i.meta, i.icon])).toEqual([
+		["Rent, Nov 2026", "Settled", "success", "Paid on Nov 2, 2026", "$2,000.00", "circle-check"],
+		["Rent, Dec 2026", "Overdue", "danger", "Due Dec 1, 2026 · $500.00 of $2,000.00 paid", "$2,000.00", "circle-alert"],
+		// Nothing paid yet: no "$0 of".
+		["Rent, Jan 2027", "Due in 13 days", "info", "Due Jan 1, 2027", "$2,000.00", "circle-dashed"],
 	]);
-	expect(items[1].meta).toBe("$500 of $2,000 paid");
-	// Nothing paid yet: no "$0 of" beside it.
-	expect(items[2].meta).toBeUndefined();
 	expect(list(terms, "occurrences").open).toBeDefined();
 	const opened = await host!.event(A, "open-occurrence", { rowId: String(ids.lease), item: id(ids.rent, "2026-12-01") });
 	expect(opened.error).toBeUndefined();

@@ -1,3 +1,5 @@
+import { DEFAULT_PREFERENCES } from "@toolbelt/sdk";
+import { setPreferences } from "../src/format";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -346,7 +348,12 @@ test("measurements: numbers as people write them, units kept per quantity, past 
 	expect(parseNumber("-3")).toBe(-3);
 	expect(() => parseNumber("12km")).toThrow("must be a number");
 	expect(() => parseNumber("")).toThrow(Invalid);
-	expect(measured({ value: 84900, unit: "km" })).toBe("84,900 km");
+	expect(measured({ value: 84900, unit: "km" })).toBe("84,900\u00a0km");
+	// A reading keeps the unit it was recorded in, its number by the person's region.
+	setPreferences({ ...DEFAULT_PREFERENCES, region: "HU", measurement: "metric" });
+	expect(parseNumber("1 250,5")).toBe(1250.5);
+	expect(measured({ value: 84900.5, unit: "mi" })).toBe("84\u00a0900,5\u00a0mi");
+	setPreferences(DEFAULT_PREFERENCES);
 	expect(measured({ value: 4.25, unit: "" })).toBe("4.25");
 	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
 	w.addMeasurement({ thing: car, quantity: "Odometer", value: 100, unit: "km", date: "2026-01-01" });

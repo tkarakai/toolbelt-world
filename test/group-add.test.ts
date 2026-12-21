@@ -12,7 +12,7 @@ import { world } from "../src/plugin";
 import { Store } from "../src/store";
 import manifest from "../toolbelt.json";
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.options-field", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "navigate"];
+const CAPS = ["ui.core", "ui.typed-values", "preferences", "agent.declared-map", "ui.tag-multiple", "ui.options-field", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "navigate"];
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
 const H = surface(EVENTS);
@@ -53,7 +53,7 @@ async function start(caps: string[]) {
 		w.addArrangement({ kind: w.arrangementKindNamed("Insurance")!.id, parties: [[insurer.id], [car.id]], renews: "2027-03-01" });
 		w.addArrangement({ kind: w.arrangementKindNamed("Lease")!.id, parties: [[insurer.id], [me]], ends: "2025-01-31" });
 	});
-	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock }));
+	host = fakeHost(world({ file, now: () => ++clock }));
 	await host.hello(caps);
 	for (const s of [T, A, H]) await host.open(s);
 }
