@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.5.1 — 2026-12-21
 - **No false "Reopened" on startup.** While Money is still starting, or its answer is on its way, World no longer says a payment is open: its status is left out until Money answers, so OnTrack keeps a reminder task it settled settled instead of reopening and settling it again on every cold start. World tells OnTrack once Money's answer comes, and keeps each answer it knew while Money is away. A past payment reads Checking while World asks, and Not confirmed only when Money really can't be asked; "Money isn't available" no longer flashes while ToolBelt starts.
 - **Reminders for overdue payments.** Turning on Remind me for a schedule now also makes a task for each of the latest overdue payments (up to 3, due within 60 days before) that Money says are still unpaid, and for a service that's overdue; while Money is starting, World waits for its answer instead of reminding about a payment already made.
 - An arrangement's Tasks card lists the tasks about its payments and services too, such as its reminder tasks.
