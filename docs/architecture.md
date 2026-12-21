@@ -195,9 +195,10 @@ start), `check` (refuses what doesn't hold and normalizes, so equal terms store 
 `reads` (the segment in words, and, given the segment before, only what changed), `brief` (a few
 words for the list) and, for some, `next` (what the segment in effect today says next, from World's
 records). A field's `id` is the key its value is stored and answered by, unique in its type; its
-form field id (`form`, else `id`) is unique across every type, except that two types may declare the
-very same field (`currency`), which is then one form field shown for both (checked when the module
-loads). A field's value is stored by its field type:
+form field id (`form`, else `id`) is unique across every type (checked when the module loads), so
+`currency` is `currency` in a commitment schedule and `loanCurrency` in a loan: a form lays its
+fields out in their declared order, and a field shared by two types would show where the first
+declared it. A field's value is stored by its field type:
 
 | Field type | Stored as | The form |
 | --- | --- | --- |

@@ -1187,7 +1187,7 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 		depositHolder3: ["Held by", "1"],
 		depositPayer3: ["Paid by", "2"],
 		depositAmount: ["Amount", ""],
-		currency: ["Currency", "USD"],
+		depositCurrency: ["Currency", "USD"],
 		refundable: ["Refundable", true],
 		depositDue: ["Due", "2027-01-01"],
 	});
@@ -1241,7 +1241,7 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	// A service interval: a reading chosen brings its unit.
 	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
 	await event(A, "field", { form: "term-head", field: "type", value: "service-interval" });
-	expect(dialogField("serviceQuantity")).toMatchObject({ type: "combobox", placeholder: "Odometer" });
+	expect(dialogField("serviceQuantity")).toMatchObject({ type: "combobox", placeholder: "Odometer", freeform: true, options: [{ value: "Boiler hours", label: "Boiler hours" }] });
 	await event(A, "field", { form: "term-fields", field: "serviceWhat", value: "Boiler inspection" });
 	await event(A, "field", { form: "term-fields", field: "serviceQuantity", value: "Boiler hours" });
 	expect(dialogField("serviceUnit").value).toBe("h");
@@ -1276,7 +1276,7 @@ test("a new type's Edit and Change from a date work as a schedule's: by its own 
 	});
 	const item = termItems()[0];
 	await event(A, "edit-term", { rowId: row(A, "Oak lease").id, item: item.id });
-	expect(dialogFields()).toMatchObject({ depositHolder3: ["Held by", "1"], depositPayer3: ["Paid by", "2"], depositAmount: ["Amount", "4000"], currency: ["Currency", "EUR"] });
+	expect(dialogFields()).toMatchObject({ depositHolder3: ["Held by", "1"], depositPayer3: ["Paid by", "2"], depositAmount: ["Amount", "4000"], depositCurrency: ["Currency", "EUR"] });
 	expect(dialogField("depositAmount").placeholder).toBe("4.000");
 	// In euros a decimal follows ",": the en-US way is refused with how to write it.
 	await event(A, "field", { form: "term-fields", field: "depositAmount", value: "4100.50" });

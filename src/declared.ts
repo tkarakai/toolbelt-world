@@ -127,15 +127,7 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 			return [[id, { ...base, type: "text", when }]];
 	}
 }
-/** Every type's form fields; a field two types declare alike (the currency) is one field shown for both. */
-const TERM_FIELDS: Record<string, Record<string, unknown> & { when: { termType: string | string[] } }> = {};
-for (const t of TERM_TYPES)
-	for (const f of t.fields)
-		for (const [id, field] of termField(t, f)) {
-			const had = TERM_FIELDS[id];
-			if (had) had.when.termType = [...[had.when.termType].flat(), t.id];
-			else TERM_FIELDS[id] = field as (typeof TERM_FIELDS)[string];
-		}
+const TERM_FIELDS = Object.fromEntries(TERM_TYPES.flatMap((t) => t.fields.flatMap((f) => termField(t, f))));
 /** The fields a term field's `when` depends on: each a fact of the dialogs, a switch on or a choice's value. */
 const TERM_FACT_FIELDS = new Map(TERM_TYPES.flatMap((t) => t.fields.filter((f) => f.when).map((f) => t.fields.find((x) => x.id === f.when!.field)!)).map((f) => [formId(f), f]));
 /** A term dialog's facts: which dialog (`mode`), the term's type, how many roles the arrangement has, and the switches and choices fields depend on. */

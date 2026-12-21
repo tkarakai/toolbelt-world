@@ -23,7 +23,8 @@ export type TermField = {
 	id: string;
 	/**
 	 * The form field's id when it isn't `id`: form ids are unique across every type (a role field
-	 * adds the role count to it), unless two types declare the very same field (the currency).
+	 * adds the role count to it). A form lays its fields out in their declared order, so a field
+	 * shared by two types would show where the first declared it.
 	 */
 	form?: string;
 	label: string;
@@ -182,8 +183,8 @@ export function shiftDate(date: string, n: number, unit: "days" | "weeks" | "mon
 	return `${String(ny).padStart(4, "0")}-${String(nm + 1).padStart(2, "0")}-${String(Math.min(d, last)).padStart(2, "0")}`;
 }
 
-/** The currency field every type that counts money shares (one form field for all of them). */
-const CURRENCY_FIELD: TermField = { id: "currency", label: "Currency", type: "currency", required: true, describe: "Its currency, by ISO code (EUR, USD). Amounts are written that currency's way: 2,000.50 in USD, 2.000,50 in EUR." };
+/** The currency field of a type that counts money: stored as `currency` in each, a form field of its own in each so it shows in its type's order. */
+const currencyField = (form?: string): TermField => ({ id: "currency", ...(form && { form }), label: "Currency", type: "currency", required: true, describe: "Its currency, by ISO code (EUR, USD). Amounts are written that currency's way: 2,000.50 in USD, 2.000,50 in EUR." });
 /** How the money fields describe what they take. */
 const AMOUNT_WORDS = "written the currency's way (2,000.50 in USD, 2.000,50 in EUR; digits alone, 2000, always work)";
 
@@ -207,7 +208,7 @@ export const COMMITMENT_SCHEDULE: TermType = {
 		{ id: "variable", label: "Variable amount", type: "switch", describe: "On when the amount changes each time (a utility bill); Estimate then says about how much." },
 		{ id: "amount", label: "Amount", type: "money", currency: "currency", when: { field: "variable", is: false }, required: true, example: 2000, describe: `How much each time, ${AMOUNT_WORDS}.` },
 		{ id: "estimate", label: "Estimate", type: "money", currency: "currency", when: { field: "variable", is: true }, placeholder: "Optional", describe: `About how much each time, if known, ${AMOUNT_WORDS}; empty when not.` },
-		CURRENCY_FIELD,
+		currencyField(),
 		{ id: "recurrence", label: "Repeats", type: "recurrence", none: "Once", anchor: "due", describe: "How often it's due, counted from the first due date; Once when it's due a single time." },
 		{ id: "due", label: "First due", type: "date", required: true, describe: "The first day it's due: a repeat counts from it." },
 	],
@@ -314,7 +315,7 @@ export const LOAN: TermType = {
 		{ id: "lender", form: "loanLender", label: "Lender", type: "role", required: true, describe: "The role that lends the money." },
 		{ id: "borrower", form: "loanBorrower", label: "Borrower", type: "role", required: true, describe: "The role that borrows it; another role than Lender." },
 		{ id: "principal", label: "Principal", type: "money", currency: "currency", required: true, example: 300000, describe: `How much was lent, ${AMOUNT_WORDS}.` },
-		CURRENCY_FIELD,
+		currencyField("loanCurrency"),
 		{ id: "disbursed", label: "Paid out", type: "date", required: true, describe: "The day the money was paid out (disbursed)." },
 		{ id: "termBy", form: "loanTermBy", label: "Term", type: "choice", options: TERM_BY, required: true, describe: "months: its term is a number of months from the day it was paid out (Months); maturity: it runs until a date (Matures)." },
 		{ id: "months", form: "loanMonths", label: "Months", type: "number", when: { field: "termBy", is: "months" }, required: true, placeholder: "300", describe: "Its term in months from the day it was paid out (300 for 25 years)." },
@@ -353,7 +354,7 @@ export const DEPOSIT: TermType = {
 		{ id: "holder", form: "depositHolder", label: "Held by", type: "role", required: true, describe: "The role that holds the deposit (a landlord)." },
 		{ id: "payer", form: "depositPayer", label: "Paid by", type: "role", required: true, describe: "The role that paid it (a tenant); another role than Held by." },
 		{ id: "amount", form: "depositAmount", label: "Amount", type: "money", currency: "currency", required: true, example: 4000, describe: `How much, ${AMOUNT_WORDS}.` },
-		CURRENCY_FIELD,
+		currencyField("depositCurrency"),
 		{ id: "refundable", label: "Refundable", type: "switch", describe: "On when it's paid back at the end (less any agreed deductions)." },
 		{ id: "due", form: "depositDue", label: "Due", type: "date", describe: "The day it's due, if it has one." },
 	],
@@ -396,7 +397,7 @@ export const BILLING_RATE: TermType = {
 		{ id: "creditor", form: "billingCreditor", label: "Bills", type: "role", required: true, describe: "The role that does the work and bills for it." },
 		{ id: "debtor", form: "billingDebtor", label: "Billed", type: "role", required: true, describe: "The role that's billed and pays; another role than Bills." },
 		{ id: "amount", form: "billingAmount", label: "Rate", type: "money", currency: "currency", required: true, example: 120, describe: `How much per unit, or the whole fixed fee, ${AMOUNT_WORDS}.` },
-		CURRENCY_FIELD,
+		currencyField("billingCurrency"),
 		{ id: "per", label: "Per", type: "choice", options: PER, required: true, describe: "What the rate is for: hour, day, week, month, or fixed (one fee for the whole work)." },
 		{ id: "cadence", label: "Invoiced", type: "recurrence", none: "On completion", describe: "How often it invoices (monthly, every 2 weeks); On completion (none) when it invoices once the work is done." },
 		{ id: "net", label: "Payment due (days)", type: "number", placeholder: "30", describe: "How many days after an invoice payment is due (30 for net 30; 0 on receipt); empty when not agreed." },
@@ -551,19 +552,17 @@ export const SERVICE_INTERVAL: TermType = {
 export const TERM_TYPES: TermType[] = [COMMITMENT_SCHEDULE, INTEREST_RATE, LOAN, DEPOSIT, BILLING_RATE, NOTICE_PERIOD, RENEWAL, SERVICE_INTERVAL];
 export const termType = (id: string) => TERM_TYPES.find((t) => t.id === id);
 
-// Form ids are unique across every type, unless two types declare the very same field; a type's
-// field ids are unique in it, and a `when` or `currency` names a field of its own type.
+// Form ids are unique across every type; a type's field ids are unique in it, and a `when` or
+// `currency` names a field of its own type.
 {
-	const forms = new Map<string, string>();
+	const forms = new Set<string>();
 	for (const t of TERM_TYPES) {
 		const ids = new Set<string>();
 		for (const f of t.fields) {
 			if (ids.has(f.id)) throw new Error(`term field ${t.id}.${f.id} is declared twice`);
+			if (forms.has(formId(f))) throw new Error(`term form field ${formId(f)} is declared twice`);
 			ids.add(f.id);
-			const json = JSON.stringify(f);
-			const had = forms.get(formId(f));
-			if (had !== undefined && had !== json) throw new Error(`term form field ${formId(f)} is declared differently twice`);
-			forms.set(formId(f), json);
+			forms.add(formId(f));
 		}
 		for (const f of t.fields) {
 			if (f.when && !t.fields.some((x) => x.id === f.when!.field && (x.type === "switch" || x.type === "choice"))) throw new Error(`term field ${t.id}.${f.id} depends on a field its type lacks`);
