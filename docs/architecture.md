@@ -11,7 +11,8 @@ data, on one Mac: there are no accounts and no sharing.
 | `src/plugin.ts` | The plugin: lifecycle, events, reverts, the dialogs' drafts, opening files. |
 | `src/declared.ts` | Everything the screens offer, declared once (`declarePlugin`): agents' map and the screens' builders. |
 | `src/ui.ts` | How the screens look: tables, drawers, dialogs; search and filters. |
-| `src/model.ts` | What World keeps and its rules: kinds, things, Me, arrangements with their roles, happenings, measurements, documents, labels, dates. |
+| `src/model.ts` | What World keeps and its rules: kinds, things, Me, arrangements with their roles and shares, terms and their timelines, happenings, measurements, documents, labels, dates. |
+| `src/terms.ts` | The types of term (`TERM_TYPES`): each one's fields, checks and how it reads; money and currencies. |
 | `src/store.ts` | The SQLite database: records and their revisions. |
 | `src/upgrade.ts` | Upgrades an older `world.sqlite` to the schema the code reads. |
 | `src/migrate.ts` | The manifest's migration entry (`migrate.js`): runs `upgrade.ts` on ToolBelt's staged data. |
@@ -27,8 +28,8 @@ event returns, so `prepare` always answers ready.
 
 | Table | Columns |
 | --- | --- |
-| `meta` | `key`, `value`: `schema`, the data schema (2), checked on open; `self`, Me's id; `seeded`, set once the default kinds are made |
-| `record` | `id` (one AUTOINCREMENT sequence: a deleted record's id is never given to another, of any type), `type` (`kind`, `arrangement-kind`, `thing`, `arrangement`, `happening`, `measurement`, `document`), `created` (epoch ms) |
+| `meta` | `key`, `value`: `schema`, the data schema (3), checked on open; `self`, Me's id; `seeded`, set once the default kinds are made |
+| `record` | `id` (one AUTOINCREMENT sequence: a deleted record's id is never given to another, of any type), `type` (`kind`, `arrangement-kind`, `thing`, `arrangement`, `term`, `happening`, `measurement`, `document`), `created` (epoch ms) |
 | `revision` | `record`, `rev` (1, 2, …), `state` (JSON), `valid_from`, `recorded_at` |
 
 **Facts are never overwritten.** Every change adds a revision holding the record's whole state
@@ -59,6 +60,15 @@ become its `involved`. `seeded` is set, so the
 defaults aren't made again. `test/fixtures/world-0.1.0.sqlite`, made by World 0.1.0's own code,
 is what the tests and `verify-package.ts` upgrade.
 
+**Schema 2 → 3** (World 0.4.0 → the next version): every revision of every kind of arrangement
+gives each role `shares: false` and `owns: false`. Then the kind named Ownership (without case),
+if it still has a participant role named Owner, gets one new revision (recorded at the upgrade,
+`valid_from` null) turning that role's `shares` and `owns` on, as a new World has them: a kind the
+person renamed, or whose Owner they renamed or made the subject, is left as they made it. No
+assignment gets a share: an unrecorded share is allowed. A database at schema 1 takes both steps in
+the same transaction. `test/fixtures/world-0.4.0.sqlite`, made by World 0.4.0's own code, is what
+the tests and `verify-package.ts` upgrade from schema 2.
+
 ### Kinds
 
 `{ name, plural, color, icon, order }`: what a thing is. They are the person's: a new World
@@ -76,9 +86,13 @@ take the new kind.
 `{ name, verb, color, icon, order, roles }`: what an arrangement is, and the roles every
 arrangement of it has. The defaults (`DEFAULT_ARRANGEMENT_KINDS`): Ownership (Owner, Owned: "owns"), Insurance
 (Insurer, Insured, Policyholder), Care, Service, Employment, Lease, Membership, Subscription,
-Warranty and Loan. A role (`RoleTemplate`) is `{ id, name, participation, kinds, color? }`: its name, unique
+Warranty and Loan. A role (`RoleTemplate`) is `{ id, name, participation, kinds, shares, owns, color? }`: its name, unique
 in the kind; whether it is a participant (someone taking part) or the subject (what it's about);
-the kinds it takes (any when empty); and its color, a hue. A role without one (the defaults, and
+the kinds it takes (any when empty); whether its assignments carry a share (`shares`) and whether
+holding it means owning the arrangement's subject (`owns`: only with `shares`, and only for a
+participant); and its color, a hue. Both flags are off for every default role but Ownership's
+Owner, and a new role starts with both off. Nothing about money or owning is ever read from a
+role's name: a consumer that wants the owners looks for `owns`. A role without one (the defaults, and
 roles from before colors) shows its kind's color, a subject slate (`roleColor`), until the
 person's first Save of the kind's dialog stores what its dot showed. At most six roles (`MAX_ROLES`). `verb` (at most 60
 characters) reads the arrangement as "{first role} {verb} {second role}". A new kind, from
@@ -110,9 +124,12 @@ relationship between things, each in a role (LifeOR2's arrangement and its assig
 definitions are its kind's, `roles(a)`). Its kind is always one of the person's and can only be
 changed (`setArrangementKind`): each assignment moves to the new kind's role of the same name,
 without case, and one with none, or whose thing the role wouldn't take, is dropped, only when the
-caller says so (`drop`, after `kindChange` has named them); otherwise the change is refused. An **assignment** is `{ id, role, thing, from, to, added }`: a thing in a role, with when
-it was (`from`, `to`: local dates, "" for from the start and still) and the day World learned it
-(`added`). Several things can be in a role, and a thing in several roles. A thing must be of a
+caller says so (`drop`, after `kindChange` has named them); otherwise the change is refused. Its
+terms move to the roles of the same name too; a term naming a role the new kind has no place for
+refuses the change, as removing such a role from the kind does, until that term is changed or
+deleted. An **assignment** is `{ id, role, thing, from, to, added, share? }`: a thing in a role, with when
+it was (`from`, `to`: local dates, "" for from the start and still), the day World learned it
+(`added`) and, in a role that `shares`, its share. Several things can be in a role, and a thing in several roles. A thing must be of a
 kind its role takes. At most 200 assignments.
 
 A role's pills (`setRole`) say who is in it now: a thing added comes in today, or from the start
@@ -128,7 +145,75 @@ arrangement **reads** (`title`) as its own name, else its kind's verb between it
 current things ("Harbor Mutual insures Blue hatchback"; "Me and Sam own the house", the verb made
 plural by `pluralVerb`), else as its kind with all its current things ("Lease: Harbor Mutual"),
 and has **ended** once its end date is before today. There is no status: ended comes from the end
-date. Ownership shares come later, with money.
+date.
+
+**Shares.** An assignment's `share` is in basis points, an integer from 0 to 10,000 (`WHOLE`: 60%
+is 6000), or absent when nobody has said. Within a role, the shares of the assignments that hold
+on any day add up to at most 10,000 (`checkShares`, checked at each assignment's `from`); less is
+fine, the rest unrecorded. A share changes over time as its assignment does: changing a recorded
+share in the drawer (`setRole` with `{ thing, share }`) ends the assignment yesterday and starts
+one today with the new share, unless World learned of the assignment today or it starts today or
+later (then it is a correction, made in place), and recording a share where there was none, or clearing one, changes
+it in place; Edit dates corrects an assignment's dates and share together (`changeAssignment`).
+People write shares as "60", "60%", "33.33 %" or "0,5" (`parseShare`: at most two decimals, at
+most 100%). A role whose `shares` is turned off keeps its assignments' shares, but World neither
+shows nor counts nor answers them; turning it back on brings them back, checked.
+
+### Terms
+
+`{ arrangement, type, name, notes, timeline }`: what an arrangement says in numbers and dates (the
+rent, a premium, a deposit), as LifeOR2's typed terms. A term belongs to one arrangement and is
+deleted with it; at most 50 an arrangement (`MAX_TERMS`). `type` is the id of one of the types of
+term in `src/terms.ts`; `name` defaults to the type's label (1–200 characters).
+
+The **timeline** is the term over time: a complete list of segments `{ from, until, fields }` that
+don't overlap, at most 100 (`MAX_SEGMENTS`). The first's `from` is "" (from the arrangement's
+start) or a date; each later one starts on a later date; `until` is the next one's `from`, the
+first day the segment no longer holds, and the last's is "" (as long as the arrangement). World
+recomputes the `until`s, and merges neighbors with the same fields (`checkTimeline`). A segment's
+`fields` are its type's, checked by it. The segment on a day D is the one with
+(`from` = "" or `from` ≤ D) and (`until` = "" or D < `until`) (`segmentOn`); none before a dated first
+segment. The two ways a term changes keep World's two times apart:
+
+- **A change in the world** (`changeTermFrom(id, from, fields)`, Change from a date): a new
+  revision whose `valid_from` is `from`, adding a segment from that day with the new fields (or
+  rewriting the one that starts that day). It can't start before the term does: that's a
+  correction.
+- **A correction** (`correctSegment(id, index, { from?, fields? })`, Edit): a new revision, recorded
+  now with `valid_from` null, that rewrites one segment as it should always have been.
+  `changeTerm` corrects the name and notes.
+
+A new term (`addTerm`) has one segment, its revision valid from that segment's `from` (or null).
+
+**Types of term** (`TERM_TYPES`, a registry in code, not data: a new type needs no schema change,
+only an entry): each `TermType` has an `id`, a `label`, `fields` (`TermField`: id, label, a field
+type of `role`, `money`, `currency`, `switch`, `recurrence`, `date` or `text`, and when it's shown:
+`when: { field, is }`), `initial` (a new term's fields, given the kind's roles, the currency last
+used and the arrangement's start), `check` (refuses what doesn't hold and normalizes, so equal
+terms store equal bytes) and `reads` (the segment in words, and, given the segment before, only
+what changed). A field's value is stored as: a role field the role's id (a number: renaming the
+role renames it everywhere), money an integer in the currency's minor units (cents; yen have none,
+dinars three: `CURRENCIES`), a currency its ISO 4217 code, a recurrence the SDK's `Recurrence` or
+null, a date `YYYY-MM-DD`. The form's text goes through `parseFields` (the role pickers' positions to
+role ids, "€2,000" to 200000, a typed repeat rule through `parseRecurrence`) and back through
+`formatFields`.
+
+One type so far, **commitment schedule** (`commitment-schedule`): who pays whom, how much, and
+when. Fields: `debtor` (Pays) and `creditor` (Receives), two different roles of the arrangement's
+kind; `variable`; `amount` (more than zero; null when `variable`) or, when `variable`, an optional
+`estimate`; `currency`; `recurrence` (null: once); `due`, the first due date, which anchors the
+recurrence. It reads "Tenants pay Landlord €2,000 monthly from Jan 1, 2026", "Tenants pay
+Landlord €4,000 once on Jan 1, 2026", "… a variable amount (about €150) …". A term reads as its
+segments joined: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,100 from Mar 1,
+2027" (`termWords`, `timelineWords`). Its occurrences in a segment are the recurrence's dates from
+`due` (the SDK's `occurrences(recurrence, due, …)`) that fall in [`from`, `until`): each later
+segment keeps its own `due`, so a change of amount from Mar 1 keeps paying on the same days.
+
+Candidate types, none built: premium (insurance: payer, insurer, amount, frequency, and what it
+covers), salary (employer, employee, gross amount, pay frequency), loan (lender, borrower,
+principal, rate, term, repayment schedule), coverage (insurer, insured, limit, deductible), notice
+period (which party, how long), service level (provider, what, how often), and price indexation
+(how a commitment schedule's amount moves with an index).
 
 ### Happenings
 
@@ -219,20 +304,41 @@ counts each kind.
   arrangement with Party and Subject; empty is refused; a change that would drop anyone opens
   `kind-change`, which names them, and `confirm-kind-change` makes it, and only then the new
   kind a typed name asks for), one tags field per role of
-  its kind, labeled by it, with the things in it now as pills over the `involved` vocabulary,
-  Starts, Renews, Ends, Replaces and Part of (choices over the `arrangements` vocabulary) and
-  Notes. Then **Dates & history** (`dates`, collapsible and closed with `ui.collapsible-cards`):
-  every assignment, its role and dates, ended ones muted; Edit dates opens `assignment-edit`,
+  its kind, labeled by it, with the things in it now as pills over the `involved` vocabulary (in a
+  role that `shares`, each pill shows its share: "Me 60%"), Starts, Renews, Ends, Replaces and
+  Part of (choices over the `arrangements` vocabulary) and Notes. Then **Tasks** and **Terms**
+  (`terms`): each term by its name, read in words over its whole timeline, with Edit, Change from
+  a date and Delete; Add term (empty, the card says what terms are for). Then **Dates & history** (`dates`, collapsible and closed with `ui.collapsible-cards`):
+  every assignment, its role (with its share: "Owner · 60%") and dates, ended ones muted; Edit
+  dates opens `assignment-edit` ("Edit dates and share" in a role that shares, with Share),
   Delete removes a mistake, and with `ui.list-open` clicking one opens the thing (`open-party`).
   **Linked arrangements**:
   Replaces, Replaced by, Part of and Includes, each opening the other (`open-linked`). **What
   happened**: as on a thing, with Log a happening involving the arrangement.
 - New arrangement starts empty, Name first and no kind; choosing a kind shows its roles, and a
   Kind typed as a new name shows a new kind's roles and adds the kind on Save.
+- **The term dialogs** (`term-new` "Add term", `term-edit` "Edit Rent", `term-change` "Change Rent
+  from a date") share two forms. `term-head`: Type (new only, a select over `term-types`; changing
+  it starts its fields again from the type's `initial`), Name and Notes (new and edit), Period on
+  (edit: the day whose period it corrects, today unless set; changing it loads that period) and
+  From (edit: when that period starts; change: from when the new fields hold, which loads the
+  fields in effect that day until one is changed). `term-fields`: the type's fields, each shown by
+  the facts `termType` and its `when` (`variable`), ending with how the segment reads ("Reads: …").
+  A kind with fewer than two roles says a commitment schedule needs two. Add term's Save is
+  `save-term`; Edit's `save-term-edit` corrects the name, notes and period in one transaction;
+  Change's `save-term-change` adds the segment; each records the term's words on the
+  arrangement's row (field Terms), and Delete records it gone.
 
 The form's role fields are six fixed slots (`role1`…`role6`), each shown only while the
 arrangement has that role (facts `role1`…), its label the role's name: a declared tags field's
-keys must be its whole vocabulary, so a field per role can't take a set of its own.
+keys must be its whole vocabulary, so a field per role can't take a set of its own. A role that
+shares uses `share1`…`share6` instead (fact `sharesN`): a tags field over the `shared-involved`
+vocabulary, whose entries are free-form, so each pill carries its share as its value ("60%"); a
+value is read by `parseShare`, and one without a share keeps the share it had.
+The term dialogs' role pickers follow the same rule: a select's options must be its declared set,
+so each role field is declared once per number of roles (`debtor2`…`debtor6`, `creditor2`…), its
+options the positions `1`…`N` labeled by the role names (`{role1}`…), shown while the fact `roles`
+is that number (`roleFieldId`).
 
 **Happenings** (`screen:happenings`): the table `happenings`, What happened, Involved and When,
 newest first, grouped by month. Search matches what happened, who it involved and its notes.
@@ -267,8 +373,11 @@ changes nothing until Save, which records each field it changed on the row.
   `arrangement-kind-draft` (Name, Reads as, Color, Icon), then `arrangement-kind-roles`: Roles as
   an `options` field (`ui.options-field`: renamed in place, added, removed, dragged; each item
   counts who is in it now; with `colors` each item's dot opens the swatches, and a new item comes
-  with the hue the host gives it, the list's least used), and for each role in the list, Place (`placeN`) and Takes (`takesN`),
-  labeled by its name. The draft keeps each role by a key (`r<id>` for the kind's, `new<n>` for
+  with the hue the host gives it, the list's least used), and for each role in the list, Place (`placeN`), Takes (`takesN`),
+  "{role} holds shares" (`sharesN`) and, while it does and is a participant (facts `sharesN`,
+  `subjectN`), "{role} owns the subject" (`ownsN`), labeled by its name. Turning shares off, or
+  making the role the subject, turns owning off. The Roles column's pill says "holds shares" and
+  "owning the subject" when hovered. The draft keeps each role by a key (`r<id>` for the kind's, `new<n>` for
   added ones), and Save sends them to `World.saveArrangementKind` (`setRoles`): ids keep their
   roles, new ones get the next ids, and a role left out is removed with whoever was in it. While a
   removed role has people or things in it (`roleLosses`), the dialog lists them and its fact
@@ -276,7 +385,10 @@ changes nothing until Save, which records each field it changed on the row.
   A used kind's delete asks where its arrangements go (`arrangement-kind-delete`), naming who the
   chosen kind has no place for.
 
-**Sandbox mode**: a sandboxed profile with only Me starts with `SAMPLE`, `SAMPLE_ARRANGEMENTS` and
+**Sandbox mode**: a sandboxed profile with only Me starts with `SAMPLE`, `SAMPLE_ARRANGEMENTS`
+(owners' shares, among them Maple Street house, Me's alone until 2022 and Me's and Sam's half each
+since), `SAMPLE_TERMS` (the Harbor View lease's rent rising on Mar 1, 2027, its deposit and
+variable utilities, and the car insurance's premium),
 `SAMPLE_HAPPENINGS`, `SAMPLE_MEASUREMENTS` (dated back from today) and `SAMPLE_DOCUMENTS`, fictional,
 once. Sample documents with text are written into World's data folder (`Sample documents`); one
 without stays missing, to show that state.
@@ -286,7 +398,7 @@ without stays missing, to show that state.
 The contracts are public and versioned: a new major `api` for anything that breaks callers, a new
 minor for additions. Both need capability `services` (optional: without it, World works alone).
 
-### `subjects` (World provides, API 1.3.0)
+### `subjects` (World provides, API 1.4.0)
 
 A subject is one of World's things, arrangements or happenings: `{ id, type, typeLabel, name,
 label, kind, kindLabel, icon, archived, self, date?, screen }`. `id` is World's id as text and stays when the
@@ -306,9 +418,48 @@ sees the same subjects: they are the person's, not the caller's.
 | `list` | `{ query?, limit?, archived?, types? }`: `types` (1.1) some of `thing`, `arrangement`, `happening` (`thing` alone when left out, as 1.0 answered); `query` matches every word in a name, kind or notes (an arrangement's people and things too); `limit` 1–500 (200); archived things and ended arrangements only with `archived: true` | `{ subjects, total }`: things in People & things' order, then arrangements in Arrangements' order, then happenings newest first; `total` counts all that matched |
 | `get` | `{ ids: [...] }`, at most 500 | `{ subjects }`, each with `dates`: `[{ what, date }]` from today on, soonest first: a thing's arrangements' renewals and ends and its documents' expiries, an arrangement's own, none for a happening; ids World doesn't have are left out |
 | `recordHappening` | `{ title, date?, subjects?, notes? }`: as New happening takes them, `date` today or earlier (today); `subjects` things or (1.1) arrangements | `{ id }` of the happening |
+| `arrangements` (1.4) | `{ ids?, termTypes? }`: `ids` arrangement ids, at most 500 (every arrangement, ended ones too, in Arrangements' order of kinds when left out); `termTypes` at most 50 type ids: only those terms, and only arrangements with one | `{ arrangements: [ArrangementDetail] }`; ids that aren't arrangements are left out |
 
 Params World would refuse (a bad id, a future date, an empty title) answer `invalid` with words
 people can read. `forget` deletes nothing: a happening a caller recorded is the person's.
+
+**Arrangements in detail (1.4).** `arrangements` is a method of its own, so `get` and `list` answer
+1.0–1.3 consumers exactly as before. An `ArrangementDetail` is:
+
+```ts
+{
+  id, name, label, kind, kindLabel,          // as the subject answers them
+  starts, renews, ends: string,              // local dates or ""
+  ended: boolean, screen: "arrangements",
+  roles: [{
+    id: string, name: string, participation: "participant" | "subject",
+    shares: boolean,                         // its assignments carry shares
+    owns: boolean,                           // holding it means owning the subject
+    things: string[],                        // the ids of the things in it today
+    assignments: [{ id, thing, thingLabel, from, to,   // from/to: local dates, "" = from the start / still
+                    share: number | null }], // basis points (6000 = 60%); null when unrecorded or the role doesn't share
+  }],
+  terms: [{
+    id, type, typeLabel, name, notes,
+    reads: string,                           // the whole timeline in words
+    timeline: [{ from, until, fields }],     // from "" = from the start; until = first day it no longer holds, "" = open
+  }],
+}
+```
+
+A term's `fields` are its type's as World stores them, except that a role field is resolved to
+`{ role, roleLabel, things }` (or null): the role's id, its name, and the ids of the things in it
+today. A commitment schedule's fields: `debtor`, `creditor` (roles), `variable` (boolean),
+`amount` and `estimate` (integers in the currency's minor units, or null), `currency` (ISO 4217),
+`recurrence` (the SDK's `Recurrence`, or null for once), `due` (the first due date). A consumer
+gets the occurrences of a segment with the SDK's `occurrences(recurrence, due, …)`, keeping those
+in [`from`, `until`) (and `due` itself when `recurrence` is null).
+
+**Who is in a role on a date.** `things` is today's. For a date D, take the role's `assignments`
+with (`from` = "" or `from` ≤ D) and (`to` = "" or `to` ≥ D): `from` and `to` are inclusive. Their
+`share`s are the split on D (adding up to at most 10,000; the rest unrecorded); the payer of a
+commitment schedule's occurrence on D is the `debtor` role's things on D, split by their shares
+when the role shares. Owners are the things in roles with `owns`, never a role found by its name.
 
 **Change signals (1.3).** With `services.changes` (optional; ToolBelt 0.47), World tells every
 consumer allowed to use `subjects` what a change altered, once it has committed:
@@ -317,6 +468,7 @@ consumer allowed to use `subjects` what a change altered, once it has committed:
 | --- | --- |
 | A thing, an arrangement or a happening added, changed or deleted (in a drawer, a dialog, a revert, an agent's change, `recordHappening`) | `ids`: its id, and the ids of every other subject whose answer (with `get`'s `dates`) or the words `list` searches it by changed with it: renaming a thing renames the arrangements it's in and changes their parties' words, an arrangement's renewal is in its people's and things' dates, deleting a thing takes it out of its arrangements and happenings |
 | A document added, changed or removed | `ids`: its thing's, when its title or expiry is in the thing's `dates` |
+| A term added, changed (a correction or a change from a date) or deleted, or a share or its dates changed | `ids`: the arrangement's (`subjectAnswers` includes each arrangement's `ArrangementDetail`) |
 | A kind or a kind of arrangement added, renamed, recolored, given another icon, reordered or deleted, or its roles changed | no ids (`all`): it can change how many subjects read and the order `list` answers in |
 | More than 100 subjects changed at once | no ids (`all`) |
 | A measurement, settings | none: not in any answer |
@@ -385,7 +537,11 @@ OnTrack. Following a link between screens (`open-arrangement`, `open-party`, `op
 `open-involved`, `open-linked`) is the person's only.
 Deletes are `destructive` and always ask; Open and Show in Finder are `external`. A thing's
 documents and measurements are lists (`agent.lists`): agents run an item's action with row and
-item.
+item. An arrangement's `terms` are a list too: Add term opens `term-new` (its description lists
+the types and their fields, `TERM_TYPE_WORDS`), and an agent picks the type first, then the fields
+the type shows (`debtorN`/`creditorN` for the kind's N roles, as positions; Amount as text such as
+"2,000"; Repeats as a `Recurrence`); Edit, Change from a date and Delete are item actions. A role
+that shares is set with `shareN`, each pill's value its share ("60%").
 
 ## Tests
 
@@ -395,19 +551,28 @@ kinds of arrangement, editing, reordering and deleting them, roles that every ar
 kind shares and what they take, changing an arrangement's kind, keeping things' and roles' kinds in
 step, a role's pills and their dates, Replaces and Part of, how
 arrangements read (with plural verbs), ended, deleting a party; happenings' checks, order and
-deleting a thing; happenings that involve arrangements, and deleting one. `test/upgrade.test.ts` upgrades the 0.1.0 fixture: kinds, roles, every revision,
-and a failure that leaves it as it was. `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
+deleting a thing; happenings that involve arrangements, and deleting one. `test/terms.test.ts`:
+shares (parsing, sums over overlapping periods, a share changed over time, the role flags), money,
+the commitment schedule's checks, timelines (adding, changing from a date, correcting, merging, the
+segment on a day), how terms read, kind changes and role removals that terms refuse, and deletes.
+`test/upgrade.test.ts` upgrades the 0.1.0 fixture (kinds, roles, every revision, a failure that
+leaves it as it was) and the 0.4.0 fixture (the role flags, Ownership's new revision, a renamed
+kind left alone, a failure). `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
 refusals, Make a task and Make a renewal task, a failed and a slow provider, not allowed, absent,
 and an older host; change signals: the ids a thing's, an arrangement's and a happening's change
 sends (with those it reaches), none for a measurement or an unchanged edit, no ids for a kind,
 `yours` for a happening recorded answering a call, nothing without the capability; OnTrack's
 signals asking again and drawing only when the tasks differ, asking once more after an answer on
-its way, and the timer off with signals and on without them or from an older provider. `test/plugin.test.ts` runs the plugin on the SDK's
+its way, and the timer off with signals and on without them or from an older provider;
+`arrangements` (roles, shares, terms with resolved roles, filters, refusals) and the signals terms
+and shares send. `test/plugin.test.ts` runs the plugin on the SDK's
 fake host: every render is checked against the declaration (`host.rejected`) and every message
 against the host's validators (`host.invalid`); it covers the four screens (Settings with its two tables and their dialogs), their drawers, New
 dialogs and refusals, kind changes and role removals that ask first, Log a happening from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
-Archive and its revert, deletes, links between screens, search and filters, the sandbox sample
+Archive and its revert, deletes, links between screens, search and filters, the Terms card and its dialogs (Add term, Edit by
+Period on, Change from a date, Delete), share pills and Edit dates' Share, the settings' share and
+owns switches, the sandbox sample terms and shares
 measurements and documents (opening through an injected opener, the sandbox's refusal to open, the
 sample's relative paths), and hosts without `ui.history` or `ui.list-open`. `scripts/verify-package.ts` runs the built
 archive as ToolBelt does, adds a thing through events and checks `world.sqlite` keeps it, then runs
-`migrate.js` on a copy of the 0.1.0 fixture as ToolBelt's migration request does.
+`migrate.js` on copies of the 0.1.0 and 0.4.0 fixtures as ToolBelt's migration request does.

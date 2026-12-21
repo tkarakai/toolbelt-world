@@ -5,6 +5,7 @@
 // Things, arrangements and happenings each have a screen; Settings holds the kinds of both.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
 import { MAX_ROLES, PARTICIPATIONS, type Arrangement, type Thing } from "./model";
+import { CURRENCIES, roleFieldId, TERM_TYPES, type TermField } from "./terms";
 
 /** The screens, by manifest id, and their surfaces. */
 export const THINGS = "things";
@@ -18,6 +19,9 @@ export const ARCHIVED = "yes";
 
 /** An arrangement's role slots: its roles' pill fields, `role1` to `role6`, each shown while it has that many roles. */
 export const ROLE_SLOTS = Array.from({ length: MAX_ROLES }, (_, i) => `role${i + 1}`);
+/** The same slots for a role whose assignments carry shares: `share1` to `share6`, pills with a percentage. */
+export const SHARE_SLOTS = Array.from({ length: MAX_ROLES }, (_, i) => `share${i + 1}`);
+const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth"];
 
 /** What a new thing is, for agents: what World keeps, and what goes to OnTrack instead. */
 const NAMES = "Its name in the person's words: a person (Dr. Kim), an organization (Acme Insurance), a home (Lake house), a vehicle (Blue Civic), a pet, a device or a place. Something to do about it is a task in OnTrack, not a thing here.";
@@ -25,14 +29,19 @@ const KIND = 'What it is: one of the person\'s kinds by name (Vocabulary "kind-n
 const ARRANGEMENT_KIND = 'Its kind, by name: one of the person\'s kinds of arrangement (Vocabulary "arrangement-kind-names"), or a new one\'s name, which adds it with a Party and a Subject role. Its roles are its kind\'s. Changing it moves each person or thing to the role of the same name in the new kind; when some have none, it asks first (the Change kind dialog). It always has one.';
 const ROLE = (n: number) =>
 	`Who or what is in its ${["first", "second", "third", "fourth", "fifth", "sixth"][n]} role, labelled with the role's name (Insurer, Insured, Owner…; the row's map line shows them), as tags of people and things in World by the person's words for them; the person themselves is Me. Setting it says who is in that role now: one taken out has ended (or is deleted when added today), one added starts today.`;
+const SHARE = (n: number) =>
+	`Who or what is in its ${ORDINALS[n]} role, which carries shares: tags of people and things in World by the person's words for them (the person is Me), each with its share as a percentage ("60%"), or no value when it isn't known. Shares in a role add up to at most 100% at a time. Setting it says who is in it now: one taken out has ended, one added starts today, and a share changed from one percentage to another ends the old one yesterday and holds from today.`;
 const LINK = (what: string) => `${what}, by the person's words for it (Vocabulary "arrangements"), or "" for none.`;
 
 /** A thing's facts, which its row's actions depend on. A true-or-false fact left out is false. */
 export const thingFacts = (t: Pick<Thing, "archived">, self: boolean, tasks = false): Facts => ({ ...(t.archived && { archived: true }), ...(self && { self: true }), ...(tasks && { tasks: true }) });
-/** How many role slots show: role1 … roleN true. */
-export const roleFacts = (roles: number): Facts => Object.fromEntries(ROLE_SLOTS.slice(0, Math.min(roles, MAX_ROLES)).map((r) => [r, true]));
-/** An arrangement's facts: OnTrack's tasks, a date to renew by, and its role slots (its kind's `roles` many). */
-export const arrangementFacts = (a: Pick<Arrangement, "renews" | "ends">, roles: number, tasks: boolean): Facts => ({
+/** How many role slots show: role1 … roleN true; sharesN for a role whose assignments carry shares. */
+export const roleFacts = (roles: number | { shares: boolean }[]): Facts => {
+	const list = typeof roles === "number" ? Array.from({ length: roles }, () => ({ shares: false })) : roles;
+	return Object.fromEntries(list.slice(0, MAX_ROLES).flatMap((r, i) => [[ROLE_SLOTS[i], true], ...(r.shares ? [[`shares${i + 1}`, true]] : [])]));
+};
+/** An arrangement's facts: OnTrack's tasks, a date to renew by, and its role slots (its kind's roles). */
+export const arrangementFacts = (a: Pick<Arrangement, "renews" | "ends">, roles: { shares: boolean }[], tasks: boolean): Facts => ({
 	...(tasks && { tasks: true }),
 	...((a.renews || a.ends) && { dated: true }),
 	...roleFacts(roles),
@@ -41,7 +50,12 @@ export const arrangementFacts = (a: Pick<Arrangement, "renews" | "ends">, roles:
 export const kindFacts = (used: boolean, first: boolean, last: boolean): Facts => ({ ...(used && { used: true }), ...(first && { first: true }), ...(last && { last: true }) });
 /** What the tasks facts say, for agents. */
 const TASKS_FACT = "World can use OnTrack's tasks (the person allowed it): its drawer lists the tasks about it and offers Make a task.";
-const ROLE_FACTS = Object.fromEntries(ROLE_SLOTS.map((r, i) => [r, { describe: `It has a ${["first", "second", "third", "fourth", "fifth", "sixth"][i]} role: field ${r} shows.` }]));
+const ROLE_FACTS = Object.fromEntries(
+	ROLE_SLOTS.flatMap((r, i) => [
+		[r, { describe: `It has a ${ORDINALS[i]} role: field ${r} shows, or ${SHARE_SLOTS[i]} when that role carries shares.` }],
+		[`shares${i + 1}`, { describe: `Its ${ORDINALS[i]} role carries shares: field ${SHARE_SLOTS[i]} shows instead of ${r}.` }],
+	]),
+);
 
 /** What happened, for agents: a past fact, not a plan. */
 const HAPPENED = "What happened, in a few words (Oil change, Rabies vaccination, Bought a new laptop). Only something that happened: something to do later is a task in OnTrack.";
@@ -66,7 +80,50 @@ export const bindLists = (read: Lists) => void (lists = read);
 let iconValues: string[] = [];
 export const bindIcons = (icons: string[]) => void (iconValues = icons);
 
-const ROLE_FIELDS = Object.fromEntries(ROLE_SLOTS.map((r, i) => [r, { label: `{${r}}`, type: "tags" as const, keys: { vocabulary: "involved" }, when: { [r]: true }, describe: ROLE(i) }]));
+const ROLE_FIELDS = Object.fromEntries(
+	ROLE_SLOTS.flatMap((r, i) => [
+		[r, { label: `{${r}}`, type: "tags" as const, keys: { vocabulary: "involved" }, when: { [r]: true, [`shares${i + 1}`]: false }, describe: ROLE(i) }],
+		[SHARE_SLOTS[i], { label: `{${r}}`, type: "tags" as const, keys: { vocabulary: "shared-involved" }, when: { [r]: true, [`shares${i + 1}`]: true }, describe: SHARE(i) }],
+	]),
+);
+
+// ── terms ──
+/** A dialog's role count, for the role fields of a term (their options are the arrangement's roles). */
+const ROLE_COUNTS = Array.from({ length: MAX_ROLES }, (_, i) => i + 1);
+/** A term type's field as declared form fields: a role field once per role count. */
+function termField(type: string, f: TermField): [string, object][] {
+	const when = { termType: type, ...(f.when && { [f.when.field]: f.when.is }) };
+	const base = { label: f.label, describe: f.describe, ...(f.required && { required: true }) };
+	switch (f.type) {
+		case "role":
+			return ROLE_COUNTS.map((n) => [
+				roleFieldId(f.id, n),
+				{ ...base, type: "select", options: ROLE_COUNTS.slice(0, n).map((i) => ({ value: String(i), label: `{role${i}}` })), when: { ...when, roles: String(n) }, describe: `${f.describe} By the role's place in the arrangement's kind ("1" its first role); the choices show the roles' names.` },
+			]);
+		case "money":
+			return [[f.id, { ...base, type: "text", when }]];
+		case "currency":
+			return [[f.id, { ...base, type: "select", options: CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} · ${c.label}` })), when }]];
+		case "switch":
+			return [[f.id, { ...base, type: "switch", when }]];
+		case "recurrence":
+			return [[f.id, { ...base, type: "recurrence", ...(f.none && { none: f.none }), when }]];
+		case "date":
+			return [[f.id, { ...base, type: "datetime", time: false, when }]];
+		default:
+			return [[f.id, { ...base, type: "text", when }]];
+	}
+}
+const TERM_FIELDS = Object.fromEntries(TERM_TYPES.flatMap((t) => t.fields.flatMap((f) => termField(t.id, f))));
+/** A term dialog's facts: which dialog (`mode`), the term's type, how many roles the arrangement has, and each switch field's value. */
+const TERM_DIALOG_FACTS = {
+	mode: { values: [{ value: "new", label: "Add term" }, { value: "edit", label: "Edit" }, { value: "change", label: "Change from a date" }], describe: "Which dialog: a new term, a correction, or a change from a date." },
+	termType: { values: TERM_TYPES.map((t) => ({ value: t.id, label: t.label })), describe: "The term's type: its fields show." },
+	roles: { values: ["0", ...ROLE_COUNTS.map(String)].map((n) => ({ value: n, label: `${n} roles` })), describe: "How many roles the arrangement's kind has: the role fields for that many show." },
+	...Object.fromEntries(TERM_TYPES.flatMap((t) => t.fields.filter((f) => f.type === "switch").map((f) => [f.id, { describe: `${f.label} is on.` }]))),
+};
+/** A term's fields depend on its type: what each type is, for agents. */
+const TERM_TYPE_WORDS = TERM_TYPES.map((t) => `${t.id} (${t.label}): ${t.describe}`).join(" ");
 const KIND_FIELDS = {
 	name: { label: "Name", type: "text" as const, describe: "The kind's name (Vehicle), as a thing's Kind reads." },
 	plural: { label: "Group", type: "text" as const, describe: "What People & things calls a group of them (Vehicles); the name when empty." },
@@ -86,6 +143,8 @@ const ROLES_FIELDS = {
 		ROLE_SLOTS.flatMap((r, i) => [
 			[`place${i + 1}`, { label: `{${r}}`, type: "select" as const, options: PARTICIPATIONS, when: { [r]: true }, describe: `Role ${i + 1}'s place. Participant: one of its parties (an insurer, a tenant). Subject: what it's about (the car insured, the house leased).` }],
 			[`takes${i + 1}`, { label: `{${r}} takes`, type: "tags" as const, keys: { vocabulary: "kind-flags" }, when: { [r]: true }, describe: `The kinds of thing role ${i + 1} takes; any when empty.` }],
+			[`shares${i + 1}`, { label: `{${r}} holds shares`, type: "switch" as const, when: { [r]: true }, describe: `On: each person or thing in role ${i + 1} holds a share of it (a percentage; at most 100% at a time).` }],
+			[`owns${i + 1}`, { label: `{${r}} owns the subject`, type: "switch" as const, when: { [r]: true, [`shares${i + 1}`]: true, [`subject${i + 1}`]: false }, describe: `On: role ${i + 1}'s shares are ownership of the arrangement's subject things (Ownership's Owner). Financial meaning comes from this, never from a role's name.` }],
 		]),
 	),
 };
@@ -124,7 +183,8 @@ export const ui = declarePlugin({
 					facts: { tasks: { describe: TASKS_FACT }, dated: { describe: "It has a renewal or end date." }, ...ROLE_FACTS },
 					forms: ["arrangement"],
 					lists: {
-						assignments: { label: "Dates & history", item: "<role>: <person or thing>, from and until", describe: "Who or what is or was in each role, with its dates (empty: from the arrangement's start, and still). The role fields set who is in them now; Edit dates corrects when. Roles are the kind's, set in Settings." },
+						terms: { label: "Terms", item: "<name>: how it reads, each change with the day it holds from", describe: `Its typed terms: ${TERM_TYPE_WORDS} Add term adds one; an item's Edit corrects it, Change from a date records a change in the world (rent rising from a day), Delete removes it.` },
+						assignments: { label: "Dates & history", item: "<role>: <person or thing>, its share in a role that carries shares, from and until", describe: "Who or what is or was in each role, with its share where the role carries shares and its dates (empty: from the arrangement's start, and still). The role fields set who is in them now; Edit dates corrects when and the share. Roles are the kind's, set in Settings." },
 					},
 				},
 			},
@@ -184,9 +244,16 @@ export const ui = declarePlugin({
 		"open-party": { effect: "view", agent: false, label: "Open", on: "details:arrangements", icon: "arrow-up-right" },
 		"open-linked": { effect: "view", agent: false, label: "Open", on: "details:arrangements", icon: "arrow-up-right" },
 		"confirm-kind-change": { effect: "destructive", describe: "The Change kind dialog's Change: moves the arrangement to the kind chosen; those with no role of the same name there leave it." },
-		"edit-assignment": { effect: "view", label: "Edit dates", on: "items:assignments", opens: "assignment-edit", icon: "calendar", describe: "Corrects when someone or something was in a role. It opens the Edit dates dialog, whose Save changes them." },
+		"edit-assignment": { effect: "view", label: "Edit dates", on: "items:assignments", opens: "assignment-edit", icon: "calendar", describe: "Corrects when someone or something was in a role, and its share where the role carries shares. It opens the Edit dates dialog, whose Save changes them." },
 		"save-assignment": { effect: "write", describe: "The Edit dates dialog's Save: changes the dates." },
 		"delete-assignment": { effect: "destructive", label: "Delete", on: "items:assignments", confirm: "Delete this for good, as a mistake? To say it ended, set its Until date instead.", icon: "trash-2", tone: "destructive", describe: "Deletes it as a mistake; ending it (Until) keeps it in the arrangement's past." },
+		"add-term": { effect: "view", label: "Add term", on: "details:arrangements", opens: "term-new", icon: "plus", describe: `Adds a typed term to it. It opens the Add term dialog: choose its type first, as its fields follow the type. ${TERM_TYPE_WORDS}` },
+		"save-term": { effect: "write", describe: "The Add term dialog's Save: adds the term." },
+		"edit-term": { effect: "view", label: "Edit", on: "items:terms", opens: "term-edit", icon: "pencil", describe: "Corrects a term: its name, notes, and the fields of the period in effect on a day (Period on; today unless set), or when that period starts. A correction, not a change in the world." },
+		"save-term-edit": { effect: "write", describe: "The Edit term dialog's Save: corrects it." },
+		"change-term": { effect: "view", label: "Change from a date", on: "items:terms", opens: "term-change", icon: "calendar-arrow-up", describe: "Records a change in the world from a day on (rent rising from Mar 1): the term has the new fields from then, the old ones before. It opens the dialog, whose Save records it." },
+		"save-term-change": { effect: "write", describe: "The Change from a date dialog's Save: records the change." },
+		"delete-term": { effect: "destructive", label: "Delete", on: "items:terms", confirm: "Delete this term for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes the term for good." },
 		"make-renewal-task": { effect: "view", label: "Make a renewal task", on: "details:arrangements", when: { tasks: true, dated: true }, opens: "task-new", icon: "list-plus", describe: "Makes a task in OnTrack to renew it, due when it renews (or ends), about the arrangement. It opens the Make a task dialog, filled in, whose Save makes it." },
 		// ── Happenings ──
 		"new-happening": { effect: "view", label: "New happening", on: `toolbar:${HAPPENINGS}`, opens: "happening-new", icon: "plus", primary: true, key: "n", describe: "Records something that happened. It opens the New happening dialog, whose Save adds it." },
@@ -224,13 +291,25 @@ export const ui = declarePlugin({
 		"document-new": { title: "Add document", forms: ["document-draft"], submit: ["save-document"] },
 		"document-edit": { title: "Edit document", forms: ["document-draft"], submit: ["save-document-edit"] },
 		"task-new": { title: "Make a task", forms: ["task-draft"], submit: ["save-task"] },
-		"assignment-edit": { title: "Edit dates", forms: ["assignment-draft"], submit: ["save-assignment"] },
+		"assignment-edit": { title: "{title}", forms: ["assignment-draft"], submit: ["save-assignment"], facts: { shares: { describe: "Its role carries shares: field share shows." } } },
+		"term-new": { title: "Add term", forms: ["term-head", "term-fields"], submit: ["save-term"], facts: TERM_DIALOG_FACTS },
+		"term-edit": { title: "Edit {name}", forms: ["term-head", "term-fields"], submit: ["save-term-edit"], facts: TERM_DIALOG_FACTS },
+		"term-change": { title: "Change {name} from a date", forms: ["term-head", "term-fields"], submit: ["save-term-change"], facts: TERM_DIALOG_FACTS },
 		kind: { title: "{title}", forms: ["kind-draft"], submit: ["save-kind"] },
 		"arrangement-kind": {
 			title: "{title}",
 			forms: ["arrangement-kind-draft", "arrangement-kind-roles"],
 			submit: ["save-arrangement-kind", "save-arrangement-kind-losing"],
-			facts: { ...Object.fromEntries(ROLE_SLOTS.map((r, i) => [r, { describe: `The list has a ${["first", "second", "third", "fourth", "fifth", "sixth"][i]} role: fields place${i + 1} and takes${i + 1} show.` }])), loses: { label: "a role it removes has people or things in it" } },
+			facts: {
+				...Object.fromEntries(
+					ROLE_SLOTS.flatMap((r, i) => [
+						[r, { describe: `The list has a ${ORDINALS[i]} role: fields place${i + 1}, takes${i + 1} and shares${i + 1} show.` }],
+						[`shares${i + 1}`, { describe: `Role ${i + 1} carries shares: field owns${i + 1} shows, unless it is the subject.` }],
+						[`subject${i + 1}`, { describe: `Role ${i + 1} is the subject.` }],
+					]),
+				),
+				loses: { label: "a role it removes has people or things in it" },
+			},
 		},
 		"kind-delete": { title: "Delete {name}", forms: ["move-draft"], submit: ["confirm-delete-kind"] },
 		"arrangement-kind-delete": { title: "Delete {name}", forms: ["move-arrangement-draft"], submit: ["confirm-delete-arrangement-kind"] },
@@ -287,9 +366,22 @@ export const ui = declarePlugin({
 			effect: "view",
 			fields: {
 				from: { label: "From", type: "datetime", time: false, describe: "Its first day in the role; empty: from the arrangement's start." },
-				to: { label: "Until", type: "datetime", time: false, describe: "Its last day in the role; empty: still." },
-			},
-		},
+						to: { label: "Until", type: "datetime", time: false, describe: "Its last day in the role; empty: still." },
+						share: { label: "Share", type: "text", when: { shares: true }, describe: "Its share of the role as a percentage (60%), or empty when it isn't known. Shares in a role add up to at most 100% at a time." },
+					},
+				},
+				// A term's dialogs: its name and notes (and type, when new), then its type's fields.
+				"term-head": {
+					effect: "view",
+					fields: {
+						type: { label: "Type", type: "select", options: { vocabulary: "term-types" }, when: { mode: "new" }, required: true, describe: `What kind of term it is: its fields follow. ${TERM_TYPE_WORDS}` },
+						name: { label: "Name", type: "text", when: { mode: ["new", "edit"] }, describe: "What the person calls it (Rent, Premium, Deposit); its type's name when empty." },
+						at: { label: "Period on", type: "datetime", time: false, when: { mode: "edit" }, describe: "A day in the period to correct: its fields show (the period in effect today unless set)." },
+						from: { label: "From", type: "datetime", time: false, when: { mode: ["edit", "change"] }, describe: "Change from a date: the first day the new fields hold (required). Edit: the day the period starts; empty for the first period, from the term's start." },
+						notes: { label: "Notes", type: "textarea", when: { mode: ["new", "edit"] } },
+					},
+				},
+				"term-fields": { effect: "view", fields: TERM_FIELDS as Record<string, never> },
 		happening: {
 			effect: "write",
 			fields: {
@@ -346,6 +438,8 @@ export const ui = declarePlugin({
 	vocabularies: {
 		things: { describe: "The people, things and places in World, by name; Me is the person", entries: () => lists.things() },
 		involved: { describe: "The people, things and places a role can hold, by name; Me is the person", entries: () => lists.things().map((e) => ({ ...e, flag: true })) },
+		"shared-involved": { describe: "The people, things and places a role that carries shares can hold, by name, each with its share as a percentage (60%); Me is the person", entries: () => lists.things().map((e) => ({ ...e, freeform: true })) },
+		"term-types": { describe: "The types of term an arrangement can have", entries: () => TERM_TYPES.map((t) => ({ id: t.id, label: t.label, describe: t.describe })) },
 		"involve-tag": { describe: "What a happening can involve: key thing (the people, things and places, by name; Me is the person) and key arrangement (the arrangements, by name)", entries: () => [typeEntry("thing", lists.things()), typeEntry("arrangement", lists.arrangements())] },
 		"about-tag": { describe: "What a task can be about: key thing, key arrangement and key happening (by what happened and its date), each by name", entries: () => [typeEntry("thing", lists.things()), typeEntry("arrangement", lists.arrangements()), typeEntry("happening", lists.happenings())] },
 		kinds: { describe: "The person's kinds of people, things and places, in their order", entries: () => lists.kinds() },

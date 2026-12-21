@@ -12,7 +12,7 @@ import { world } from "../src/plugin";
 import { Store } from "../src/store";
 import manifest from "../toolbelt.json";
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.options-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "navigate"];
+const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.options-field", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "navigate"];
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
 const H = surface(HAPPENINGS);

@@ -1,7 +1,8 @@
 // Runs the built archive the way Toolbelt does: extracted into a temporary folder with no source
 // checkout or node_modules and a fresh data directory. Its screen renders with Me only; New and
 // Save add a thing of a kind, which the next render shows and world.sqlite keeps; then a clean
-// prepare and shutdown. Its migration then upgrades a World 0.1.0 database, as ToolBelt runs it.
+// prepare and shutdown. Its migration then upgrades a World 0.1.0 and a World 0.4.0 database, as
+// ToolBelt runs it.
 import { $ } from "bun";
 import { Database } from "bun:sqlite";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -78,23 +79,30 @@ try {
 	db.close();
 	if (!vehicle || !kept.some((t) => t.name === "Blue hatchback" && t.kind === vehicle)) throw Error(`Expected world.sqlite to keep the new vehicle, got ${JSON.stringify(kept)}`);
 
-	// The migration, on a copy of a World 0.1.0 database in a staged folder.
+	// The migration, on copies of a World 0.1.0 and a World 0.4.0 database in staged folders.
 	if (!m.migration) throw Error("Expected the manifest to declare a migration");
-	const staged = join(root, "staged");
-	mkdirSync(staged);
-	copyFileSync("test/fixtures/world-0.1.0.sqlite", join(staged, "world.sqlite"));
-	const request = { type: "migrate", transactionId: "verify", fromVersion: "0.1.0", toVersion: m.version, fromSchema: 1, toSchema: m.data!.schema, sourceDir: data, targetDir: staged };
-	const migrate = Bun.spawn([process.execPath, join(pkg, m.migration.entry)], { cwd: root, env, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: 15000 });
-	migrate.stdin.write(`${JSON.stringify(request)}\n`);
-	migrate.stdin.end();
-	const said = (await new Response(migrate.stdout).text()).trim().split("\n").map((l) => JSON.parse(l));
-	if ((await migrate.exited) !== 0 || said.at(-1)?.type !== "migration-complete") throw Error(`Migration failed: ${JSON.stringify(said)}`);
-	const upgraded = new Database(join(staged, "world.sqlite"), { readonly: true });
-	const schema = upgraded.query<{ value: string }, []>("select value from meta where key = 'schema'").get()?.value;
-	const arrangement = upgraded.query<{ state: string }, []>("select v.state from record r join revision v on v.record = r.id where r.type = 'arrangement' order by r.id, v.rev limit 1").get();
-	upgraded.close();
-	if (schema !== String(m.data!.schema) || !JSON.parse(arrangement!.state).assignments) throw Error(`Expected the migration to upgrade to schema ${m.data!.schema}, got ${schema}`);
-	console.log("Clean package: screen, adding a thing, its revision in world.sqlite, prepare, shutdown and the 0.1.0 migration pass.");
+	for (const [fromVersion, fromSchema] of [["0.1.0", 1], ["0.4.0", 2]] as const) {
+		const staged = join(root, `staged-${fromVersion}`);
+		mkdirSync(staged);
+		copyFileSync(`test/fixtures/world-${fromVersion}.sqlite`, join(staged, "world.sqlite"));
+		const request = { type: "migrate", transactionId: "verify", fromVersion, toVersion: m.version, fromSchema, toSchema: m.data!.schema, sourceDir: data, targetDir: staged };
+		const migrate = Bun.spawn([process.execPath, join(pkg, m.migration.entry)], { cwd: root, env, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: 15000 });
+		migrate.stdin.write(`${JSON.stringify(request)}\n`);
+		migrate.stdin.end();
+		const said = (await new Response(migrate.stdout).text()).trim().split("\n").map((l) => JSON.parse(l));
+		if ((await migrate.exited) !== 0 || said.at(-1)?.type !== "migration-complete") throw Error(`Migration from ${fromVersion} failed: ${JSON.stringify(said)}`);
+		const upgraded = new Database(join(staged, "world.sqlite"), { readonly: true });
+		const schema = upgraded.query<{ value: string }, []>("select value from meta where key = 'schema'").get()?.value;
+		const arrangement = upgraded.query<{ state: string }, []>("select v.state from record r join revision v on v.record = r.id where r.type = 'arrangement' order by r.id, v.rev limit 1").get();
+		// Every arrangement kind's latest revision says whether each role holds shares and owns.
+		const kinds = upgraded.query<{ state: string }, []>("select v.state from record r join revision v on v.record = r.id where r.type = 'arrangement-kind' and v.rev = (select max(rev) from revision where record = r.id)").all().map((k) => JSON.parse(k.state));
+		upgraded.close();
+		if (schema !== String(m.data!.schema) || !JSON.parse(arrangement!.state).assignments) throw Error(`Expected the migration from ${fromVersion} to upgrade to schema ${m.data!.schema}, got ${schema}`);
+		if (!kinds.length || !kinds.every((k) => k.roles.every((r: any) => typeof r.shares === "boolean" && typeof r.owns === "boolean"))) throw Error(`Expected the migration from ${fromVersion} to give every role its shares and owns flags`);
+		const owner = kinds.find((k) => k.name === "Ownership")?.roles.find((r: any) => r.name === "Owner");
+		if (!owner?.shares || !owner.owns) throw Error(`Expected Ownership's Owner to hold shares and own the subject after the migration from ${fromVersion}`);
+	}
+	console.log("Clean package: screen, adding a thing, its revision in world.sqlite, prepare, shutdown and the 0.1.0 and 0.4.0 migrations pass.");
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }

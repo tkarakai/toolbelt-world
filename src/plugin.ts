@@ -4,13 +4,14 @@
 // returns, so there's never pending work.
 import { dataDir, DECLARED_LIMITS, HUES, InvalidInput, LIMITS, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord } from "@toolbelt/sdk";
 import { join } from "node:path";
-import { ARRANGEMENTS, bindIcons, bindLists, HAPPENINGS, ROLE_SLOTS, SETTINGS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
+import { ARRANGEMENTS, bindIcons, bindLists, HAPPENINGS, ROLE_SLOTS, SETTINGS, SHARE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, ICONS, isHue, isParticipation, KIND, listWords, MEASUREMENT, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType } from "./model";
-import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS } from "./sample";
+import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, ICONS, isHue, isParticipation, KIND, listWords, MAX_ROLES, MEASUREMENT, parseShare, shareWords, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType, type Term } from "./model";
+import { DEFAULT_CURRENCY, formatFields, parseFields, roleFieldId, termType, TERM_TYPES } from "./terms";
+import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS, SAMPLE_TERMS } from "./sample";
 import { Invalid, Store } from "./store";
 import { changedSubjects, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
-import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingDraftIn, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView } from "./ui";
+import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingDraftIn, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type DraftParty, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView, type TermDraft } from "./ui";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
 export type Opener = (path: string, reveal: boolean) => void;
@@ -45,6 +46,21 @@ function involvedOf(value: unknown): number[] {
 		const id = idOrNull(t?.key);
 		if (id === null) throw new InvalidInput("That person or thing is no longer in World.");
 		return id;
+	});
+}
+
+/** A role field that carries shares: tags keyed by things' ids, each with its share as a percentage (none: not known). */
+function partiesOf(value: unknown): DraftParty[] {
+	if (!Array.isArray(value)) throw new InvalidInput("Choose who or what.");
+	return value.map((t) => {
+		const thing = idOrNull(t?.key);
+		if (thing === null) throw new InvalidInput("That person or thing is no longer in World.");
+		try {
+			return { thing, share: parseShare(t?.value) };
+		} catch (e) {
+			if (e instanceof Invalid) throw new InvalidInput(e.message);
+			throw e;
+		}
 	});
 }
 
@@ -279,7 +295,7 @@ export function world(options: Options = {}): PluginDefinition {
 			// The host gives a new item the color the list uses least; a picked dot sends its hue.
 			const sent = (item as { color?: unknown })?.color;
 			const color = isHue(sent) ? sent : known?.color;
-			return known ? { ...known, name: text || known.name, ...(color && { color }) } : { key: `new${++roleKeys}`, name: text, participation: "participant" as const, kinds: [], ...(color && { color }) };
+			return known ? { ...known, name: text || known.name, ...(color && { color }) } : { key: `new${++roleKeys}`, name: text, participation: "participant" as const, kinds: [], shares: false, owns: false, ...(color && { color }) };
 		});
 	}
 
@@ -311,16 +327,45 @@ export function world(options: Options = {}): PluginDefinition {
 				// A new name becomes a kind when the arrangement is saved; until then it has a new kind's roles.
 				const name = kindName(value);
 				const kind = name ? w().arrangementKindNamed(name) : undefined;
-				set({ kind: kind?.id ?? 0, newKind: kind ? "" : name, roles: d.roles.slice(0, (kind?.roles ?? (name ? World.NEW_ROLES : [])).length) });
-			} else if (ROLE_SLOTS.includes(field)) {
-				const roles = [...d.roles];
-				roles[ROLE_SLOTS.indexOf(field)] = involvedOf(value);
-				set({ roles: Array.from(roles, (r) => r ?? []) });
+					set({ kind: kind?.id ?? 0, newKind: kind ? "" : name, roles: d.roles.slice(0, (kind?.roles ?? (name ? World.NEW_ROLES : [])).length) });
+				} else if (ROLE_SLOTS.includes(field) || SHARE_SLOTS.includes(field)) {
+					const roles = [...d.roles];
+					const at = ROLE_SLOTS.includes(field) ? ROLE_SLOTS.indexOf(field) : SHARE_SLOTS.indexOf(field);
+					roles[at] = ROLE_SLOTS.includes(field) ? involvedOf(value).map((thing) => ({ thing, share: null })) : partiesOf(value);
+					set({ roles: Array.from(roles, (r) => r ?? []) });
 			} else if ((ARRANGEMENT_TEXT as readonly string[]).includes(field) || field === "replaces" || field === "parent") set({ [field]: text });
 			else return false;
 		} else if (d.dialog === "assignment-edit") {
-			if (field === "from" || field === "to") set({ [field]: text });
+			if (field === "from" || field === "to" || field === "share") set({ [field]: text });
 			else return false;
+		} else if (d.dialog === "term-new" || d.dialog === "term-edit" || d.dialog === "term-change") {
+			const a = w().arrangement(d.arrangement);
+			if (!a) throw new InvalidInput("That arrangement is no longer here.");
+			const roles = w().termRoles(a);
+			const term = d.term ? w().term(d.term) : undefined;
+			if (field === "type" && d.dialog === "term-new") {
+				const type = termType(text);
+				if (!type) throw new InvalidInput("Choose one of the types of term.");
+				if (type.id !== d.type) set({ type: type.id, raw: type.initial(roles, defaultCurrency(), a.starts || localDate(now())), touched: false });
+			} else if (field === "name" || field === "notes") set({ [field]: text });
+			else if (field === "at" && d.dialog === "term-edit" && term) {
+				// Another period: its fields, and when it starts.
+				const at = Math.max(0, w().segmentOn(term.timeline, text.slice(0, 10) || localDate(now())));
+				const seg = term.timeline[at];
+				set({ at: text, segment: at, from: seg.from, raw: formatFields(termType(term.type)!, seg.fields, roles), touched: false });
+			} else if (field === "from" && d.dialog !== "term-new") {
+				// A change starts from the fields in effect that day, until the person changes one.
+				const day = text.slice(0, 10);
+				const at = term && day ? w().segmentOn(term.timeline, day) : -1;
+				set(d.dialog === "term-change" && !d.touched && term && at >= 0 ? { from: text, raw: formatFields(termType(term.type)!, term.timeline[at].fields, roles) } : { from: text });
+			} else {
+				const type = termType(d.type)!;
+				const count = Math.min(roles.length, MAX_ROLES);
+				const f = type.fields.find((x) => (x.type === "role" ? roleFieldId(x.id, count) : x.id) === field);
+				if (!f) return false;
+				const v = f.type === "switch" ? value === true : f.type === "recurrence" ? (value ?? null) : text;
+				set({ raw: { ...d.raw, [f.id]: v }, touched: true });
+			}
 		} else if (d.dialog === "kind" || d.dialog === "arrangement-kind") {
 			if (field === "name" || field === "plural" || field === "verb") set({ [field]: text });
 			else if (field === "color" && isHue(value)) set({ color: value });
@@ -330,11 +375,19 @@ export function world(options: Options = {}): PluginDefinition {
 				const at = Number(field.slice(5)) - 1;
 				if (!d.roles[at]) throw new InvalidInput("That role is no longer here.");
 				const roles = [...d.roles];
-				if (field.startsWith("place")) {
-					if (!isParticipation(value)) throw new InvalidInput("A role is a participant or the subject.");
-					roles[at] = { ...roles[at], participation: value };
-				} else roles[at] = { ...roles[at], kinds: kindsOf(value) };
-				set({ roles });
+					if (field.startsWith("place")) {
+						if (!isParticipation(value)) throw new InvalidInput("A role is a participant or the subject.");
+						// The subject doesn't own itself.
+						roles[at] = { ...roles[at], participation: value, ...(value === "subject" && { owns: false }) };
+					} else roles[at] = { ...roles[at], kinds: kindsOf(value) };
+					set({ roles });
+				} else if (d.dialog === "arrangement-kind" && /^(shares|owns)[1-9]$/.test(field)) {
+					const at = Number(field.replace(/\D/g, "")) - 1;
+					if (!d.roles[at]) throw new InvalidInput("That role is no longer here.");
+					const roles = [...d.roles];
+					// Owning is a kind of holding shares: turning shares off turns owning off too.
+					roles[at] = field.startsWith("shares") ? { ...roles[at], shares: value === true, ...(value !== true && { owns: false }) } : { ...roles[at], owns: value === true };
+					set({ roles });
 			} else return false;
 		} else if (d.dialog === "kind-delete" || d.dialog === "arrangement-kind-delete") {
 			if (field === "to") set({ to: text });
@@ -387,7 +440,8 @@ export function world(options: Options = {}): PluginDefinition {
 	/** Records what a kind's dialog changed on its row, field by field, as History shows them. */
 	function recordKind(row: string, before: Partial<ArrangementKindState & KindState>, after: Partial<ArrangementKindState & KindState>, ctx: Context) {
 		const icon = (id: string | undefined) => ICONS.find((i) => i.icon === id)?.label ?? id ?? "";
-		const roles = (r: ArrangementKindState["roles"] | undefined) => (r ?? []).map((x) => `${x.name}${x.participation === "subject" ? " (subject)" : ""}${x.kinds.length ? ` [${x.kinds.map((k) => w().kind(k)?.name ?? "—").join(", ")}]` : ""}`).join(", ");
+		const roles = (r: ArrangementKindState["roles"] | undefined) =>
+			(r ?? []).map((x) => `${x.name}${x.participation === "subject" ? " (subject)" : ""}${x.shares ? (x.owns ? " (shares, owns)" : " (shares)") : ""}${x.kinds.length ? ` [${x.kinds.map((k) => w().kind(k)?.name ?? "—").join(", ")}]` : ""}`).join(", ");
 		// A kept role whose color changed, as "Insured slate" → "Insured green".
 		const hue = (k: Partial<ArrangementKindState>, x: ArrangementKindState["roles"][number]) => roleColor({ color: k.color ?? "slate" }, x);
 		const recolored = (after.roles ?? []).flatMap((x) => {
@@ -424,6 +478,34 @@ export function world(options: Options = {}): PluginDefinition {
 
 	/** A thing's words in history records. */
 	const thingName = (id: number) => w().thing(id)?.name ?? "—";
+
+	/** The currency a new term starts with: the one the newest term counts in, else the default. */
+	const defaultCurrency = () => {
+		const last = w().terms().at(-1);
+		const code = last?.timeline.at(-1)?.fields.currency;
+		return typeof code === "string" ? code : DEFAULT_CURRENCY;
+	};
+	/** The term an item names, on the arrangement row it's in. */
+	function termOfItem(rowId: unknown, item: unknown): Term {
+		const t = w().term(idOf(item));
+		if (!t || String(t.arrangement) !== rowId) throw new InvalidInput("That term is no longer here.");
+		return t;
+	}
+	/** A term dialog's fields, parsed by its type for its arrangement's roles. */
+	function termFieldsOf(d: TermDraft) {
+		const a = w().arrangement(d.arrangement);
+		if (!a) throw new InvalidInput("That arrangement is no longer here.");
+		return guard(() => parseFields(termType(d.type)!, d.raw, w().termRoles(a)));
+	}
+	/** Opens Edit or Change from a date over a term: the fields of the period in effect today. */
+	function termDraftOf(t: Term, dialog: "term-edit" | "term-change"): TermDraft {
+		const a = w().arrangement(t.arrangement)!;
+		const at = w().currentSegment(t);
+		const seg = t.timeline[at];
+		const type = termType(t.type);
+		if (!type) throw new InvalidInput("World doesn't know that type of term any more.");
+		return { dialog, arrangement: a.id, term: t.id, type: t.type, name: t.name, notes: t.notes, at: "", from: dialog === "term-edit" ? seg.from : "", segment: at, raw: formatFields(type, seg.fields, w().termRoles(a)), touched: false };
+	}
 
 	return {
 		declared: ui,
@@ -472,9 +554,19 @@ export function world(options: Options = {}): PluginDefinition {
 				const made = new Map<string, number>();
 				for (const a of SAMPLE_ARRANGEMENTS) {
 					const { kind, parties, replaces, ...rest } = a;
-					const added = world.addArrangement({ ...rest, kind: world.arrangementKindNamed(kind)!.id, parties: parties.map((names) => names.map(id)), ...(replaces && { replaces: made.get(replaces)! }) });
-					if (a.name) made.set(a.name, added.id);
-				}
+						const party = (p: (typeof parties)[number][number]) => (typeof p === "string" ? id(p) : { thing: id(p.name), ...(p.share !== undefined && { share: p.share * 100 }), ...(p.from && { from: p.from }), ...(p.to && { to: p.to }) });
+						const added = world.addArrangement({ ...rest, kind: world.arrangementKindNamed(kind)!.id, parties: parties.map((names) => names.map(party)), ...(replaces && { replaces: made.get(replaces)! }) });
+						if (a.name) made.set(a.name, added.id);
+					}
+					// Terms name their roles by name here, by id in World.
+					for (const t of SAMPLE_TERMS) {
+						const a = world.arrangement(made.get(t.arrangement)!)!;
+						const role = (v: unknown) => world.roles(a).find((r) => r.name === v)?.id ?? null;
+						const fields = (f: Record<string, unknown>) => ({ ...f, debtor: role(f.debtor), creditor: role(f.creditor) });
+						const [first, ...changes] = t.timeline;
+						const term = world.addTerm({ arrangement: a.id, type: t.type, name: t.name, fields: fields(first.fields), from: first.from });
+						for (const c of changes) world.changeTermFrom(term.id, c.from, fields(c.fields));
+					}
 				const day = (ago: number) => localDate(now() - ago * 86_400_000);
 				for (const h of SAMPLE_HAPPENINGS) world.addHappening({ title: h.title, date: day(h.daysAgo), involved: [...h.things.map(id), ...(h.arrangements ?? []).map((n) => made.get(n)!)], notes: h.notes ?? "" });
 				for (const m of SAMPLE_MEASUREMENTS) world.addMeasurement({ thing: id(m.thing), quantity: m.quantity, value: m.value, unit: m.unit, date: day(m.daysAgo) });
@@ -582,7 +674,7 @@ export function world(options: Options = {}): PluginDefinition {
 						if (d.dialog !== "arrangement-new") throw new Error("unreachable");
 						const kind = d.kind ? w().arrangementKind(d.kind) : d.newKind ? arrangementKindFrom(d.newKind, true) : undefined;
 						if (!kind) throw new InvalidInput("Choose its kind.");
-						const a = w().addArrangement({ kind: kind.id, parties: d.roles, name: d.name, starts: d.starts, renews: d.renews, ends: d.ends, notes: d.notes, replaces: idOrNull(d.replaces), parent: idOrNull(d.parent) });
+						const a = w().addArrangement({ kind: kind.id, parties: d.roles.map((ps) => ps.map((p) => ({ thing: p.thing, share: p.share }))), name: d.name, starts: d.starts, renews: d.renews, ends: d.ends, notes: d.notes, replaces: idOrNull(d.replaces), parent: idOrNull(d.parent) });
 						return { id: a.id, title: w().title(a) };
 					});
 				case "save-happening":
@@ -695,16 +787,67 @@ export function world(options: Options = {}): PluginDefinition {
 					return inDialog(k, (d): d is KindChangeDraft => d.dialog === "kind-change", ctx, (d) => changeKind(d.arrangement, d.kind || arrangementKindFrom(d.newKind, true)!.id, true, ctx));
 				case "edit-assignment": {
 					const { a, s: x } = assignmentOf(payload?.rowId, payload?.item);
-					drafts.set(k, { dialog: "assignment-edit", arrangement: a.id, assignment: x.id, from: x.from, to: x.to });
+					drafts.set(k, { dialog: "assignment-edit", arrangement: a.id, assignment: x.id, from: x.from, to: x.to, share: x.share === undefined ? "" : shareWords(x.share) });
 					ctx.invalidate();
 					return;
 				}
 				case "save-assignment":
 					return inDialog(k, (d): d is AssignmentDraft => d.dialog === "assignment-edit", ctx, (d) => {
-						const changed = w().changeAssignment(d.arrangement, d.assignment, { from: d.from, to: d.to });
+						const a = w().arrangement(d.arrangement);
+						const s = a?.assignments.find((y) => y.id === d.assignment);
+						const shares = !!s && !!w().roles(a!).find((r) => r.id === s.role)?.shares;
+						const changed = w().changeAssignment(d.arrangement, d.assignment, { from: d.from, to: d.to, ...(shares && { share: parseShare(d.share) }) });
 						const x = changed?.after.assignments.find((y) => y.id === d.assignment);
-						if (x && changed!.before !== changed!.after) ctx.recorded({ row: String(d.arrangement), field: thingName(x.thing), to: `${x.from || "start"} – ${x.to || "still"}` });
+						if (x && changed!.before !== changed!.after) ctx.recorded({ row: String(d.arrangement), field: thingName(x.thing), to: `${x.from || "start"} – ${x.to || "still"}${x.share !== undefined && shares ? `, ${shareWords(x.share)}` : ""}` });
 					});
+				// ── an arrangement's terms ──
+				case "add-term": {
+					const a = arrangementOf(payload?.rowId);
+					const type = TERM_TYPES[0];
+					drafts.set(k, { dialog: "term-new", arrangement: a.id, type: type.id, name: "", notes: "", at: "", from: "", segment: 0, raw: type.initial(w().termRoles(a), defaultCurrency(), a.starts || localDate(now())), touched: false });
+					ctx.invalidate();
+					return;
+				}
+				case "edit-term":
+				case "change-term":
+					drafts.set(k, termDraftOf(termOfItem(payload?.rowId, payload?.item), name === "edit-term" ? "term-edit" : "term-change"));
+					ctx.invalidate();
+					return;
+				case "save-term":
+					if (drafts.get(k)?.dialog !== "term-new") return false;
+					return save(k, instance, null, ctx, (d) => {
+						if (d.dialog !== "term-new") throw new Error("unreachable");
+						const t = w().addTerm({ arrangement: d.arrangement, type: d.type, name: d.name, notes: d.notes, fields: termFieldsOf(d) });
+						return { id: t.id, title: t.name, record: { row: String(t.arrangement), field: "Terms", to: w().termWords(t).slice(0, 200) } };
+					});
+				case "save-term-edit":
+					return inDialog(k, (d): d is TermDraft => d.dialog === "term-edit", ctx, (d) => {
+						const before = w().term(d.term!);
+						if (!before) throw new InvalidInput("That term is no longer here.");
+						const fields = termFieldsOf(d);
+						w().store.transaction(() => {
+							w().changeTerm(before.id, { name: d.name.trim() || before.name, notes: d.notes });
+							w().correctSegment(before.id, d.segment, { from: d.from.slice(0, 10), fields });
+						});
+						const after = w().term(before.id)!;
+						if (w().termWords(before) !== w().termWords(after)) ctx.recorded({ row: String(after.arrangement), field: "Terms", from: w().termWords(before).slice(0, 200), to: w().termWords(after).slice(0, 200) });
+					});
+				case "save-term-change":
+					return inDialog(k, (d): d is TermDraft => d.dialog === "term-change", ctx, (d) => {
+						const before = w().term(d.term!);
+						if (!before) throw new InvalidInput("That term is no longer here.");
+						const changed = w().changeTermFrom(before.id, d.from, termFieldsOf(d));
+						if (changed && changed.before !== changed.after) ctx.recorded({ row: String(before.arrangement), field: "Terms", from: w().termWords(changed.before).slice(0, 200), to: w().termWords(changed.after).slice(0, 200) });
+					});
+				case "delete-term": {
+					const t = termOfItem(payload?.rowId, payload?.item);
+					const words = w().termWords(t);
+					w().deleteTerm(t.id);
+					ctx.recorded({ row: String(t.arrangement), field: "Terms", from: words.slice(0, 200), to: "—" });
+					ctx.toast(`Deleted ${t.name}`);
+					ctx.invalidate();
+					return;
+				}
 				case "delete-assignment": {
 					const { a, s: x } = assignmentOf(payload?.rowId, payload?.item);
 					guard(() => w().deleteAssignment(a.id, x.id));
@@ -768,7 +911,7 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				case "edit-arrangement-kind": {
 					const kind = arrangementKindOf(payload?.rowId);
-					drafts.set(k, { dialog: "arrangement-kind", id: kind.id, name: kind.name, verb: kind.verb, color: kind.color, icon: kind.icon, roles: kind.roles.map((r) => ({ key: `r${r.id}`, id: r.id, name: r.name, participation: r.participation, kinds: r.kinds, ...(r.color && { color: r.color }) })) });
+					drafts.set(k, { dialog: "arrangement-kind", id: kind.id, name: kind.name, verb: kind.verb, color: kind.color, icon: kind.icon, roles: kind.roles.map((r) => ({ key: `r${r.id}`, id: r.id, name: r.name, participation: r.participation, kinds: r.kinds, shares: r.shares, owns: r.owns, ...(r.color && { color: r.color }) })) });
 					ctx.invalidate();
 					return;
 				}
@@ -777,7 +920,7 @@ export function world(options: Options = {}): PluginDefinition {
 					const d = drafts.get(k);
 					if (d?.dialog !== "arrangement-kind") return false;
 					// Every role saves the color its dot shows, picked or not.
-					const roles = d.roles.map(({ id, name, participation, kinds, ...r }) => ({ ...(id !== undefined && { id }), name, participation, kinds, color: roleColor(d, { participation, ...r }) }));
+					const roles = d.roles.map(({ id, name, participation, kinds, shares, owns, ...r }) => ({ ...(id !== undefined && { id }), name, participation, kinds, shares, owns, color: roleColor(d, { participation, ...r }) }));
 					if (d.id === undefined)
 						return save(k, instance, SETTINGS, ctx, () => {
 							const kind = w().addArrangementKind({ name: d.name, verb: d.verb, color: d.color, icon: d.icon, roles });
@@ -854,7 +997,7 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				case "field": {
 					const { form, field, value, rowId } = payload ?? {};
-					if (typeof form === "string" && (form.endsWith("-draft") || form === "arrangement-kind-roles")) return draftField(k, field, value, ctx);
+					if (typeof form === "string" && (form.endsWith("-draft") || form === "arrangement-kind-roles" || form === "term-head" || form === "term-fields")) return draftField(k, field, value, ctx);
 					const done = (r: { before: unknown; after: unknown } | undefined) => {
 						ctx.invalidate();
 						return r && r.before === r.after ? { unchanged: true } : undefined;
@@ -887,10 +1030,11 @@ export function world(options: Options = {}): PluginDefinition {
 						}
 						if (field === "replaces" || field === "parent") return done(guard(() => w().changeArrangement(a.id, { [field]: idOrNull(value) })));
 						const slot = ROLE_SLOTS.indexOf(field);
-						if (slot >= 0) {
-							const role = w().roles(a)[slot];
+						const shared = SHARE_SLOTS.indexOf(field);
+						if (slot >= 0 || shared >= 0) {
+							const role = w().roles(a)[slot >= 0 ? slot : shared];
 							if (!role) throw new InvalidInput("That role is no longer here.");
-							return done(guard(() => w().setRole(a.id, role.id, involvedOf(value))));
+							return done(guard(() => w().setRole(a.id, role.id, slot >= 0 ? involvedOf(value) : partiesOf(value))));
 						}
 						return false;
 					}

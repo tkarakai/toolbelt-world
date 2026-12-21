@@ -2,16 +2,20 @@
 // what agents are told: People & things (a thing's drawer lists its arrangements and what happened
 // to it), Arrangements (each with its kind's roles and who is in them), Happenings, and Settings
 // (the kinds of people and things, and of arrangement), each with its dialogs.
-import type { Context, Facts, Hue, Node, Row, TagCatalog, TagKey, View } from "@toolbelt/sdk";
+import type { Context, Facts, Field, Hue, Node, Row, TagCatalog, TagKey, View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
-import { ARCHIVED, arrangementFacts, ARRANGEMENTS, HAPPENINGS, kindFacts, roleFacts, ROLE_SLOTS, SUBJECT_TYPES, THINGS, thingFacts, ui } from "./declared";
+
+import { ARCHIVED, arrangementFacts, ARRANGEMENTS, HAPPENINGS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, THINGS, thingFacts, ui } from "./declared";
 import type { Task } from "./services";
-import { dateWords, fileName, ICONS, listWords, measured, ME_WORDS, monthWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Happening, type HappeningState, type Kind, type Participation, roleColor, type RoleTemplate, type SubjectType, type Thing, World } from "./model";
+import { dateWords, fileName, ICONS, listWords, MAX_ROLES, measured, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Happening, type HappeningState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Thing, World } from "./model";
+import { parseFields, roleFieldId, termType, type RawFields } from "./terms";
 
 /** A New dialog's draft, per instance, until Save or Cancel. */
 export type ThingDraft = { dialog: "thing-new"; name: string; kind: string; notes: string; error?: string };
+/** A thing in a role of a draft, with its share (null: none given). */
+export type DraftParty = { thing: number; share: number | null };
 /** New arrangement's draft: its kind's id (0: none chosen yet) or a new kind's name, and the things in each of its kind's roles, by position. */
-export type ArrangementDraft = { dialog: "arrangement-new"; kind: number; newKind: string; roles: number[][]; name: string; starts: string; renews: string; ends: string; replaces: string; parent: string; notes: string; error?: string };
+export type ArrangementDraft = { dialog: "arrangement-new"; kind: number; newKind: string; roles: DraftParty[][]; name: string; starts: string; renews: string; ends: string; replaces: string; parent: string; notes: string; error?: string };
 export type HappeningDraft = { dialog: "happening-new"; error?: string } & HappeningState;
 export type MeasurementDraft = { dialog: "measurement-new"; thing: number; quantity: string; value: string; unit: string; date: string; notes: string; error?: string };
 /** Add document's draft, or Edit document's (with the document's id). */
@@ -21,17 +25,23 @@ export type TaskDraft = { dialog: "task-new"; title: string; due: string; about:
 /** Change kind: an arrangement moving to a kind where some of its people and things have no role. */
 /** Change kind's draft: the kind an arrangement is changing to, or the name of a new one (`kind` 0), made on confirm. */
 export type KindChangeDraft = { dialog: "kind-change"; arrangement: number; kind: number; newKind: string; error?: string };
-/** Edit dates' draft: when a thing was in a role. */
-export type AssignmentDraft = { dialog: "assignment-edit"; arrangement: number; assignment: number; from: string; to: string; error?: string };
+/** Edit dates' draft: when a thing was in a role, and its share (text, as typed) where the role carries shares. */
+export type AssignmentDraft = { dialog: "assignment-edit"; arrangement: number; assignment: number; from: string; to: string; share: string; error?: string };
+/**
+ * A term's dialogs' draft: Add term (`term-new`), Edit (`term-edit`: corrects the segment `segment`,
+ * the one in effect on `at`) and Change from a date (`term-change`: new fields from `from`). `raw`
+ * holds its type's fields as the form sends them; `touched` once the person changed one.
+ */
+export type TermDraft = { dialog: "term-new" | "term-edit" | "term-change"; arrangement: number; term?: number; type: string; name: string; notes: string; at: string; from: string; segment: number; raw: RawFields; touched: boolean; error?: string };
 /** The kind dialog's draft: a new kind, or the kind `id` being edited, until Save. */
 export type KindDraft = { dialog: "kind"; id?: number; name: string; plural: string; color: Hue; icon: string; error?: string };
 /** A role in the kind of arrangement dialog: `key` keeps it through renames and moves; `id` is the kind's role it edits (none: new). */
-export type RoleDraft = { key: string; id?: number; name: string; participation: Participation; kinds: number[]; color?: Hue };
+export type RoleDraft = { key: string; id?: number; name: string; participation: Participation; kinds: number[]; color?: Hue; shares: boolean; owns: boolean };
 /** The kind of arrangement dialog's draft: a new kind, or the kind `id` being edited, with its roles, until Save. */
 export type ArrangementKindDraft = { dialog: "arrangement-kind"; id?: number; name: string; verb: string; color: Hue; icon: string; roles: RoleDraft[]; error?: string };
 /** Deleting a kind (or kind of arrangement) something is of: where those go. */
 export type MoveDraft = { dialog: "kind-delete" | "arrangement-kind-delete"; id: number; to: string; error?: string };
-export type Draft = ThingDraft | ArrangementDraft | HappeningDraft | MeasurementDraft | DocumentDraft | TaskDraft | KindChangeDraft | AssignmentDraft | KindDraft | ArrangementKindDraft | MoveDraft;
+export type Draft = ThingDraft | ArrangementDraft | HappeningDraft | MeasurementDraft | DocumentDraft | TaskDraft | KindChangeDraft | AssignmentDraft | TermDraft | KindDraft | ArrangementKindDraft | MoveDraft;
 
 /** What a screen knows of OnTrack's tasks: whether they can be used, why not, and the last answer. */
 export type TasksView = { available: boolean; reason?: string; answer?: { tasks: Task[] } | { error: string } };
@@ -154,7 +164,10 @@ function arrangementsCard(w: World, t: Thing, labels: Map<number, string>, ctx: 
 					items: mine.map((a) => {
 						const kind = w.arrangementKindOf(a);
 						const next = w.ended(a) ? `Ended ${dateWords(a.ends)}` : a.renews ? `Renews ${dateWords(a.renews)}` : a.ends ? `Ends ${dateWords(a.ends)}` : undefined;
-						const roles = w.rolesOf(a, t.id).map((r) => (r.current ? r.role.name : `${r.role.name}, ${assignmentDatesInline(r.assignment) || "before"}`));
+						const roles = w.rolesOf(a, t.id).map((r) => {
+							const held = r.role.shares && r.assignment.share !== undefined ? ` ${shareWords(r.assignment.share)}` : "";
+							return r.current ? `${r.role.name}${held}` : `${r.role.name}${held}, ${assignmentDatesInline(r.assignment) || "before"}`;
+						});
 						return { id: String(a.id), title: w.title(a, labels), subtitle: [...new Set(roles)].join(" · "), icon: kind.icon, ...(next && { meta: next }) };
 					}),
 					...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-arrangement") }),
@@ -395,11 +408,41 @@ function documentDialog(d: DocumentDraft) {
 /** Ended arrangements, after the kinds: no + on its header, as nothing new starts ended. */
 const ENDED = { id: "ended", label: "Ended", icon: "history", add: false as const };
 
-/** The role slots' labels (each role's name) and their values (who is in it now). */
-function roleSlots(names: string[], things: number[][]) {
-	const fields = Object.fromEntries(names.map((name, i) => [ROLE_SLOTS[i], { label: name, placeholder: "Add…" }]));
-	const values = Object.fromEntries(ROLE_SLOTS.map((slot, i) => [slot, tagsOf(things[i] ?? [])]));
+/**
+ * The role slots' labels (each role's name) and their values (who is in it now): a role that
+ * carries shares draws its share slot instead, each pill with its share ("Me 60%").
+ */
+function roleSlots(roles: { name: string; shares: boolean }[], parties: DraftParty[][]) {
+	const fields = Object.fromEntries(roles.slice(0, MAX_ROLES).map((r, i) => [r.shares ? SHARE_SLOTS[i] : ROLE_SLOTS[i], { label: r.name, placeholder: "Add…" }]));
+	const values = Object.fromEntries(
+		roles.slice(0, MAX_ROLES).map((r, i) => {
+			const here = parties[i] ?? [];
+			return r.shares ? [SHARE_SLOTS[i], here.map((p) => ({ key: String(p.thing), ...(p.share !== null && { value: shareWords(p.share) }) }))] : [ROLE_SLOTS[i], tagsOf(here.map((p) => p.thing))];
+		}),
+	);
 	return { fields, values };
+}
+/** Who is in an arrangement's role now, with their shares. */
+const partiesNow = (w: World, a: Arrangement, role: { id: number }): DraftParty[] =>
+	w.inRole(a, role.id).map((thing) => ({ thing, share: a.assignments.find((s) => s.role === role.id && s.thing === thing && w.current(s))?.share ?? null }));
+
+/** An arrangement's terms: each in words, with Add term, and each item's Edit, Change from a date and Delete. */
+function termsCard(w: World, a: Arrangement): Node {
+	const terms = w.termsOf(a.id);
+	return {
+		type: "card",
+		id: "terms",
+		title: "Terms",
+		actions: [ui.action("add-term")],
+		children: !terms.length
+			? [{ type: "text", text: "What it says in numbers and dates: rent, a premium, a salary.", tone: "muted" }]
+			: [
+					// A list's subtitle is one line, cut short in a drawer: each term in a few words there, and in
+					// full below, where text wraps.
+					{ type: "list", id: "terms", of: "terms", items: terms.map((t) => ({ id: String(t.id), title: t.name, subtitle: w.termBrief(t), icon: "receipt", actions: ui.itemActions("terms") })) },
+					...terms.map((t): Node => ({ type: "text", text: w.termWords(t), tone: "muted" })),
+				],
+	};
 }
 
 
@@ -410,12 +453,12 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 	const arrangementLabels = subjects.arrangement;
 	const kind = w.arrangementKindOf(a);
 	const roles = kind.roles;
-	const facts = arrangementFacts(a, roles.length, tasks.available);
-	const ended = w.ended(a);
-	const slots = roleSlots(
-		roles.map((r) => r.name),
-		roles.map((r) => w.inRole(a, r.id)),
-	);
+	const facts = arrangementFacts(a, roles, tasks.available);
+		const ended = w.ended(a);
+		const slots = roleSlots(
+			roles,
+			roles.map((r) => partiesNow(w, a, r)),
+		);
 	// Who is or was in each role, current ones first, in role order.
 	const roleOrder = new Map(roles.map((r, i) => [r.id, i]));
 	const assignments = [...a.assignments].sort((x, y) => Number(w.current(y)) - Number(w.current(x)) || roleOrder.get(x.role)! - roleOrder.get(y.role)! || x.id - y.id);
@@ -453,6 +496,7 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 				},
 			}),
 			...tasksCard(tasks, [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task.", ctx),
+			termsCard(w, a),
 			// The role fields say who is in it now; this says since when, and who was before.
 			...(assignments.length
 				? [
@@ -474,7 +518,7 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 										return {
 											id: String(s.id),
 											title: labels.get(s.thing) ?? "—",
-											subtitle: role?.name ?? "—",
+											subtitle: role ? `${role.name}${role.shares && s.share !== undefined ? ` · ${shareWords(s.share)}` : ""}` : "—",
 											...(assignmentDates(s) && { meta: assignmentDates(s) }),
 											icon: t ? w.kindOf(t).icon : "user",
 											...(!current && { titleStyle: { color: "muted" as const } }),
@@ -498,17 +542,14 @@ function arrangementDialog(w: World, d: ArrangementDraft) {
 	const kind = d.kind ? w.arrangementKind(d.kind) : undefined;
 	// A kind typed as a new name has a new kind's roles until it's saved; no kind, no roles.
 	const roles = kind?.roles ?? (d.newKind ? World.NEW_ROLES : []);
-	const slots = roleSlots(
-		roles.map((r) => r.name),
-		d.roles,
-	);
+	const slots = roleSlots(roles, d.roles);
 	return ui.dialog("arrangement-new", {
 		submit: { label: "Save" },
-		facts: roleFacts(roles.length),
+		facts: roleFacts(roles),
 		children: [
 			...errorText(d.error),
 			ui.form("arrangement-draft", {
-				facts: roleFacts(roles.length),
+				facts: roleFacts(roles),
 				values: { name: d.name, kind: kind?.name ?? d.newKind, ...slots.values, starts: d.starts, renews: d.renews, ends: d.ends, replaces: d.replaces, parent: d.parent, notes: d.notes },
 				fields: { name: { placeholder: "Optional: Car insurance, policy HM-2231…", autofocus: true }, kind: { placeholder: "Choose a kind…" }, ...slots.fields, replaces: { placeholder: "None" }, parent: { placeholder: "None" }, notes: { markdown: true } },
 			}),
@@ -542,13 +583,101 @@ function assignmentDialog(w: World, d: AssignmentDraft) {
 	const a = w.arrangement(d.arrangement);
 	const s = a?.assignments.find((x) => x.id === d.assignment);
 	const who = s ? (w.thing(s.thing)?.name ?? "—") : "—";
-	const role = s ? (w.roles(a!).find((r) => r.id === s.role)?.name ?? "") : "";
+	const role = s ? w.roles(a!).find((r) => r.id === s.role) : undefined;
+	const facts: Facts = role?.shares ? { shares: true } : {};
 	return ui.dialog("assignment-edit", {
+		values: { title: role?.shares ? "Edit dates and share" : "Edit dates" },
+		facts,
 		submit: { label: "Save" },
 		children: [
 			...errorText(d.error),
-			{ type: "text", text: `${who}${role ? ` as ${role}` : ""}`, tone: "muted" },
-			ui.form("assignment-draft", { values: { from: d.from, to: d.to }, fields: { from: { placeholder: "From its start" }, to: { placeholder: "Still" } } }),
+			{ type: "text", text: `${who}${role ? ` as ${role.name}` : ""}`, tone: "muted" },
+			ui.form("assignment-draft", {
+				facts,
+				values: { from: d.from, to: d.to, ...(role?.shares && { share: d.share }) },
+				fields: { from: { placeholder: "From its start" }, to: { placeholder: "Still" }, ...(role?.shares && { share: { placeholder: "Not known" } }) },
+			}),
+		],
+	});
+}
+
+/** Quick picks for a term's Repeats. */
+const REPEAT_PRESETS = [
+	{ label: "Weekly", value: { freq: "weekly" as const, interval: 1 } },
+	{ label: "Monthly", value: { freq: "monthly" as const, interval: 1 } },
+	{ label: "Every 3 months", value: { freq: "monthly" as const, interval: 3 } },
+	{ label: "Yearly", value: { freq: "yearly" as const, interval: 1 } },
+];
+
+/**
+ * A term's dialogs: Add term, Edit and Change from a date. Their head (type, name, the period, notes)
+ * then the type's fields, drawn from the registry (terms.ts): role fields list the arrangement's
+ * roles by name. How it would read shows below as it's filled in.
+ */
+function termDialog(w: World, d: TermDraft) {
+	const a = w.arrangement(d.arrangement);
+	const term = d.term ? w.term(d.term) : undefined;
+	const type = termType(d.type)!;
+	const roles = a ? w.termRoles(a) : [];
+	const count = Math.min(roles.length, MAX_ROLES);
+	const mode = d.dialog === "term-new" ? "new" : d.dialog === "term-edit" ? "edit" : "change";
+	const switches = Object.fromEntries(type.fields.filter((f) => f.type === "switch").flatMap((f) => (d.raw[f.id] === true ? [[f.id, true]] : [])));
+	const facts = { mode, termType: type.id, roles: String(count), ...switches };
+	const shown = type.fields.filter((f) => !f.when || (d.raw[f.when.field] === true) === f.when.is);
+	const values = Object.fromEntries(shown.map((f) => [f.type === "role" ? roleFieldId(f.id, count) : f.id, d.raw[f.id] ?? (f.type === "switch" ? false : f.type === "recurrence" ? null : "")]));
+	const fields = Object.fromEntries(
+		shown.flatMap((f): [string, Partial<Field> & Record<string, unknown>][] => {
+			if (f.type === "role") return count ? [[roleFieldId(f.id, count), { options: roles.slice(0, count).map((r, i) => ({ value: String(i + 1), label: r.name })) }]] : [];
+			if (f.type === "recurrence") return [[f.id, { presets: REPEAT_PRESETS, ...(typeof d.raw.due === "string" && d.raw.due && { anchor: d.raw.due }), placeholder: "Once" }]];
+			return f.placeholder ? [[f.id, { placeholder: f.placeholder }]] : [];
+		}),
+	);
+	if (count) for (const f of type.fields.filter((x) => x.type === "role")) if (!values[roleFieldId(f.id, count)]) delete values[roleFieldId(f.id, count)];
+	const seg = term?.timeline[d.segment];
+	// How the whole term would read, once its fields make sense: with the period corrected, or the
+	// change added from its day.
+	let reads = "";
+	try {
+		const fields = parseFields(type, d.raw, roles);
+		const day = d.from.slice(0, 10);
+		const at = term && mode === "change" && day ? w.segmentOn(term.timeline, day) : -1;
+		const timeline =
+			term && mode === "edit"
+				? term.timeline.map((s, i) => (i === d.segment ? { ...s, fields } : s))
+				: term && at >= 0
+					? term.timeline[at].from === day
+						? term.timeline.map((s, i) => (i === at ? { ...s, fields } : s))
+						: [...term.timeline.slice(0, at + 1), { from: day, until: "", fields }, ...term.timeline.slice(at + 1)]
+					: [{ from: "", until: "", fields }];
+		if (a) reads = w.timelineWords({ type: type.id, arrangement: a.id, timeline });
+	} catch {}
+	const about =
+		mode === "edit" && term && seg
+			? term.timeline.length > 1
+				? `Correcting the period ${seg.from ? `from ${dateWords(seg.from)}` : "from its start"}${seg.until ? ` until ${dateWords(seg.until)}` : ""} (${d.segment + 1} of ${term.timeline.length}). Period on picks another.`
+				: "Correcting it as it has been from its start. A change in the world from a day on is Change from a date."
+			: mode === "change" && term
+				? `From that day on, ${term.name} has these; before it, it keeps what it had.`
+				: "";
+	return ui.dialog(d.dialog, {
+		...(mode !== "new" && { values: { name: term?.name ?? "term" } }),
+		facts,
+		submit: { label: "Save" },
+		children: [
+			...errorText(d.error),
+			...(about ? [{ type: "text", text: about, tone: "muted" } satisfies Node] : []),
+			ui.form("term-head", {
+				facts,
+				values: { ...(mode === "new" && { type: d.type }), ...(mode !== "change" && { name: d.name, notes: d.notes }), ...(mode === "edit" && { at: d.at }), ...(mode !== "new" && { from: d.from }) },
+				fields: {
+					...(mode !== "change" && { name: { placeholder: type.label, ...(mode === "new" && { autofocus: true }) }, notes: { markdown: true } }),
+					...(mode === "edit" && { at: { placeholder: "Today" } }),
+					...(mode !== "new" && { from: { placeholder: mode === "edit" ? "From its start" : "Choose a day", ...(mode === "change" && { autofocus: true }) } }),
+				},
+			}),
+			ui.form("term-fields", { facts, values, fields }),
+			...(count < 2 && type.fields.some((f) => f.type === "role") ? [{ type: "text", text: `${type.label} names two of the arrangement's roles: its kind has ${count === 1 ? "one" : "none"}. Add roles to its kind in Settings.`, tone: "warning" } satisfies Node] : []),
+			...(reads ? [{ type: "text", text: `Reads: ${reads}.`, tone: "muted" } satisfies Node] : []),
 		],
 	});
 }
@@ -601,6 +730,7 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 		...(draft?.dialog === "arrangement-new" && { dialog: arrangementDialog(w, draft) }),
 		...(draft?.dialog === "kind-change" && { dialog: kindChangeDialog(w, draft) }),
 		...(draft?.dialog === "assignment-edit" && { dialog: assignmentDialog(w, draft) }),
+		...((draft?.dialog === "term-new" || draft?.dialog === "term-edit" || draft?.dialog === "term-change") && { dialog: termDialog(w, draft) }),
 		...(draft?.dialog === "happening-new" && { dialog: happeningDialog(draft, subjects, ctx) }),
 		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
 		...catalogs(w, ctx, subjects),
@@ -748,9 +878,9 @@ function moveDialog(w: World, d: MoveDraft) {
 const readsAs = (k: { name: string; verb: string; roles: { name: string }[] }) =>
 	k.roles.length >= 2 && k.verb ? `${k.roles[0].name} ${k.verb} ${k.roles[1].name}` : k.roles.length ? `${k.name}: ${listWords(k.roles.map((r) => r.name))}` : k.name;
 
-/** A role's place and what it takes, in words: "Subject, what it's about · takes any kind". */
-const roleWords = (w: World, r: Omit<RoleTemplate, "id">) =>
-	`${r.participation === "subject" ? "Subject, what it's about" : "Participant"} · takes ${r.kinds.length ? listWords(r.kinds.map((x) => w.kind(x)?.name.toLowerCase() ?? "—"), "or") : "any kind"}`;
+/** A role's place, what it takes and its shares, in words: "Participant · takes any kind · holds shares, owning the subject". */
+const roleWords = (w: World, r: RoleInput) =>
+	`${r.participation === "subject" ? "Subject, what it's about" : "Participant"} · takes ${r.kinds.length ? listWords(r.kinds.map((x) => w.kind(x)?.name.toLowerCase() ?? "—"), "or") : "any kind"}${r.shares ? ` · holds shares${r.owns ? ", owning the subject" : ""}` : ""}`;
 
 /** A kind of arrangement's row: its name, how it reads, its roles (with what they take) and how many arrangements are of it. */
 function arrangementKindRow(w: World, k: ArrangementKind, facts: ReturnType<typeof kindFacts>, count: number): Row {
@@ -792,15 +922,24 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 	const kind = d.id ? w.arrangementKind(d.id) : undefined;
 	const losses = kind ? w.roleLosses(kind.id, d.roles) : [];
 	const counts = new Map(kind ? kind.roles.map((r) => [r.id, w.templateUses(kind.id, r.id).filter((u) => w.current(u.assignment)).length]) : []);
-	const facts = { ...roleFacts(d.roles.length), loses: losses.length > 0 };
+	const facts = { ...roleFacts(d.roles), ...Object.fromEntries(d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => (r.participation === "subject" ? [[`subject${i + 1}`, true]] : []))), loses: losses.length > 0 };
 	const labels = w.labels();
 	const names = [...new Set(losses.map((l) => labels.get(l.assignment.thing) ?? "—"))];
 	const people = names.length;
 	const who = listWords(names.slice(0, 4));
 	const arrangements = new Set(losses.map((l) => l.arrangement.id)).size;
 	const gone = [...new Set(losses.map((l) => l.role))];
-	const slots = Object.fromEntries(d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [[`place${i + 1}`, r.participation], [`takes${i + 1}`, tagsOf(r.kinds)]]));
-	const slotFields = Object.fromEntries(d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [[`place${i + 1}`, { label: r.name }], [`takes${i + 1}`, { label: `${r.name} takes`, placeholder: "Any kind" }]]));
+	const slots = Object.fromEntries(
+			d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [[`place${i + 1}`, r.participation], [`takes${i + 1}`, tagsOf(r.kinds)], [`shares${i + 1}`, r.shares], ...(r.shares && r.participation !== "subject" ? [[`owns${i + 1}`, r.owns]] : [])]),
+		);
+		const slotFields = Object.fromEntries(
+			d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [
+				[`place${i + 1}`, { label: r.name }],
+				[`takes${i + 1}`, { label: `${r.name} takes`, placeholder: "Any kind" }],
+				[`shares${i + 1}`, { label: `${r.name} holds shares`, description: "Each one in it holds a percentage" }],
+				...(r.shares && r.participation !== "subject" ? [[`owns${i + 1}`, { label: `${r.name} owns the subject`, description: "Its shares are ownership", indent: true }]] : []),
+			]),
+		);
 	return ui.dialog("arrangement-kind", {
 		values: { title: kind ? `Edit ${kind.name}` : "New kind of arrangement" },
 		facts,

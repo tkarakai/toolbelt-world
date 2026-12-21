@@ -6,11 +6,12 @@
 import { InvalidInput, ServiceCallError, type Context, type ServiceDefinition } from "@toolbelt/sdk";
 import { ARRANGEMENTS, HAPPENINGS, SUBJECT_TYPES, THINGS } from "./declared";
 import { DATES, localDate, type Arrangement, type Happening, type SubjectType, type Thing, type World } from "./model";
+import { termType } from "./terms";
 import { Invalid, stable } from "./store";
 import { matches } from "./ui";
 
 /** The API World provides `subjects` at. */
-export const SUBJECTS_API = "1.3.0";
+export const SUBJECTS_API = "1.4.0";
 export const SUBJECTS_LIMIT = 500;
 /** The types a subject can be (1.1); 1.0 callers only ever see things. */
 export const TYPES = ["thing", "arrangement", "happening"] as const satisfies readonly SubjectType[];
@@ -24,6 +25,26 @@ export const TYPES = ["thing", "arrangement", "happening"] as const satisfies re
 export type Subject = { id: string; type: SubjectType; typeLabel: string; name: string; label: string; kind: string; kindLabel: string; icon: string; archived: boolean; self: boolean; date?: string; screen: string };
 /** What's coming up about a subject: an arrangement's renewal or end, a document's expiry. */
 export type SubjectDate = { what: string; date: string };
+
+/**
+ * A thing in a role (1.4): from `from` to `to`, local dates, both days included ("" for the
+ * arrangement's start, and for still), with its share in basis points (0–10000) when its role
+ * carries shares and the share is recorded, else null.
+ */
+export type AssignmentDetail = { id: string; thing: string; thingLabel: string; from: string; to: string; share: number | null };
+/** A role of an arrangement (1.4): its kind's, by id, with its flags and everyone who is or was in it. */
+export type RoleDetail = { id: string; name: string; participation: "participant" | "subject"; shares: boolean; owns: boolean; things: string[]; assignments: AssignmentDetail[] };
+/** A role a term names (1.4): its id, its name now, and the things in it today. */
+export type RoleRef = { role: string; roleLabel: string; things: string[] };
+/**
+ * A term (1.4): its type (consumers ignore types they don't know), name, notes, how it reads, and
+ * its complete timeline: segments in order, each from `from` ("" for the first: from its start)
+ * until `until` (the first day it no longer holds; "" for the last), with its type's fields. A
+ * field that names a role is a `RoleRef`.
+ */
+export type TermDetail = { id: string; type: string; typeLabel: string; name: string; notes: string; reads: string; timeline: { from: string; until: string; fields: Record<string, unknown> }[] };
+/** An arrangement with its roles, shares and terms (1.4, `arrangements`). */
+export type ArrangementDetail = { id: string; name: string; label: string; kind: string; kindLabel: string; starts: string; renews: string; ends: string; ended: boolean; screen: string; roles: RoleDetail[]; terms: TermDetail[] };
 
 const object = (params: unknown): Record<string, unknown> => {
 	if (params !== undefined && (typeof params !== "object" || params === null || Array.isArray(params))) throw new InvalidInput("Params must be an object.");
@@ -95,10 +116,59 @@ function subjectsOf(world: World) {
 			for (const d of DATES) if (d !== "starts" && a[d] && a[d] >= today) out.push({ what: `${title} ${d === "renews" ? "renews" : "ends"}`, date: a[d] });
 		}
 		for (const d of documents) if (d.expires && d.expires >= today) out.push({ what: `${d.title} expires`, date: d.expires });
-		return out.sort((x, y) => x.date.localeCompare(y.date) || x.what.localeCompare(y.what));
-	};
-	return { thingSubject, arrangementSubject, happeningSubject, dates };
-}
+				return out.sort((x, y) => x.date.localeCompare(y.date) || x.what.localeCompare(y.what));
+			};
+			/** An arrangement with its roles, their shares and its terms (`arrangements`); `types` keeps only those terms. */
+			const arrangementDetail = (a: Arrangement, labels: Map<number, string>, arrangements: Map<number, string>, types?: string[]): ArrangementDetail => {
+				const kind = world.arrangementKindOf(a);
+				const roles: RoleDetail[] = kind.roles.map((r) => ({
+					id: String(r.id),
+					name: r.name,
+					participation: r.participation,
+					shares: r.shares,
+					owns: r.owns,
+					things: world.inRole(a, r.id).map(String),
+					assignments: a.assignments
+						.filter((s) => s.role === r.id)
+						.map((s) => ({ id: String(s.id), thing: String(s.thing), thingLabel: labels.get(s.thing) ?? "", from: s.from, to: s.to, share: r.shares && s.share !== undefined ? s.share : null })),
+				}));
+				const terms = world.termsOf(a.id).flatMap((t): TermDetail[] => {
+					const type = termType(t.type);
+					if (!type || (types && !types.includes(t.type))) return [];
+					const roleFields = new Set(type.fields.filter((f) => f.type === "role").map((f) => f.id));
+					const ref = (id: unknown): RoleRef | null => {
+						const r = kind.roles.find((x) => x.id === id);
+						return r ? { role: String(r.id), roleLabel: r.name, things: world.inRole(a, r.id).map(String) } : null;
+					};
+					return [
+						{
+							id: String(t.id),
+							type: t.type,
+							typeLabel: type.label,
+							name: t.name,
+							notes: t.notes,
+							reads: world.timelineWords(t),
+							timeline: t.timeline.map((s) => ({ from: s.from, until: s.until, fields: Object.fromEntries(Object.entries(s.fields).map(([k, v]) => [k, roleFields.has(k) ? ref(v) : v])) })),
+						},
+					];
+				});
+				return {
+					id: String(a.id),
+					name: world.title(a, labels),
+					label: arrangements.get(a.id) ?? world.title(a, labels),
+					kind: String(a.kind),
+					kindLabel: kind.name,
+					starts: a.starts,
+					renews: a.renews,
+					ends: a.ends,
+					ended: world.ended(a),
+					screen: ARRANGEMENTS,
+					roles,
+					terms,
+				};
+			};
+			return { thingSubject, arrangementSubject, happeningSubject, dates, arrangementDetail };
+		}
 
 /**
  * Every subject as `get` answers it, with the words `list` searches, by id, as text: comparing two
@@ -106,7 +176,7 @@ function subjectsOf(world: World) {
  * renamed renames the arrangements it's in, a document's expiry is in its thing's dates).
  */
 export function subjectAnswers(world: World): Map<string, string> {
-	const { thingSubject, arrangementSubject, happeningSubject, dates } = subjectsOf(world);
+	const { thingSubject, arrangementSubject, happeningSubject, dates, arrangementDetail } = subjectsOf(world);
 	const { thing: labels, arrangement: arrangementLabels, happening: happeningLabels } = world.subjectLabels();
 	const arrangements = world.arrangements();
 	const documents = world.documents();
@@ -115,7 +185,8 @@ export function subjectAnswers(world: World): Map<string, string> {
 		const theirs = arrangements.filter((a) => a.assignments.some((s) => s.thing === t.id));
 		out.set(String(t.id), stable({ ...thingSubject(t, labels), dates: dates(theirs, documents.filter((d) => d.thing === t.id), labels), notes: t.notes }));
 	}
-	for (const a of arrangements) out.set(String(a.id), stable({ ...arrangementSubject(a, labels, arrangementLabels), dates: dates([a], [], labels), notes: a.notes, parties: a.assignments.map((x) => labels.get(x.thing) ?? "") }));
+	// An arrangement's answer includes `arrangements`' (1.4): its roles, shares and terms.
+	for (const a of arrangements) out.set(String(a.id), stable({ ...arrangementSubject(a, labels, arrangementLabels), dates: dates([a], [], labels), notes: a.notes, parties: a.assignments.map((x) => labels.get(x.thing) ?? ""), detail: arrangementDetail(a, labels, arrangementLabels) }));
 	for (const h of world.happenings()) out.set(String(h.id), stable({ ...happeningSubject(h, happeningLabels), notes: h.notes }));
 	return out;
 }
@@ -182,6 +253,23 @@ export function subjectsService(w: () => World): ServiceDefinition {
 						return [];
 					}),
 				};
+			},
+			// 1.4: arrangements with their roles, the shares in them and their terms.
+			arrangements(params) {
+				const p = object(params);
+				if (p.termTypes !== undefined && (!Array.isArray(p.termTypes) || p.termTypes.length > 50 || !p.termTypes.every((x) => typeof x === "string"))) throw new InvalidInput("termTypes must be a list of term type ids.");
+				const wanted = p.termTypes as string[] | undefined;
+				const world = w();
+				const { arrangementDetail } = subjectsOf(world);
+				const { thing: labels, arrangement: arrangementLabels } = world.subjectLabels();
+				const order = new Map(world.arrangementKinds().map((k, i) => [k.id, i]));
+				const at = (a: Arrangement) => order.get(a.kind) ?? order.size;
+				const chosen =
+					p.ids === undefined
+						? world.arrangements().sort((x, y) => at(x) - at(y) || (arrangementLabels.get(x.id) ?? "").localeCompare(arrangementLabels.get(y.id) ?? "") || x.id - y.id)
+						: ids(p.ids, "ids").flatMap((id) => world.arrangement(id) ?? []);
+				const details = chosen.map((a) => arrangementDetail(a, labels, arrangementLabels, wanted));
+				return { arrangements: wanted ? details.filter((d) => d.terms.length) : details };
 			},
 			recordHappening(params, _call, ctx) {
 				const p = object(params);

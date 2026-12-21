@@ -4,7 +4,8 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { HUES, type Hue } from "@toolbelt/sdk";
-import { Invalid, type Current, type Store } from "./store";
+import { Invalid, stable, type Current, type Store } from "./store";
+import { rolesNamed, termType, type ReadContext, type TermFields, type TermRole } from "./terms";
 
 // ── kinds ───────────────────────────────────────────────────────────────
 
@@ -48,13 +49,18 @@ export const isParticipation = (v: unknown): v is Participation => v === "partic
 
 /**
  * A role of a kind of arrangement: its name, its place, and the kinds of thing it takes (any when
- * empty). Its arrangements name it by `id`, so a change here shows in every one of them.
+ * empty). Its arrangements name it by `id`, so a change here shows in every one of them. With
+ * `shares`, its assignments carry a share (basis points); with `owns` (which needs `shares`, and a
+ * participant), those shares are ownership of the arrangement's subject things. Financial meaning
+ * never comes from a role's name: only from these flags.
  */
-export type RoleTemplate = { id: number; name: string; participation: Participation; kinds: number[]; color?: Hue };
+export type RoleTemplate = { id: number; name: string; participation: Participation; kinds: number[]; color?: Hue; shares: boolean; owns: boolean };
 /** A role's color: its own, else its kind's (a subject's slate), until the person picks one. */
 export const roleColor = (kind: { color: Hue }, role: { participation: Participation; color?: Hue }): Hue => role.color ?? (role.participation === "subject" ? "slate" : kind.color);
+/** A role as callers give it: `shares` and `owns` are off unless given. */
+export type RoleInput = Omit<RoleTemplate, "id" | "shares" | "owns"> & { shares?: boolean; owns?: boolean };
 /** A role as an editor sends it: with the id of one the kind has, or none for a new one. */
-export type RoleEdit = Omit<RoleTemplate, "id"> & { id?: number };
+export type RoleEdit = RoleInput & { id?: number };
 
 /**
  * A kind of arrangement (Insurance, Lease): its roles, which every arrangement of it has, and
@@ -66,10 +72,10 @@ export const ARRANGEMENT_KIND = "arrangement-kind";
 /** The most roles an arrangement or a kind has. */
 export const MAX_ROLES = 6;
 
-type DefaultRole = { name: string; participation: Participation; kinds?: string[] };
+type DefaultRole = { name: string; participation: Participation; kinds?: string[]; shares?: boolean; owns?: boolean };
 /** The kinds of arrangement a new World starts with, their roles' kinds by name. */
 export const DEFAULT_ARRANGEMENT_KINDS: { name: string; verb: string; color: Hue; icon: string; roles: DefaultRole[] }[] = [
-	{ name: "Ownership", verb: "owns", color: "amber", icon: "key-round", roles: [{ name: "Owner", participation: "participant" }, { name: "Owned", participation: "subject" }] },
+	{ name: "Ownership", verb: "owns", color: "amber", icon: "key-round", roles: [{ name: "Owner", participation: "participant", shares: true, owns: true }, { name: "Owned", participation: "subject" }] },
 	{ name: "Insurance", verb: "insures", color: "blue", icon: "shield", roles: [{ name: "Insurer", participation: "participant", kinds: ["Organization"] }, { name: "Insured", participation: "subject" }, { name: "Policyholder", participation: "participant", kinds: ["Person", "Organization"] }] },
 	{ name: "Care", verb: "cares for", color: "rose", icon: "stethoscope", roles: [{ name: "Provider", participation: "participant" }, { name: "Patient", participation: "participant" }] },
 	{ name: "Service", verb: "services", color: "slate", icon: "wrench", roles: [{ name: "Provider", participation: "participant" }, { name: "Serviced", participation: "subject" }] },
@@ -115,7 +121,24 @@ export type Role = RoleTemplate;
  * dates, both days included; "" for the arrangement's own start, or for still), and the day World
  * learned of it (`added`).
  */
-export type Assignment = { id: number; role: number; thing: number; from: string; to: string; added: string };
+export type Assignment = { id: number; role: number; thing: number; from: string; to: string; added: string; share?: number };
+
+/** A whole: shares are basis points, 10000 the whole of a role. */
+export const WHOLE = 10_000;
+/** A share in words: 6000 → "60%", 3333 → "33.33%". */
+export const shareWords = (bp: number) => `${(bp / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
+/** A share as people write it ("60", "60%", "33.33 %") in basis points; "" is null (not recorded). */
+export function parseShare(v: unknown): number | null {
+	const text = String(v ?? "").replace(/[\s%]/g, "").replace(",", ".");
+	if (!text) return null;
+	if (!/^\d+(\.\d{0,2})?$/.test(text)) throw new Invalid(`A share is a percentage from 0 to 100, with at most two decimals: "${String(v)}".`);
+	const [whole, part = ""] = text.split(".");
+	const bp = Number(whole) * 100 + Number(part.padEnd(2, "0"));
+	if (bp > WHOLE) throw new Invalid(`A share is at most 100%: "${String(v)}".`);
+	return bp;
+}
+/** A thing to put in a role: by id, or with its share and dates. */
+export type Party = number | { thing: number; share?: number | null; from?: string; to?: string };
 
 /**
  * A continuing relationship between people and things: its kind (whose roles it has), who or what
@@ -137,6 +160,26 @@ export const ARRANGEMENT = "arrangement";
 export const DATES = ["starts", "renews", "ends"] as const;
 /** The most things in one arrangement, past ones too. */
 export const MAX_ASSIGNMENTS = 200;
+
+// ── terms ───────────────────────────────────────────────────────────────
+
+/**
+ * One stretch of a term's timeline: from `from` (a local date; "" for the first, from its start)
+ * until `until`, the first day it no longer holds ("" for the last: it holds while its arrangement
+ * does), with its type's fields.
+ */
+export type Segment = { from: string; until: string; fields: TermFields };
+/**
+ * A typed term of an arrangement (LifeOR2 §5.4): its type (terms.ts), name and notes, and a
+ * complete, non-overlapping timeline. A change in the world (rent rising from Mar 1) is a revision
+ * whose timeline adds a segment; a correction is a revision that rewrites one: earlier revisions
+ * still say what World knew when.
+ */
+export type TermState = { arrangement: number; type: string; name: string; notes: string; timeline: Segment[] };
+export type Term = Current<TermState>;
+export const TERM = "term";
+export const MAX_TERMS = 50;
+export const MAX_SEGMENTS = 100;
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** A local date (`YYYY-MM-DD`) or "", as date fields send them. */
@@ -277,7 +320,7 @@ export class World {
 			const kinds = new Map<string, number>();
 			DEFAULT_KINDS.forEach((k, i) => kinds.set(k.name, this.store.add<KindState>(KIND, { ...k, order: i + 1 }, this.now()).id));
 			DEFAULT_ARRANGEMENT_KINDS.forEach((k, i) =>
-				this.store.add<ArrangementKindState>(ARRANGEMENT_KIND, { ...k, order: i + 1, roles: k.roles.map((r, j) => ({ id: j + 1, name: r.name, participation: r.participation, kinds: (r.kinds ?? []).map((n) => kinds.get(n)!) })) }, this.now()),
+				this.store.add<ArrangementKindState>(ARRANGEMENT_KIND, { ...k, order: i + 1, roles: k.roles.map((r, j) => ({ id: j + 1, name: r.name, participation: r.participation, kinds: (r.kinds ?? []).map((n) => kinds.get(n)!), shares: r.shares ?? false, owns: r.owns ?? false })) }, this.now()),
 			);
 			this.store.setMeta("seeded", "1");
 		});
@@ -395,20 +438,34 @@ export class World {
 		return this.arrangementKind(a.kind) ?? { id: a.kind, name: "Unknown", verb: "", color: "stone", icon: "link", order: Number.MAX_SAFE_INTEGER, roles: [], created: 0, updated: 0 };
 	}
 
+	/** Every term's role references on these arrangements, for a check before roles go. */
+	private termsNaming(arrangements: Arrangement[], roleIds: Set<number>): { term: Term; arrangement: Arrangement; role: number }[] {
+		return arrangements.flatMap((a) =>
+			this.termsOf(a.id).flatMap((t) => {
+				const type = termType(t.type);
+				if (!type) return [];
+				const named = new Set(t.timeline.flatMap((s) => rolesNamed(type, s.fields)));
+				return [...named].filter((r) => roleIds.has(r)).map((role) => ({ term: t, arrangement: a, role }));
+			}),
+		);
+	}
+
 	private checkVerb(verb: string) {
 		const v = verb.replace(/\s+/g, " ").trim();
 		if (v.length > LIMITS.verb) throw new Invalid(`A verb can be at most ${LIMITS.verb} characters.`);
 		return v;
 	}
 
-	/** Checks roles' names and kinds: names unique, at most `MAX_ROLES`. */
-	private checkRoles<R extends { name: string; participation: Participation; kinds: number[]; color?: Hue }>(roles: R[]): R[] {
+	/** Checks roles' names, kinds and shares: names unique, at most `MAX_ROLES`; owning needs shares, and a participant. */
+	private checkRoles<R extends RoleInput>(roles: R[]): (R & { shares: boolean; owns: boolean })[] {
 		if (roles.length > MAX_ROLES) throw new Invalid(`An arrangement has at most ${MAX_ROLES} roles.`);
-		const out = roles.map((r) => ({ ...r, name: tidyName(r.name, "A role's name"), kinds: [...new Set(r.kinds)] }));
+		const out = roles.map((r) => ({ ...r, name: tidyName(r.name, "A role's name"), kinds: [...new Set(r.kinds)], shares: r.shares === true, owns: r.owns === true }));
 		for (const r of out) {
 			if (!isParticipation(r.participation)) throw new Invalid(`"${r.participation}" isn't participant or subject.`);
 			if (r.kinds.some((k) => !this.kind(k))) throw new Invalid("That kind is no longer here.");
 			if (r.color !== undefined && !isHue(r.color)) throw new Invalid(`"${r.color}" isn't a color.`);
+			if (r.owns && !r.shares) throw new Invalid(`${r.name} owns the subject, so its people and things hold shares: turn Shares on too.`);
+			if (r.owns && r.participation !== "participant") throw new Invalid(`${r.name} is the subject: only a participant role owns the subject.`);
 		}
 		const names = out.map((r) => r.name.toLowerCase());
 		const twice = names.find((n, i) => names.indexOf(n) !== i);
@@ -418,11 +475,11 @@ export class World {
 
 	/** A new kind of arrangement's roles until the person names its own: someone, and what it's about. */
 	static readonly NEW_ROLES: Omit<RoleTemplate, "id">[] = [
-		{ name: "Party", participation: "participant", kinds: [] },
-		{ name: "Subject", participation: "subject", kinds: [] },
+		{ name: "Party", participation: "participant", kinds: [], shares: false, owns: false },
+		{ name: "Subject", participation: "subject", kinds: [], shares: false, owns: false },
 	];
 
-	addArrangementKind(fields: Pick<ArrangementKindState, "name"> & Partial<Omit<ArrangementKindState, "roles">> & { roles?: Omit<RoleTemplate, "id">[] }): ArrangementKind {
+	addArrangementKind(fields: Pick<ArrangementKindState, "name"> & Partial<Omit<ArrangementKindState, "roles">> & { roles?: RoleInput[] }): ArrangementKind {
 		const kinds = this.arrangementKinds();
 		const { roles = World.NEW_ROLES, ...rest } = fields;
 		const f = this.checkKindFields<ArrangementKindState>(ARRANGEMENT_KIND, null, { verb: "", icon: "link", color: this.freeHue(kinds.map((k) => k.color)), ...rest }, "kind of arrangement");
@@ -438,7 +495,7 @@ export class World {
 	}
 
 	/** Adds a role to a kind of arrangement: every arrangement of it has it, with nobody in it yet. */
-	addTemplate(kindId: number, role: Omit<RoleTemplate, "id">) {
+	addTemplate(kindId: number, role: RoleInput) {
 		const k = this.arrangementKind(kindId);
 		if (!k) throw new Invalid("That kind of arrangement is no longer here.");
 		const roles = this.checkRoles([...k.roles, { ...role, id: Math.max(0, ...k.roles.map((r) => r.id)) + 1 }]);
@@ -454,6 +511,7 @@ export class World {
 		if (!k || !k.roles.some((r) => r.id === roleId)) throw new Invalid("That role is no longer here.");
 		const roles = this.checkRoles(k.roles.map((r) => (r.id === roleId ? { ...r, ...patch } : r)));
 		const role = roles.find((r) => r.id === roleId)!;
+		if (role.shares) for (const a of this.arrangementsOfKind(kindId)) this.checkShares(roles, a.assignments);
 		if (patch.kinds && role.kinds.length) {
 			const misfit = this.templateUses(kindId, roleId).find((u) => !role.kinds.includes(this.thing(u.assignment.thing)?.kind ?? -1));
 			if (misfit) {
@@ -496,6 +554,10 @@ export class World {
 			}
 		}
 		const ids = new Set(roles.map((r) => r.id));
+		const mine = this.arrangementsOfKind(kindId);
+		for (const a of mine) this.checkShares(roles, a.assignments);
+		const named = this.termsNaming(mine, new Set(k.roles.filter((r) => !ids.has(r.id)).map((r) => r.id)));
+		if (named.length) throw new Invalid(this.namedWords(named, k.roles));
 		return this.store.transaction(() => {
 			const touched = this.arrangementsOfKind(kindId)
 				.filter((a) => a.assignments.some((s) => !ids.has(s.role)))
@@ -526,6 +588,8 @@ export class World {
 	removeTemplate(kindId: number, roleId: number): { kind: ArrangementKind; touched: Arrangement[] } {
 		const k = this.arrangementKind(kindId);
 		if (!k || !k.roles.some((r) => r.id === roleId)) throw new Invalid("That role is no longer here.");
+		const named = this.termsNaming(this.arrangementsOfKind(kindId), new Set([roleId]));
+		if (named.length) throw new Invalid(this.namedWords(named, k.roles));
 		return this.store.transaction(() => {
 			const touched = this.arrangementsOfKind(kindId)
 				.filter((a) => a.assignments.some((s) => s.role === roleId))
@@ -533,6 +597,14 @@ export class World {
 			const kind = this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles: k.roles.filter((r) => r.id !== roleId) }, this.now())!.after;
 			return { kind, touched };
 		});
+	}
+
+	/** Why roles can't go: the terms that name them. */
+	private namedWords(named: { term: Term; arrangement: Arrangement; role: number }[], roles: Role[]): string {
+		const first = named[0];
+		const role = roles.find((r) => r.id === first.role)?.name ?? "that role";
+		const more = named.length > 1 ? ` (and ${plural(named.length - 1, "other term")})` : "";
+		return `${first.term.name} on ${this.title(first.arrangement)} names ${role}${more}: change or delete that term first.`;
 	}
 
 	/** Moves a role of a kind before another (`before`), or to the end (null). */
@@ -562,8 +634,11 @@ export class World {
 		if (this.arrangementKinds().length === 1) throw new Invalid("World needs at least one kind of arrangement.");
 		const mine = this.arrangementsOfKind(id);
 		if (mine.length && (moveTo === undefined || moveTo === id || !this.arrangementKind(moveTo))) throw new Invalid(`Choose the kind its ${mine.length === 1 ? "arrangement moves" : `${mine.length} arrangements move`} to.`);
+		const remaps = mine.map((a) => this.termRemap(a, moveTo!));
+		for (const a of mine) this.checkShares(this.arrangementKind(moveTo!)!.roles, this.kindChange(a, moveTo!).kept);
 		return this.store.transaction(() => {
 			const moved = mine.map((a) => this.store.change<ArrangementState>(ARRANGEMENT, a.id, { kind: moveTo!, assignments: this.kindChange(a, moveTo!).kept }, this.now())!.after);
+			for (const r of remaps) r();
 			this.store.delete(ARRANGEMENT_KIND, id);
 			return { kind, moved };
 		});
@@ -735,7 +810,56 @@ export class World {
 		if (kind === a.kind) return undefined;
 		const { kept, dropped } = this.kindChange(a, kind);
 		if (dropped.length && !drop) throw new Invalid(`${listWords(dropped.map((d) => `${this.thing(d.assignment.thing)?.name ?? "—"} (${d.role})`))} ${dropped.length === 1 ? "has" : "have"} no place in ${k.name}.`);
-		return this.store.change<ArrangementState>(ARRANGEMENT, id, { kind, assignments: kept }, this.now());
+		this.checkShares(k.roles, kept);
+		const remap = this.termRemap(a, kind);
+		return this.store.transaction(() => {
+			const changed = this.store.change<ArrangementState>(ARRANGEMENT, id, { kind, assignments: kept }, this.now());
+			remap();
+			return changed;
+		});
+	}
+
+	/**
+	 * What moving an arrangement to another kind does to its terms: each role a term names becomes
+	 * the new kind's role of the same name. Refused, naming the term, when the new kind has none;
+	 * otherwise returns the change to make (a revision of each term whose roles' ids change).
+	 */
+	private termRemap(a: Arrangement, kind: number): () => void {
+		const from = this.roles(a);
+		const to = this.arrangementKind(kind)?.roles ?? [];
+		const plans = this.termsOf(a.id).flatMap((t) => {
+			const type = termType(t.type);
+			if (!type) return [];
+			const map = (id: number) => {
+				const old = from.find((r) => r.id === id);
+				const next = old && to.find((r) => r.name.toLowerCase() === old.name.toLowerCase());
+				if (!next) throw new Invalid(`${t.name} names ${old?.name ?? "a role"}, which ${this.arrangementKind(kind)?.name ?? "that kind"} has no place for: change or delete that term first.`);
+				return next.id;
+			};
+			const roleFields = type.fields.filter((f) => f.type === "role").map((f) => f.id);
+			const timeline = t.timeline.map((s) => ({ ...s, fields: { ...s.fields, ...Object.fromEntries(roleFields.filter((f) => typeof s.fields[f] === "number").map((f) => [f, map(s.fields[f] as number)])) } }));
+			return [{ id: t.id, timeline }];
+		});
+		return () => {
+			for (const p of plans) this.store.change<TermState>(TERM, p.id, { timeline: p.timeline }, this.now());
+		};
+	}
+
+	/**
+	 * Checks the shares in each sharing role: whole numbers of basis points, 0 to 10000, and over any
+	 * stretch of days the shares of the assignments that overlap add up to at most the whole. An
+	 * unrecorded remainder is fine. Shares in a role that doesn't take them are kept, not counted.
+	 */
+	checkShares(roles: Role[], assignments: Assignment[]) {
+		for (const s of assignments) if (s.share !== undefined && (!Number.isInteger(s.share) || s.share < 0 || s.share > WHOLE)) throw new Invalid("A share is from 0% to 100%.");
+		for (const role of roles.filter((r) => r.shares)) {
+			const held = assignments.filter((s) => s.role === role.id && s.share !== undefined);
+			// The most at once is at one of their first days ("" is the arrangement's start).
+			for (const at of new Set(held.map((s) => s.from))) {
+				const total = held.filter((t) => t.from <= at && (t.to === "" || t.to >= at)).reduce((n, t) => n + t.share!, 0);
+				if (total > WHOLE) throw new Invalid(`Shares in ${role.name} add up to ${shareWords(total)}${at ? ` from ${dateWords(at)}` : ""}: at most 100% at a time.`);
+			}
+		}
 	}
 
 	/** Checks a thing can take a role: it exists, and is of a kind the role takes. */
@@ -785,7 +909,7 @@ export class World {
 	 * Adds an arrangement of a kind, which has the kind's roles: `parties` puts things in them by
 	 * the role's position (0 for the first), from its start.
 	 */
-	addArrangement(fields: Pick<ArrangementState, "kind"> & Partial<Omit<ArrangementState, "assignments">> & { parties?: number[][] }): Arrangement {
+	addArrangement(fields: Pick<ArrangementState, "kind"> & Partial<Omit<ArrangementState, "assignments">> & { parties?: Party[][] }): Arrangement {
 		const { parties = [], ...rest } = fields;
 		const kind = this.arrangementKind(fields.kind);
 		if (!kind) throw new Invalid("Choose its kind.");
@@ -794,13 +918,20 @@ export class World {
 		parties.forEach((things, i) => {
 			const role = roles[i];
 			if (!role && things.length) throw new Invalid(`${kind.name} has ${plural(roles.length, "role")}.`);
-			for (const thing of new Set(things)) {
-				this.checkFits(role, thing);
-				assignments.push({ id: assignments.length + 1, role: role.id, thing, from: "", to: "", added: this.today() });
+			const seen = new Set<number>();
+			for (const p of things) {
+				const party = typeof p === "number" ? { thing: p } : p;
+				// The same thing twice only with dates: a share that changed.
+				if (seen.has(party.thing) && !party.from && !party.to) continue;
+				seen.add(party.thing);
+				this.checkFits(role, party.thing);
+				const share = role.shares && typeof party.share === "number" ? { share: party.share } : {};
+				assignments.push({ id: assignments.length + 1, role: role.id, thing: party.thing, from: party.from ?? "", to: party.to ?? "", added: this.today(), ...share });
 			}
 		});
 		if (!assignments.length) throw new Invalid(roles.length ? `Choose who or what is in it: its ${listWords(roles.slice(0, 2).map((r) => r.name), "or")}.` : "Choose who or what is in it.");
 		const f = this.checkArrangement(null, { name: "", starts: "", renews: "", ends: "", notes: "", replaces: null, parent: null, ...rest, assignments }) as ArrangementState;
+		this.checkShares(roles, f.assignments);
 		return this.store.add<ArrangementState>(ARRANGEMENT, f, this.now());
 	}
 
@@ -814,38 +945,64 @@ export class World {
 	 * the start, while the arrangement is new today). A thing taken out ends yesterday, or is deleted
 	 * when World learned of it today or it hadn't started yet: a correction, not a change in the world.
 	 */
-	setRole(id: number, roleId: number, things: number[]) {
+	setRole(id: number, roleId: number, parties: (number | { thing: number; share?: number | null })[]) {
 		const a = this.arrangement(id);
 		if (!a) throw new Invalid("That arrangement is no longer here.");
 		const role = this.roles(a).find((r) => r.id === roleId);
 		if (!role) throw new Invalid("That role is no longer here.");
 		const today = this.today();
-		const wanted = new Set(things);
+		const yesterday = localDate(new Date(`${today}T12:00:00`).getTime() - 86_400_000);
+		// A share given: a number, or null for none recorded; left out (a plain role's pill), it stays.
+		const shares = new Map(parties.map((p) => (typeof p === "number" ? [p, undefined] : [p.thing, role.shares ? p.share : undefined])));
+		const things = [...shares.keys()];
 		const now = this.inRole(a, roleId);
+		/** Changed today, or not started yet: a correction, made in place, rather than a change in the world. */
+		const correcting = (s: Assignment) => s.added === today || (!!s.from && s.from > yesterday);
 		let next = [...a.assignments];
-		for (const thing of now.filter((t) => !wanted.has(t))) {
+		for (const thing of now.filter((t) => !shares.has(t))) {
 			next = next.flatMap((s) => {
 				if (s.role !== roleId || s.thing !== thing || !this.current(s)) return [s];
-				const yesterday = localDate(new Date(`${today}T12:00:00`).getTime() - 86_400_000);
-				if (s.added === today || (s.from && s.from > yesterday)) return [];
+				if (correcting(s)) return [];
 				return [{ ...s, to: yesterday }];
 			});
 		}
-		const fresh = localDate(a.created) === today;
 		let nextId = Math.max(0, ...a.assignments.map((s) => s.id)) + 1;
+		// A share changed: a share recorded for the first time, or taken off, is a correction; one
+		// changed from another ends the old assignment yesterday and starts one with it today.
+		for (const thing of things.filter((t) => now.includes(t) && shares.get(t) !== undefined)) {
+			const share = shares.get(thing);
+			next = next.flatMap((s) => {
+				if (s.role !== roleId || s.thing !== thing || !this.current(s) || (s.share ?? null) === share) return [s];
+				const { share: _old, ...rest } = s;
+				const withShare = share === null || share === undefined ? rest : { ...rest, share };
+				if (s.share === undefined || share === null || correcting(s)) return [withShare];
+				return [{ ...s, to: yesterday }, { ...withShare, id: nextId++, from: today, added: today }];
+			});
+		}
+		const fresh = localDate(a.created) === today;
 		for (const thing of things.filter((t) => !now.includes(t))) {
 			this.checkFits(role, thing);
-			next.push({ id: nextId++, role: roleId, thing, from: fresh ? "" : today, to: "", added: today });
+			const share = shares.get(thing);
+			next.push({ id: nextId++, role: roleId, thing, from: fresh ? "" : today, to: "", added: today, ...(typeof share === "number" && { share }) });
 		}
-		return this.store.change<ArrangementState>(ARRANGEMENT, id, this.checkArrangement(id, { assignments: next }), this.now());
+		const checked = this.checkArrangement(id, { assignments: next });
+		this.checkShares(this.roles(a), checked.assignments!);
+		return this.store.change<ArrangementState>(ARRANGEMENT, id, checked, this.now());
 	}
 
-	/** Changes when a thing was in a role (`from`, `to`). */
-	changeAssignment(id: number, assignment: number, patch: Partial<Pick<Assignment, "from" | "to">>) {
+	/** Corrects when a thing was in a role (`from`, `to`) and its share (null: none recorded). */
+	changeAssignment(id: number, assignment: number, patch: Partial<Pick<Assignment, "from" | "to">> & { share?: number | null }) {
 		const a = this.arrangement(id);
 		if (!a || !a.assignments.some((s) => s.id === assignment)) throw new Invalid("That's no longer in the arrangement.");
-		const assignments = a.assignments.map((s) => (s.id === assignment ? { ...s, ...patch } : s));
-		return this.store.change<ArrangementState>(ARRANGEMENT, id, this.checkArrangement(id, { assignments }), this.now());
+		const assignments = a.assignments.map((s) => {
+			if (s.id !== assignment) return s;
+			const { share, ...dates } = patch;
+			const { share: _old, ...rest } = { ...s, ...dates };
+			return share === undefined ? { ...s, ...dates } : share === null ? rest : { ...rest, share };
+		});
+		const checked = this.checkArrangement(id, { assignments });
+		this.checkShares(this.roles(a), checked.assignments!);
+		return this.store.change<ArrangementState>(ARRANGEMENT, id, checked, this.now());
 	}
 
 	/** Deletes an assignment for good: it was a mistake (ending it keeps it, with its dates). */
@@ -860,6 +1017,7 @@ export class World {
 		return this.store.transaction(() => {
 			const arrangement = this.store.delete<ArrangementState>(ARRANGEMENT, id);
 			if (!arrangement) return undefined;
+			for (const t of this.termsOf(id)) this.store.delete(TERM, t.id);
 			const happenings = this.uninvolve(id);
 			const touched = this.arrangements()
 				.filter((a) => a.replaces === id || a.parent === id)
@@ -880,6 +1038,135 @@ export class World {
 		const count = new Map<string, number>();
 		for (const t of titles.values()) count.set(t.toLowerCase(), (count.get(t.toLowerCase()) ?? 0) + 1);
 		return new Map([...titles].map(([id, t]) => [id, count.get(t.toLowerCase())! === 1 ? t : `${t} (${id})`]));
+	}
+
+	// ── terms ──
+
+	/** Every term, oldest first. */
+	terms(): Term[] {
+		return this.store.all<TermState>(TERM);
+	}
+
+	term(id: number): Term | undefined {
+		return this.store.get<TermState>(TERM, id);
+	}
+
+	/** An arrangement's terms, in the order they were added. */
+	termsOf(arrangement: number): Term[] {
+		return this.terms().filter((t) => t.arrangement === arrangement);
+	}
+
+	/** The roles a term of an arrangement can name: its kind's, by id. */
+	termRoles(a: Pick<ArrangementState, "kind">): TermRole[] {
+		return this.roles(a).map((r) => ({ id: r.id, name: r.name }));
+	}
+
+	/** The segment of a timeline that holds on a date (its index), or -1 before the first starts. */
+	segmentOn(timeline: Segment[], date: string): number {
+		return timeline.findIndex((s) => (s.from === "" || s.from <= date) && (s.until === "" || date < s.until));
+	}
+
+	/** The segment that holds today; the first while it hasn't started. */
+	currentSegment(t: Pick<TermState, "timeline">): number {
+		return Math.max(0, this.segmentOn(t.timeline, this.today()));
+	}
+
+	/**
+	 * Checks a timeline for an arrangement: each segment's fields by its type, each change's date
+	 * after the one before; neighbors with the same fields merge, and each segment holds until the
+	 * next starts (the last: "").
+	 */
+	private checkTimeline(a: Arrangement, typeId: string, timeline: { from: string; fields: TermFields }[]): Segment[] {
+		const type = termType(typeId);
+		if (!type) throw new Invalid(`"${typeId}" isn't a kind of term World knows.`);
+		if (!timeline.length) throw new Invalid("A term holds from some day on.");
+		if (timeline.length > MAX_SEGMENTS) throw new Invalid(`A term changes at most ${MAX_SEGMENTS - 1} times.`);
+		const roles = this.termRoles(a);
+		const out = timeline.map((s, i) => {
+			const from = checkDate(s.from, "From");
+			if (i > 0 && !from) throw new Invalid("A change holds from a day: say which.");
+			return { from, until: "", fields: type.check(s.fields, roles) };
+		});
+		for (let i = 1; i < out.length; i++)
+			if (out[i].from <= out[i - 1].from) throw new Invalid(`A change from ${dateWords(out[i].from)} comes after the one before it${out[i - 1].from ? `, from ${dateWords(out[i - 1].from)}` : ""}.`);
+		const merged: Segment[] = [];
+		for (const s of out) if (!merged.length || stable(merged.at(-1)!.fields) !== stable(s.fields)) merged.push(s);
+		merged.forEach((s, i) => (s.until = merged[i + 1]?.from ?? ""));
+		return merged;
+	}
+
+	private termOf(id: number): { t: Term; a: Arrangement } {
+		const t = this.term(id);
+		const a = t && this.arrangement(t.arrangement);
+		if (!t || !a) throw new Invalid("That term is no longer here.");
+		return { t, a };
+	}
+
+	/** Adds a term to an arrangement: one segment, from `from` ("" for from its start). Its name is its type's unless given. */
+	addTerm(f: { arrangement: number; type: string; name?: string; notes?: string; fields: TermFields; from?: string }): Term {
+		const a = this.arrangement(f.arrangement);
+		if (!a) throw new Invalid("That arrangement is no longer here.");
+		const type = termType(f.type);
+		if (!type) throw new Invalid(`"${f.type}" isn't a kind of term World knows.`);
+		if (this.termsOf(a.id).length >= MAX_TERMS) throw new Invalid(`An arrangement has at most ${MAX_TERMS} terms.`);
+		const name = tidyName(f.name?.trim() || type.label, "A term's name");
+		const timeline = this.checkTimeline(a, f.type, [{ from: f.from ?? "", fields: f.fields }]);
+		return this.store.add<TermState>(TERM, { arrangement: a.id, type: f.type, name, notes: checkNotes(f.notes ?? ""), timeline }, this.now(), timeline[0].from || null);
+	}
+
+	/** Changes a term's name or notes. */
+	changeTerm(id: number, patch: { name?: string; notes?: string }) {
+		this.termOf(id);
+		const f: Partial<TermState> = {};
+		if (patch.name !== undefined) f.name = tidyName(patch.name, "A term's name");
+		if (patch.notes !== undefined) f.notes = checkNotes(patch.notes);
+		return this.store.change<TermState>(TERM, id, f, this.now());
+	}
+
+	/** Corrects one segment: its fields, and the day it starts (the first's can be "", from the start). */
+	correctSegment(id: number, index: number, patch: { from?: string; fields?: TermFields }) {
+		const { t, a } = this.termOf(id);
+		if (!t.timeline[index]) throw new Invalid("That period of the term is no longer there.");
+		const timeline = t.timeline.map((s, i) => (i === index ? { from: patch.from ?? s.from, fields: patch.fields ?? s.fields } : s));
+		return this.store.change<TermState>(TERM, id, { timeline: this.checkTimeline(a, t.type, timeline) }, this.now());
+	}
+
+	/**
+	 * A change in the world: from `from` on, the term has these fields, until the change after it if
+	 * there is one. Its revision holds from that day.
+	 */
+	changeTermFrom(id: number, from: string, fields: TermFields) {
+		const { t, a } = this.termOf(id);
+		const day = checkDate(from, "From");
+		if (!day) throw new Invalid("Say from when it changes.");
+		const at = this.segmentOn(t.timeline, day);
+		if (at < 0) throw new Invalid(`${t.name} holds from ${dateWords(t.timeline[0].from)}: correct it with Edit instead.`);
+		const timeline = t.timeline[at].from === day ? t.timeline.map((s, i) => (i === at ? { ...s, fields } : s)) : [...t.timeline.slice(0, at + 1), { from: day, until: "", fields }, ...t.timeline.slice(at + 1)];
+		return this.store.change<TermState>(TERM, id, { timeline: this.checkTimeline(a, t.type, timeline) }, this.now(), day);
+	}
+
+	deleteTerm(id: number) {
+		return this.store.delete<TermState>(TERM, id);
+	}
+
+	/** How a term's timeline reads: "Tenants pay Landlord €2,000 monthly from Jan 1, 2027; €2,100 from Mar 1, 2027". */
+	timelineWords(t: Pick<TermState, "type" | "timeline" | "arrangement">): string {
+		const type = termType(t.type);
+		if (!type) return "";
+		const a = this.arrangement(t.arrangement);
+		const ctx: ReadContext = { roles: a ? this.termRoles(a) : [], count: (role) => (a ? this.inRole(a, role).length : 0) };
+		return t.timeline.map((s, i) => (i === 0 ? type.reads(s.fields, ctx) : `${type.reads(s.fields, ctx, t.timeline[i - 1].fields)} from ${dateWords(s.from)}`)).join("; ");
+	}
+
+	/** The segment in effect today in a few words ("€2,000 monthly"), for a list's line. */
+	termBrief(t: Pick<TermState, "type" | "timeline">): string {
+		const type = termType(t.type);
+		return type ? type.brief(t.timeline[this.currentSegment(t)].fields) : "";
+	}
+
+	/** A term in words, with its name: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2027". */
+	termWords(t: Pick<TermState, "type" | "timeline" | "arrangement" | "name">): string {
+		return `${t.name}: ${this.timelineWords(t)}`;
 	}
 
 	// ── happenings ──

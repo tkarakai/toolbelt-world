@@ -49,10 +49,15 @@ test("a new World starts with kinds and kinds of arrangement, once, in order, an
 	const insurance = w.arrangementKindNamed("insurance")!;
 	expect(insurance.verb).toBe("insures");
 	expect(insurance.roles).toEqual([
-		{ id: 1, name: "Insurer", participation: "participant", kinds: [kindId(w, "Organization")] },
-		{ id: 2, name: "Insured", participation: "subject", kinds: [] },
-		{ id: 3, name: "Policyholder", participation: "participant", kinds: [kindId(w, "Person"), kindId(w, "Organization")] },
-	]);
+			{ id: 1, name: "Insurer", participation: "participant", kinds: [kindId(w, "Organization")], shares: false, owns: false },
+			{ id: 2, name: "Insured", participation: "subject", kinds: [], shares: false, owns: false },
+			{ id: 3, name: "Policyholder", participation: "participant", kinds: [kindId(w, "Person"), kindId(w, "Organization")], shares: false, owns: false },
+		]);
+		// Ownership's Owner holds shares of what it owns: the one default that does.
+		expect(w.arrangementKindNamed("Ownership")!.roles.map((r) => [r.name, r.shares, r.owns])).toEqual([
+			["Owner", true, true],
+			["Owned", false, false],
+		]);
 	expect(w.arrangementKinds().some((k) => k.name === "Other")).toBe(false);
 	w.store.close();
 	w = new World(new Store(join(dir, "world.sqlite")));

@@ -11,18 +11,57 @@ export const SAMPLE: { name: string; kind: string; notes: string }[] = [
 	{ name: "Maple Street house", kind: "Home", notes: "Furnace serviced every fall. Roof replaced 2019." },
 	{ name: "Blue hatchback", kind: "Vehicle", notes: "Oil change every 8,000 km. Winter tyres in the garage." },
 	{ name: "Pepper", kind: "Pet", notes: "Cat. Vaccinations at Northside Vet." },
-	{ name: "Work laptop", kind: "Device", notes: "Warranty until March." },
-];
+		{ name: "Work laptop", kind: "Device", notes: "Warranty until March." },
+		{ name: "Harbor View flat", kind: "Home", notes: "Two bedrooms, third floor. Let since 2026." },
+		{ name: "Jordan Lee", kind: "Person", notes: "Tenant at Harbor View." },
+		{ name: "Priya Shah", kind: "Person", notes: "Tenant at Harbor View." },
+	];
+
+	/** Someone in a role: by name, or with a share (percent) and the days it held. */
+	export type SampleParty = string | { name: string; share?: number; from?: string; to?: string };
 
 /** Arrangements between them: their kinds by name, and who is in each role by position ("Me" is the person). */
-export const SAMPLE_ARRANGEMENTS: { kind: string; parties: string[][]; name?: string; starts?: string; renews?: string; ends?: string; notes?: string; replaces?: string }[] = [
-	{ kind: "Ownership", parties: [["Me"], ["Blue hatchback"]], starts: "2021-05-14" },
-	{ kind: "Ownership", parties: [["Me", "Sam Rivera"], ["Maple Street house"]], starts: "2018-09-01", notes: "Sam owns half since 2023 (fictional)." },
+export const SAMPLE_ARRANGEMENTS: { kind: string; parties: SampleParty[][]; name?: string; starts?: string; renews?: string; ends?: string; notes?: string; replaces?: string }[] = [
+	{ kind: "Ownership", parties: [[{ name: "Me", share: 100 }], ["Blue hatchback"]], starts: "2021-05-14" },
+	{
+		kind: "Ownership",
+		parties: [
+			[
+				{ name: "Me", share: 100, to: "2022-12-31" },
+				{ name: "Me", share: 50, from: "2023-01-01" },
+				{ name: "Sam Rivera", share: 50, from: "2023-01-01" },
+			],
+			["Maple Street house"],
+		],
+		starts: "2018-09-01",
+		notes: "Sam owns half since 2023 (fictional).",
+	},
+	{ kind: "Ownership", parties: [[{ name: "Me", share: 100 }], ["Harbor View flat"]], starts: "2019-04-01" },
+	{ kind: "Lease", parties: [["Me"], ["Jordan Lee", "Priya Shah"], ["Harbor View flat"]], name: "Harbor View lease", starts: "2026-01-01", renews: "2027-12-31", notes: "Two-year lease; rent reviewed each March (fictional)." },
 	{ kind: "Insurance", parties: [["Harbor Mutual Insurance"], ["Blue hatchback"], ["Me"]], name: "Car insurance 2025", starts: "2025-03-01", ends: "2026-02-28", notes: "Policy HM-2231-A, last year's." },
 	{ kind: "Insurance", parties: [["Harbor Mutual Insurance"], ["Blue hatchback"], ["Me"]], name: "Car insurance", starts: "2026-03-01", renews: "2027-03-01", notes: "Policy HM-2231-B.", replaces: "Car insurance 2025" },
 	{ kind: "Insurance", parties: [["Harbor Mutual Insurance"], ["Maple Street house"], ["Me", "Sam Rivera"]], name: "Home insurance", renews: "2027-09-01" },
 	{ kind: "Care", parties: [["Dr. Mira Okafor", "Lakeside Clinic"], ["Me"]], starts: "2020-01-10" },
 	{ kind: "Service", parties: [["Northside Garage"], ["Blue hatchback"]] },
+];
+
+/**
+ * Terms of the arrangements, by the arrangement's name: a commitment schedule's roles by name,
+ * amounts in minor units, and each change of its timeline with the day it holds from.
+ */
+export const SAMPLE_TERMS: { arrangement: string; name: string; type: string; timeline: { from: string; fields: Record<string, unknown> }[] }[] = [
+	{
+		arrangement: "Harbor View lease",
+		name: "Rent",
+		type: "commitment-schedule",
+		timeline: [
+			{ from: "", fields: { debtor: "Tenant", creditor: "Landlord", variable: false, amount: 200_000, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-01-01" } },
+			{ from: "2027-03-01", fields: { debtor: "Tenant", creditor: "Landlord", variable: false, amount: 210_000, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-01-01" } },
+		],
+	},
+	{ arrangement: "Harbor View lease", name: "Deposit", type: "commitment-schedule", timeline: [{ from: "", fields: { debtor: "Tenant", creditor: "Landlord", variable: false, amount: 400_000, estimate: null, currency: "EUR", recurrence: null, due: "2026-01-01" } }] },
+	{ arrangement: "Harbor View lease", name: "Utilities", type: "commitment-schedule", timeline: [{ from: "", fields: { debtor: "Tenant", creditor: "Landlord", variable: true, amount: null, estimate: 15_000, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-01-15" } }] },
+	{ arrangement: "Car insurance", name: "Premium", type: "commitment-schedule", timeline: [{ from: "", fields: { debtor: "Policyholder", creditor: "Insurer", variable: false, amount: 8_400, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-03-01" } }] },
 ];
 
 /** What happened to them, by how many days ago and who was involved, by name. */
