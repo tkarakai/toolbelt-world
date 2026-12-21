@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- **Add right into a kind.** Hovering a kind's header on People & things or Arrangements shows a + after its count: it opens New with that kind already chosen, so the + on Vehicles starts a new vehicle and the + on Insurance a new insurance arrangement with its role fields. With a kind's header selected, N does the same. Ended arrangements have no +, and Happenings, grouped by month, has none. Needs ToolBelt 0.48 or newer.
+- **Add right into a kind.** Hovering a kind's header on People & things or Arrangements shows a + at its right end: it opens New with that kind already chosen, so the + on Vehicles starts a new vehicle and the + on Insurance a new insurance arrangement with its role fields. With a kind's header selected, N does the same. Ended arrangements have no +, and Happenings, grouped by month, has none. Needs ToolBelt 0.48 or newer.
 
 ## 0.3.0 — 2026-12-20
 - **Changes show up at once between World and OnTrack.** With ToolBelt 0.47, a change in World (a thing renamed, a happening logged, a renewal date moved) shows in OnTrack straight away, and a change to OnTrack's tasks shows in World's details without waiting for the next check. With an older ToolBelt or OnTrack, World still checks every 30 seconds while it's open.
