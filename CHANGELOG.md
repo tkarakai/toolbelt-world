@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **No false "Reopened" on startup.** While Money is still starting, or its answer is on its way, World no longer says a payment is open: its status is left out until Money answers, so OnTrack keeps a reminder task it settled settled instead of reopening and settling it again on every cold start. World tells OnTrack once Money's answer comes, and keeps each answer it knew while Money is away. A past payment reads Checking while World asks, and Not confirmed only when Money really can't be asked; "Money isn't available" no longer flashes while ToolBelt starts.
+- **Reminders for overdue payments.** Turning on Remind me for a schedule now also makes a task for each of the latest overdue payments (up to 3, due within 60 days before) that Money says are still unpaid, and for a service that's overdue; while Money is starting, World waits for its answer instead of reminding about a payment already made.
+- An arrangement's Tasks card lists the tasks about its payments and services too, such as its reminder tasks.
+- A reminder task's description no longer repeats the due date in US English ("due Jan 1, 2027"): the task's own due date says when, in your region's format.
 
 ## 0.5.0 — 2026-12-21
 - **A calmer arrangement drawer.** The Terms card lists each term in a few words, with the full readings folded under In words. Reminders show On or Off at a glance with their date on the right, and the card's header says how many are on. A document shows when it expires and its file's name instead of its folder. On a phone the tables drop the Kind column first, since rows are already grouped by kind.

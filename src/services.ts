@@ -8,7 +8,7 @@ import { ARRANGEMENTS, EVENTS, SUBJECT_TYPES, THINGS } from "./declared";
 import { arrangementFacets, eventFacets, occurrenceFacets, thingFacets } from "./facets";
 import { DATES, localDate, type Arrangement, type Document, type Event, type Thing, type World } from "./model";
 import { moneyKey, occurrenceOf, occurrencesNow, parseOccurrenceId, SCHEDULE, type Occurrence } from "./occurrences";
-import type { PaidView } from "./obligations";
+import { NO_PAID, type PaidView } from "./obligations";
 import { termType } from "./terms";
 import { Invalid, stable } from "./store";
 import { matches } from "./ui";
@@ -272,7 +272,7 @@ export async function occurrenceStates(world: World, list: Occurrence[], ctx: Co
 	const keys = list.filter((o) => o.type === SCHEDULE).map((o) => moneyKey(o.term, o.date));
 	const money = keys.length && paid ? await paid(ctx, keys) : undefined;
 	const today = world.today();
-	return new Map(list.map((o) => [o.id, occurrenceFacets(o, today, o.type === SCHEDULE ? (money ?? { available: false, reason: "Money isn't available" }) : undefined, moneyKey(o.term, o.date))]));
+	return new Map(list.map((o) => [o.id, occurrenceFacets(o, today, o.type === SCHEDULE ? (money ?? NO_PAID) : undefined, moneyKey(o.term, o.date))]));
 }
 
 /** The subjects service, over the running plugin's World; `paid` asks Money whether schedule occurrences are paid. */

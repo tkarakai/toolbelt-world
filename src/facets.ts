@@ -7,7 +7,7 @@ import { FACET_LIMITS, type RecordDate, type RecordFacets, type RecordStatusFace
 import { moneyWords } from "./money";
 import { dateWords, type Arrangement, type Document, type Event, type Thing, type World } from "./model";
 import type { Occurrence } from "./occurrences";
-import type { PaidView } from "./obligations";
+import { NO_PAID, type PaidView } from "./obligations";
 import { shiftDate } from "./terms";
 
 const cut = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
@@ -75,14 +75,20 @@ export function dueWords(date: string, today: string): string {
 	return `Overdue since ${dateWords(date)}`;
 }
 
-/** What World says about an occurrence: its status (from Money for a schedule, from the events for a service interval), due date, progress and summary. */
-/** `unconfirmed`: why nothing can say whether it was paid (Money isn't there), so a past one isn't called overdue. */
-export type OccurrenceState = { facets: RecordFacets; status: RecordStatusFacet; paid?: { select: string; screen: string }; unconfirmed?: string };
+/**
+ * What World says about an occurrence: its facets, and for its own screens its status (`status`: open
+ * when nothing knows), where Money shows its payment (`paid`), and, while nothing says whether a
+ * schedule's occurrence is paid, why (`unconfirmed`: Money can't be asked, so a past one isn't called
+ * overdue) or that World is still asking (`checking`: Money is starting or its answer is on its way).
+ */
+export type OccurrenceState = { facets: RecordFacets; status: RecordStatusFacet; paid?: { select: string; screen: string }; unconfirmed?: string; checking?: boolean };
 
 /**
- * An occurrence's facets. A commitment schedule's status is Money's (`paid`, the key's answer);
- * without Money it's open, and the summary says why. A service interval succeeds once the next
- * matching event is logged.
+ * An occurrence's facets. A commitment schedule's status is Money's (`paid`, the key's answer, its
+ * last known one while Money can't be asked now); Money keeping nothing for the key leaves it open.
+ * With no answer at all, the status is left out, never guessed: a consumer's link policy then keeps
+ * what it did (a task settled stays settled while Money starts), and the summary says why when it's
+ * more than a moment. A service interval succeeds once the next matching event is logged.
  */
 export function occurrenceFacets(o: Occurrence, today: string, money: PaidView | undefined, key?: string): OccurrenceState {
 	const dates: RecordDate[] = [{ id: "due", label: "Due", date: o.date, kind: "due" }];
@@ -91,15 +97,16 @@ export function occurrenceFacets(o: Occurrence, today: string, money: PaidView |
 		const status: RecordStatusFacet = o.done ? { state: "succeeded", reason: `Logged on ${dateWords(o.done.date)}`, since: o.done.date } : { state: "open" };
 		return { status, facets: { existence: "active", status, dates, summary: o.done ? status.reason! : due } };
 	}
-	if (!money || !money.available) {
-		const status: RecordStatusFacet = { state: "open", reason: `${money?.reason ?? "Money isn't available"}: open until Money says it's paid` };
-		return { status, unconfirmed: money?.reason ?? "Money isn't available", facets: { existence: "active", status, dates, summary: cut(`${due} · ${money?.reason ?? "Money isn't available"}`, FACET_LIMITS.summary) } };
+	const view = money ?? NO_PAID;
+	const p = key ? view.paid.get(key) : undefined;
+	if (!p && key && view.absent.has(key)) {
+		const status: RecordStatusFacet = { state: "open", reason: "Not in Money's books" };
+		return { status, facets: { existence: "active", status, dates, summary: cut(`${due} · ${status.reason}`, FACET_LIMITS.summary) } };
 	}
-	const p = key ? money.paid.get(key) : undefined;
 	if (!p) {
-		const why = money.error ?? "Not in Money's books";
-		const status: RecordStatusFacet = { state: "open", reason: why };
-		return { status, facets: { existence: "active", status, dates, summary: cut(`${due} · ${why}`, FACET_LIMITS.summary) } };
+		// Unknown: Money is starting, its answer is on its way, or it can't be asked (why, then).
+		const why = view.available ? view.error : view.waiting ? undefined : view.reason;
+		return { status: { state: "open" }, ...(why ? { unconfirmed: why } : { checking: true }), facets: { existence: "active", dates, summary: cut(why ? `${due} · ${why}` : due, FACET_LIMITS.summary) } };
 	}
 	const status: RecordStatusFacet = { ...p.status, ...(p.status.reason && { reason: cut(p.status.reason, FACET_LIMITS.reason) }) };
 	const progress =

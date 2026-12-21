@@ -12,7 +12,7 @@ import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords,
 import { currencyChoices, decimalsOf, numberWords, preferences, suggestedUnits } from "./format";
 import { formId, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, TERM_FACT_CHOICES, termType, type RawFields } from "./terms";
 import { renewalDates, type OccurrenceState } from "./facets";
-import { OCCURRENCE_TERMS, SERVICE, type Occurrence } from "./occurrences";
+import { OCCURRENCE_TERMS, parseOccurrenceId, SERVICE, type Occurrence } from "./occurrences";
 import { nextDeadline, reminderWords, type Reminder, type ReminderFor } from "./reminders";
 import { shiftDate } from "./terms";
 
@@ -74,7 +74,7 @@ export function occurrenceWords(o: Occurrence, s: OccurrenceState): string {
 	return s.facets.summary ?? "Open";
 }
 const occurrenceIcon = (s: OccurrenceState, today: string, date: string) =>
-	s.status.state === "succeeded" ? "circle-check" : s.status.state === "canceled" ? "circle-slash" : s.status.state === "failed" ? "circle-x" : date < today ? (s.unconfirmed ? "circle-help" : "circle-alert") : "circle-dashed";
+	s.status.state === "succeeded" ? "circle-check" : s.status.state === "canceled" ? "circle-slash" : s.status.state === "failed" ? "circle-x" : date < today ? (s.checking ? "circle-dashed" : s.unconfirmed ? "circle-help" : "circle-alert") : "circle-dashed";
 
 /** Whole days from `from` to `to` (local dates). */
 const daysFrom = (from: string, to: string) => Math.round((Date.UTC(+to.slice(0, 4), +to.slice(5, 7) - 1, +to.slice(8, 10)) - Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8, 10))) / 86_400_000);
@@ -86,6 +86,8 @@ export function occurrencePill(o: Occurrence, s: OccurrenceState, today: string)
 	if (state === "canceled") return { text: "Canceled", color: "muted" };
 	if (state === "failed") return { text: "Failed", color: "danger" };
 	const n = daysFrom(today, o.date);
+	// Still asking Money (it's starting, or its answer is on its way): not overdue until it says so.
+	if (n < 0 && s.checking) return { text: "Checking", color: "muted", tooltip: "Asking Money whether it was paid" };
 	// Without Money nothing says whether a past one was paid: it's unconfirmed, not overdue.
 	if (n < 0 && s.unconfirmed) return { text: "Not confirmed", color: "muted", tooltip: `${s.unconfirmed}, so World can't tell whether it was paid` };
 	if (n < 0) return { text: "Overdue", color: "danger" };
@@ -448,9 +450,11 @@ const reading = (m: { value: number; unit: string }): TextValue => (m.unit ? typ
  * The tasks in OnTrack about some of World's things, with an action to make one. Nothing when
  * OnTrack's tasks can't be used, unless the person could allow them: then why not.
  */
-function tasksCard(view: TasksView, about: number[], actions: ReturnType<typeof ui.action>[], empty: string, ctx: Context): Node[] {
+/** A Tasks card: the open tasks about one of `about`'s subjects, or about a subject `also` accepts (an arrangement's occurrences). */
+function tasksCard(view: TasksView, about: number[], actions: ReturnType<typeof ui.action>[], empty: string, ctx: Context, also?: (subject: string) => boolean): Node[] {
 	if (!view.available) return view.reason ? [{ type: "card", title: "Tasks", children: [{ type: "text", text: view.reason, tone: "muted" }] }] : [];
-	const mine = view.answer && "tasks" in view.answer ? view.answer.tasks.filter((t) => t.subjects.some((s) => about.includes(Number(s)))) : [];
+	const ids = new Set(about.map(String));
+	const mine = view.answer && "tasks" in view.answer ? view.answer.tasks.filter((t) => t.subjects.some((s) => ids.has(String(s)) || !!also?.(String(s)))) : [];
 	const children: Node[] =
 		view.answer && "error" in view.answer
 			? [{ type: "text", text: view.answer.error, tone: "muted" }]
@@ -785,7 +789,11 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 					notes: { markdown: true, placeholder: "Policy number, terms, who to call" },
 				},
 			}),
-			...tasksCard(tasks, [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task.", ctx),
+			// Its reminder tasks are about its terms' occurrences: they're its tasks too.
+			...tasksCard(tasks, [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task.", ctx, (s) => {
+				const o = parseOccurrenceId(s);
+				return !!o && w.term(o.term)?.arrangement === a.id;
+			}),
 			...termsCard(w, a, c, ctx),
 			...remindersCard(w, a, c, ctx),
 			...moneyCard(money, "context", a.id, ctx),

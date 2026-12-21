@@ -13,7 +13,7 @@ import { sampleFor } from "./sample";
 import { Invalid, Store } from "./store";
 import { Money, type As } from "./money";
 import { changedSubjects, occurrenceStates, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
-import { Obligations, OBLIGATIONS } from "./obligations";
+import { MONEY_START_MS, Obligations, OBLIGATIONS } from "./obligations";
 import { fromMoneyKey, OCCURRENCE_TERMS, occurrencesNow, SCHEDULE, termOccurrences, type Occurrence } from "./occurrences";
 import { DEFAULT_DAYS, REMINDER, REMINDER_CHECK_MS, ReminderRunner, reminderOf, reminders, setReminder, type ReminderFor } from "./reminders";
 import { shiftDate } from "./terms";
@@ -26,7 +26,8 @@ export type Opener = (path: string, reveal: boolean) => void;
 const openWithMac: Opener = (path, reveal) => void Bun.spawn(["/usr/bin/open", ...(reveal ? ["-R"] : []), path], { stdout: "ignore", stderr: "ignore" });
 
 /** Tests pass their own clock, database file, file opener and how often to ask OnTrack again. */
-export type Options = { now?: () => number; file?: string; open?: Opener; pollMs?: number };
+/** `moneyStartMs`: how long after starting World waits for Money to start too (`MONEY_START_MS`). */
+export type Options = { now?: () => number; file?: string; open?: Opener; pollMs?: number; moneyStartMs?: number };
 
 /** What an archive or unarchive's record puts back. */
 type ArchiveRevert = { archived: boolean };
@@ -126,10 +127,19 @@ export function world(options: Options = {}): PluginDefinition {
 	/** What a screen shows of Money: things as what money was for, arrangements and events as what it was part of. */
 	const moneyView = (ctx: Context, as: As, ids: number[]) => money.current(ctx, as, ids.map(String));
 	/** Whether schedule occurrences are paid (Money's `obligations`), asked when World answers or draws them. */
-	const obligations = new Obligations(now);
+	// An answer that comes after World stopped waiting tells `subjects` consumers, draws again and
+	// lets reminders held back for it go ahead.
+	const moneyStartMs = options.moneyStartMs ?? MONEY_START_MS;
+	const obligations = new Obligations(now, (keys) => {
+		occurrencesChanged(keys);
+		live?.invalidate();
+		if (live) void runner.run(live);
+	});
+	/** Fires once World stops waiting for Money to start: then it says when Money isn't there. */
+	let moneyStartTimer: ReturnType<typeof setTimeout> | undefined;
 	const paid = (ctx: Context, keys: string[]) => obligations.paid(ctx, keys);
 	/** Makes the tasks reminders are due to make (OnTrack's `tasks`), one run at a time. */
-	const runner = new ReminderRunner({ world: w, paid, now });
+	const runner = new ReminderRunner({ world: w, paid, now, made: () => tasks.stale() });
 	let reminderTimer: ReturnType<typeof setInterval> | undefined;
 	/** Runs the reminders on a later tick, once a change has committed. */
 	let remindSoon = false;
@@ -727,6 +737,17 @@ export function world(options: Options = {}): PluginDefinition {
 			if (ctx.capabilities.has("services.changes")) answers = subjectAnswers(world);
 			// Reminders come due as days pass: look now and every hour while running.
 			if (ctx.capabilities.has("services")) {
+				// Money may start after World: until it does (or the wait ends), what it would say is unknown, not "isn't available".
+				obligations.begin();
+				moneyStartTimer = setTimeout(() => {
+					moneyStartTimer = undefined;
+					obligations.waited();
+					if (obligations.status(ctx).available) return;
+					occurrencesChanged(undefined);
+					ctx.invalidate();
+					void runner.run(ctx);
+				}, moneyStartMs);
+				(moneyStartTimer as { unref?: () => void }).unref?.();
 				void runner.run(ctx);
 				reminderTimer = setInterval(() => void runner.run(ctx), REMINDER_CHECK_MS);
 				(reminderTimer as { unref?: () => void }).unref?.();
@@ -738,6 +759,9 @@ export function world(options: Options = {}): PluginDefinition {
 			polling = undefined;
 			clearInterval(reminderTimer);
 			reminderTimer = undefined;
+			clearTimeout(moneyStartTimer);
+			moneyStartTimer = undefined;
+			obligations.waited();
 			inView = false;
 			answers = undefined;
 			kindsWritten = false;
@@ -856,7 +880,7 @@ export function world(options: Options = {}): PluginDefinition {
 						return;
 					}
 					const view = obligations.known(ctx);
-					const p = view.available ? view.paid.get(`world:${o.term}:${o.date}`) : undefined;
+					const p = view.paid.get(`world:${o.term}:${o.date}`);
 					const st = ctx.services.state(OBLIGATIONS);
 					if (!p || st.state !== "available") throw new InvalidInput(`Money can't show ${o.label} from here${view.available ? "" : `: ${view.reason}`}.`);
 					ctx.navigate(p.screen, { plugin: st.provider.id, select: p.select });

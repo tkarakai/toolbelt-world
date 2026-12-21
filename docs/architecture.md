@@ -363,7 +363,8 @@ always absolute.
 `cancel-by` or `ends` (`target` an arrangement: its last day to cancel, its end) or `expires`
 (`target` a document). One record per target and `for`; turning it off or on, or changing `days`
 (0–366: how many days before the deadline its task is made), adds a revision. `since` is the day
-it was last turned on: deadlines before it get no task. `tasks` are the tasks made for it, newest
+it was last turned on: deadlines before it get no task, except a term's occurrences still overdue
+and unpaid then ("Reminders" below). `tasks` are the tasks made for it, newest
 last (at most 400): `{ key, due, title, asked, pending?, task?, number?, policy? }`, `key` the
 deadline (an occurrence's id, `cancel-by:<date>`, `ends:<date>`, `doc-<id>:<date>`), `pending`
 while World asked OnTrack and hasn't kept its answer, `policy` whether the task was made with a
@@ -467,7 +468,8 @@ counts each kind.
   dates when mixed) lists the terms' recent and next occurrences oldest first: the term's name, a
   status pill (`ui.cell-suffix`: Settled or Done, Canceled, Failed, Overdue, Due today, Due
   tomorrow, Due in N days (warning within a week, info within 30), Upcoming; a past payment
-  without Money is Not confirmed, muted, since nothing can say whether it was paid), when it was
+  is Checking, muted, while World asks Money (it's starting, or its answer is on its way), and Not
+  confirmed, muted, when Money can't be asked, since nothing can say whether it was paid), when it was
   due with what's paid below, and the amount on the right ("≈" for an estimate). Its header says
   how many are overdue or due this week and the next date, toned danger or warning, with one
   segment per occurrence (`ui.card-segments`).
@@ -572,7 +574,7 @@ subject (a task's link policy) without knowing World's types:
 | thing | `existence` `archived` or `active`; `dates`: each document's expiry, `{ id: "doc-<id>-expires", label: "<title> expires", date, kind: "expires" }`, soonest first |
 | arrangement | `existence` `active` (an arrangement isn't archived: ended is its phase); `phase` `upcoming` (starts after today), `ended` (ended before today) or `active`, with its `starts` and `ends`; `dates` with ids `starts`, `renews` (rolled on as the renewal term says), `cancel-by` (the next renewal less the renewal term's notice, when it renews automatically) and `ends` |
 | event | `existence` `active`; `summary` "Happened on Nov 2, 2026" |
-| occurrence | `existence` `active`; `status`; `dates` `[{ id: "due", kind: "due" }]`; `progress` from Money (paid of the amount, minor units, `unit` the currency); `summary` ("Due in 5 days", "Overdue since Dec 1, 2026 · $500 of $2,000 paid", "Paid on Dec 5, 2026") |
+| occurrence | `existence` `active`; `status` (left out while Money's answer is unknown); `dates` `[{ id: "due", kind: "due" }]`; `progress` from Money (paid of the amount, minor units, `unit` the currency); `summary` ("Due in 5 days", "Overdue since Dec 1, 2026 · $500 of $2,000 paid", "Paid on Dec 5, 2026") |
 
 **Occurrences (1.7).** An occurrence is one due point of a commitment schedule (a payment) or of a
 service interval (a service): type `occurrence` (`typeLabel` "Occurrence"), `kind` the
@@ -594,10 +596,14 @@ occurrence (its id answers nothing) and starts another.
 
 Status: a schedule's is Money's `obligations` answer for its key (below): `succeeded` when
 settled, `canceled` when voided or no longer scheduled, `open` otherwise; World never answers
-`failed`, as Money doesn't. A consumer works out overdue from the due date. Without Money (not
-installed, not allowed, an older host) it is `open`, its `reason` and `summary` saying why ("Money
-isn't available"); a key Money keeps nothing for is `open`, "Not in Money's books"; a failed call
-`open` with what failed. A service interval's due point `succeeds` once the next matching event is
+`failed`, as Money doesn't. A consumer works out overdue from the due date. A key Money keeps
+nothing for is `open`, "Not in Money's books". Without an answer, `status` is left out, never
+guessed: while Money starts (World waits `MONEY_START_MS`, 20 s, after its own start), while an
+answer is on its way, when a call fails and when Money can't be asked (not installed, not allowed,
+an older host). A consumer's link policy then keeps what it did: a task settled for a paid
+occurrence stays settled across a cold start. Once Money answers, World tells `subjects`
+consumers the occurrences' ids. The `summary` says why there's no status when it's more than a
+moment ("Overdue since Dec 1, 2026 · Money isn't available", "… · Money couldn't say (failed)"). A service interval's due point `succeeds` once the next matching event is
 logged (`since` its date) and reopens when that event is deleted.
 
 `list` with `occurrence` in `types` answers those due from 60 days ago to 90 days ahead
@@ -748,7 +754,8 @@ provider changes (`onServiceState`). World keeps using `tasks` 1.0: signals need
 Out of view it doesn't ask on a timer. While
 `tasks` is available, a thing's, an arrangement's and an event's facts say so (`tasks`), and
 their drawers show **Tasks**: the open tasks about it, as `#42 Renew the car insurance` with the
-state and due date. While World isn't
+state and due date; an arrangement's include those about its terms' occurrences (its reminder
+tasks). While World isn't
 allowed yet, the card says ToolBelt's reason; without OnTrack, or on older hosts, there is no card.
 Make a task (all three) and Make a renewal task (arrangements with a renewal or end date: titled
 "Renew …", due then, about the arrangement) open the Make a task dialog (`task-draft`: Task, Due,
@@ -775,9 +782,12 @@ World sends only the keys of the schedule occurrences it answers, draws or remin
 
 `Obligations.paid` asks for the keys it has no answer for, or that Money said changed, in calls of
 at most 200, waiting at most `OBLIGATIONS_WAIT_MS` (1.5 s): a slower answer leaves those
-occurrences open for this answer, and the next asks again. Answers are kept until Money says they
+occurrences unknown (or at their last answer) for this answer, and when it comes World draws again,
+tells `subjects` consumers their ids and runs the reminders. Answers are kept until Money says they
 changed (`onServiceChange("obligations")`, by key or `all`), or, without `services.changes`, for
-`OBLIGATIONS_FRESH_MS` (30 s). A change of the service's state drops them. A change from Money
+`OBLIGATIONS_FRESH_MS` (30 s). A change of the service's state, a failed call or Money going away
+asks again but keeps each answer as the last known one until a new answer replaces it (in memory
+only: a restart starts with none). A change from Money
 draws again, tells `subjects` consumers the occurrences' ids and runs the reminders, so a paid
 occurrence's pending reminder isn't made. In the arrangement drawer, with `ui.list-open` and
 `navigate.plugins`, an occurrence of a schedule opens Money's obligation (`open-occurrence`:
@@ -833,10 +843,16 @@ OnTrack before 1.3 it says its tasks come without a link.
 `ReminderRunner` makes the tasks, one run at a time (a run asked for during one runs again after
 it): at start, every hour (`REMINDER_CHECK_MS`), after a change to a term, an arrangement, an event
 or a document commits, when a reminder is saved, when OnTrack's or Money's service changes and
-when Money signals. For each active reminder it takes the deadlines due from 7 days ago
-(`GRACE_DAYS`: World may have been off) to `days` ahead, on or after `since`, leaving out a service
-due point already done and a schedule occurrence Money says isn't open. A deadline with a task
-kept is skipped, so none is made twice. Otherwise World first keeps a pending entry, then calls
+when Money signals or answers late. For each active reminder it takes the deadlines due from 7 days
+ago (`GRACE_DAYS`: World may have been off) to `days` ahead, on or after `since`, leaving out a
+service due point already done and a schedule occurrence Money says isn't open. A reminder for a
+term's occurrences also takes those already overdue when it was turned on, due up to 60 days
+before `since` (`OVERDUE_DAYS`), while known to be unpaid (Money says open) or undone (a service's
+open due point), the latest three at most (`OVERDUE_TASKS`), one task each, so each settles with
+its own payment; one Money keeps nothing for or can't answer gets none. While Money is starting or
+its answer is on its way, a schedule occurrence waits for it rather than remind about a payment
+already made; when Money can't be asked, the task is made. A deadline with a task kept is skipped,
+so none is made twice. Otherwise World first keeps a pending entry, then calls
 `create` with:
 
 - `title` "Pay Rent, Jan 2027" when Me is in the debtor role that day, "Check Rent, Jan 2027 is
@@ -847,7 +863,10 @@ kept is skipped, so none is made twice. Otherwise World first keeps a pending en
   "ended"], due: { date, daysBefore: 0 }, mirror: true }`, `date` `due` for an occurrence,
   `cancel-by` or `ends` for an arrangement, `doc-<id>-expires` for an expiry; `outcomes` only for
   an occurrence, as arrangements and things have no status facet (`policyFor`);
-- `due` the deadline, `notes` "From World: …".
+- `due` the deadline, `notes` "From World: Rent, Jan 2027 (Harbor View lease).", "From World:
+  Policy (Blue hatchback) expires.". The deadline's date is the task's own due date, which
+  OnTrack shows by the person's preferences and the policy keeps in step; the notes name no date,
+  as saved text can't follow a later region change.
 
 It then keeps the task's id and number in place of the pending entry. A refusal drops the entry,
 so the next run tries again, and the card shows OnTrack's words; no answer in time keeps it
