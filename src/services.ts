@@ -11,7 +11,7 @@ import { Invalid, stable } from "./store";
 import { matches } from "./ui";
 
 /** The API World provides `subjects` at. */
-export const SUBJECTS_API = "1.4.0";
+export const SUBJECTS_API = "1.5.0";
 export const SUBJECTS_LIMIT = 500;
 /** The types a subject can be (1.1); 1.0 callers only ever see things. */
 export const TYPES = ["thing", "arrangement", "happening"] as const satisfies readonly SubjectType[];
@@ -37,10 +37,11 @@ export type RoleDetail = { id: string; name: string; participation: "participant
 /** A role a term names (1.4): its id, its name now, and the things in it today. */
 export type RoleRef = { role: string; roleLabel: string; things: string[] };
 /**
- * A term (1.4): its type (consumers ignore types they don't know), name, notes, how it reads, and
+ * A term (1.4; 1.5 adds types beyond `commitment-schedule`): its type (consumers ignore types they
+ * don't know; each type's fields are in docs/architecture.md), name, notes, how it reads, and
  * its complete timeline: segments in order, each from `from` ("" for the first: from its start)
  * until `until` (the first day it no longer holds; "" for the last), with its type's fields. A
- * field that names a role is a `RoleRef`.
+ * field that names a role is a `RoleRef`, or null for a role field with none (a notice by either party).
  */
 export type TermDetail = { id: string; type: string; typeLabel: string; name: string; notes: string; reads: string; timeline: { from: string; until: string; fields: Record<string, unknown> }[] };
 /** An arrangement with its roles, shares and terms (1.4, `arrangements`). */

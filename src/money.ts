@@ -2,6 +2,7 @@
 // docs/architecture.md "Services"): what was spent on and earned from each thing (as what money was
 // for) and each arrangement and happening (as what it was part of) this year, with the latest
 // lines. Asked when a screen draws, kept until Money says they changed, never in the way.
+import { moneyWords as formatMoney } from "./currency";
 import { ServiceCallError, type Context } from "@toolbelt/sdk";
 import { localDate } from "./model";
 
@@ -145,13 +146,5 @@ export class Money {
 	}
 }
 
-/** An amount in minor units as money ("€1,240", "€12.50"), without cents when there are none. */
-export function moneyWords(minor: number, currency: string, decimals: number): string {
-	const value = minor / 10 ** decimals;
-	const whole = minor % 10 ** decimals === 0;
-	try {
-		return new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: whole ? 0 : decimals, maximumFractionDigits: whole ? 0 : decimals }).format(value);
-	} catch {
-		return `${value.toFixed(whole ? 0 : decimals)} ${currency}`;
-	}
-}
+/** An amount in minor units as money in its currency's own way ("€1,240" → "1.240 €"), without cents when there are none. */
+export const moneyWords = (minor: number, currency: string, decimals: number): string => formatMoney(minor, currency, decimals);

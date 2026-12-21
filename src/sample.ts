@@ -8,6 +8,7 @@ export const SAMPLE: { name: string; kind: string; notes: string }[] = [
 	{ name: "Lakeside Clinic", kind: "Organization", notes: "Front desk: 555-0142." },
 	{ name: "Harbor Mutual Insurance", kind: "Organization", notes: "Home and car policies." },
 	{ name: "Northside Garage", kind: "Organization", notes: "Ask for Theo." },
+	{ name: "Cedar Bank", kind: "Organization", notes: "Mortgage servicer (fictional)." },
 	{ name: "Maple Street house", kind: "Home", notes: "Furnace serviced every fall. Roof replaced 2019." },
 	{ name: "Blue hatchback", kind: "Vehicle", notes: "Oil change every 8,000 km. Winter tyres in the garage." },
 	{ name: "Pepper", kind: "Pet", notes: "Cat. Vaccinations at Northside Vet." },
@@ -42,14 +43,16 @@ export const SAMPLE_ARRANGEMENTS: { kind: string; parties: SampleParty[][]; name
 	{ kind: "Insurance", parties: [["Harbor Mutual Insurance"], ["Blue hatchback"], ["Me"]], name: "Car insurance", starts: "2026-03-01", renews: "2027-03-01", notes: "Policy HM-2231-B.", replaces: "Car insurance 2025" },
 	{ kind: "Insurance", parties: [["Harbor Mutual Insurance"], ["Maple Street house"], ["Me", "Sam Rivera"]], name: "Home insurance", renews: "2027-09-01" },
 	{ kind: "Care", parties: [["Dr. Mira Okafor", "Lakeside Clinic"], ["Me"]], starts: "2020-01-10" },
-	{ kind: "Service", parties: [["Northside Garage"], ["Blue hatchback"]] },
+	{ kind: "Service", parties: [["Northside Garage"], ["Blue hatchback"]], name: "Car servicing", starts: "2021-05-14" },
+	{ kind: "Loan", parties: [["Cedar Bank"], ["Me", "Sam Rivera"]], name: "Maple Street mortgage", starts: "2018-09-01", ends: "2043-09-01", notes: "Refinanced to a variable rate in 2023 (fictional)." },
 ];
 
 /**
- * Terms of the arrangements, by the arrangement's name: a commitment schedule's roles by name,
- * amounts in minor units, and each change of its timeline with the day it holds from.
+ * Terms of the arrangements, by the arrangement's name: role fields by the role's name (null for
+ * none), amounts in minor units, and each change of its timeline with the day it holds from.
  */
 export const SAMPLE_TERMS: { arrangement: string; name: string; type: string; timeline: { from: string; fields: Record<string, unknown> }[] }[] = [
+	// A lease: its rent (rising on Mar 1, 2027) and utilities, its deposit, notice and renewal.
 	{
 		arrangement: "Harbor View lease",
 		name: "Rent",
@@ -59,9 +62,25 @@ export const SAMPLE_TERMS: { arrangement: string; name: string; type: string; ti
 			{ from: "2027-03-01", fields: { debtor: "Tenant", creditor: "Landlord", variable: false, amount: 210_000, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-01-01" } },
 		],
 	},
-	{ arrangement: "Harbor View lease", name: "Deposit", type: "commitment-schedule", timeline: [{ from: "", fields: { debtor: "Tenant", creditor: "Landlord", variable: false, amount: 400_000, estimate: null, currency: "EUR", recurrence: null, due: "2026-01-01" } }] },
 	{ arrangement: "Harbor View lease", name: "Utilities", type: "commitment-schedule", timeline: [{ from: "", fields: { debtor: "Tenant", creditor: "Landlord", variable: true, amount: null, estimate: 15_000, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-01-15" } }] },
+	{ arrangement: "Harbor View lease", name: "Deposit", type: "deposit", timeline: [{ from: "", fields: { holder: "Landlord", payer: "Tenant", amount: 400_000, currency: "EUR", refundable: true, due: "2026-01-01" } }] },
+	{ arrangement: "Harbor View lease", name: "Notice", type: "notice-period", timeline: [{ from: "", fields: { length: 2, unit: "months", by: null, purpose: "termination" } }] },
+	{ arrangement: "Harbor View lease", name: "Renewal", type: "renewal", timeline: [{ from: "", fields: { auto: true, months: 12, notice: 60, noticeUnit: "days" } }] },
 	{ arrangement: "Car insurance", name: "Premium", type: "commitment-schedule", timeline: [{ from: "", fields: { debtor: "Policyholder", creditor: "Insurer", variable: false, amount: 8_400, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-03-01" } }] },
+	// A mortgage: the loan, its payments, and its rate, fixed until a 2023 refinance made it variable.
+	{ arrangement: "Maple Street mortgage", name: "Loan", type: "loan", timeline: [{ from: "", fields: { lender: "Lender", borrower: "Borrower", principal: 32_000_000, currency: "EUR", disbursed: "2018-09-01", termBy: "months", months: 300, maturity: "", repayment: "amortizing" } }] },
+	{ arrangement: "Maple Street mortgage", name: "Payment", type: "commitment-schedule", timeline: [{ from: "", fields: { debtor: "Borrower", creditor: "Lender", variable: false, amount: 165_000, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2018-10-01" } }] },
+	{
+		arrangement: "Maple Street mortgage",
+		name: "Interest",
+		type: "interest-rate",
+		timeline: [
+			{ from: "", fields: { debtor: "Borrower", creditor: "Lender", rate: "3.85", rateType: "fixed", index: "", quoted: "apr", compounding: "monthly" } },
+			{ from: "2023-09-01", fields: { debtor: "Borrower", creditor: "Lender", rate: "4.6", rateType: "variable", index: "12-month Euribor + 1.2%", quoted: "apr", compounding: "monthly" } },
+		],
+	},
+	// The car's service, every 12 months or 15,000 km: its next due point counts from the last Car service.
+	{ arrangement: "Car servicing", name: "Servicing", type: "service-interval", timeline: [{ from: "", fields: { what: "Car service", recurrence: { freq: "monthly", interval: 12 }, quantity: "Odometer", every: 15_000, unit: "km", responsible: "Provider" } }] },
 ];
 
 /** What happened to them, by how many days ago and who was involved, by name. */
@@ -71,6 +90,7 @@ export const SAMPLE_HAPPENINGS: { title: string; daysAgo: number; things: string
 	{ title: "Rabies vaccination", daysAgo: 75, things: ["Pepper"], notes: "Valid three years." },
 	{ title: "Furnace serviced", daysAgo: 70, things: ["Maple Street house"] },
 	{ title: "Winter tyres on", daysAgo: 30, things: ["Blue hatchback", "Northside Garage"] },
+	{ title: "Car service", daysAgo: 130, things: ["Blue hatchback", "Northside Garage"], arrangements: ["Car servicing"], notes: "Full service at 79,800 km." },
 	{ title: "Windshield claim", daysAgo: 95, things: ["Blue hatchback"], arrangements: ["Car insurance"], notes: "Chip repaired; no excess." },
 	{ title: "Bought the work laptop", daysAgo: 280, things: ["Work laptop"], notes: "Receipt in the laptop folder." },
 ];

@@ -9,7 +9,8 @@ import { ARCHIVED, arrangementFacts, ARRANGEMENTS, HAPPENINGS, kindFacts, roleFa
 import { moneyWords, NO_MONEY, type As, type MoneyView } from "./money";
 import type { Task } from "./services";
 import { dateWords, fileName, ICONS, listWords, MAX_ROLES, measured, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Happening, type HappeningState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Thing, World } from "./model";
-import { parseFields, roleFieldId, termType, type RawFields } from "./terms";
+import { numberWords } from "./currency";
+import { formId, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, TERM_FACT_CHOICES, termType, type RawFields } from "./terms";
 
 /** A New dialog's draft, per instance, until Save or Cancel. */
 export type ThingDraft = { dialog: "thing-new"; name: string; kind: string; notes: string; error?: string };
@@ -474,7 +475,10 @@ function termsCard(w: World, a: Arrangement): Node {
 					// A list's subtitle is one line, cut short in a drawer: each term in a few words there, and in
 					// full below, where text wraps.
 					{ type: "list", id: "terms", of: "terms", items: terms.map((t) => ({ id: String(t.id), title: t.name, subtitle: w.termBrief(t), icon: "receipt", actions: ui.itemActions("terms") })) },
-					...terms.map((t): Node => ({ type: "text", text: w.termWords(t), tone: "muted" })),
+					...terms.map((t): Node => {
+						const next = w.termNext(t);
+						return { type: "text", text: next ? `${w.termWords(t)}. ${next}` : w.termWords(t), tone: "muted" };
+					}),
 				],
 	};
 }
@@ -656,18 +660,28 @@ function termDialog(w: World, d: TermDraft) {
 	const roles = a ? w.termRoles(a) : [];
 	const count = Math.min(roles.length, MAX_ROLES);
 	const mode = d.dialog === "term-new" ? "new" : d.dialog === "term-edit" ? "edit" : "change";
-	const switches = Object.fromEntries(type.fields.filter((f) => f.type === "switch").flatMap((f) => (d.raw[f.id] === true ? [[f.id, true]] : [])));
-	const facts = { mode, termType: type.id, roles: String(count), ...switches };
-	const shown = type.fields.filter((f) => !f.when || (d.raw[f.when.field] === true) === f.when.is);
-	const values = Object.fromEntries(shown.map((f) => [f.type === "role" ? roleFieldId(f.id, count) : f.id, d.raw[f.id] ?? (f.type === "switch" ? false : f.type === "recurrence" ? null : "")]));
+	// The switches and choices other fields depend on are the dialog's facts: a switch while it's on, a choice by its value.
+	// A choice fact always has a value: another type's, which no field of this type depends on, its first.
+	const deps = type.fields.filter((f) => type.fields.some((x) => x.when?.field === f.id));
+	const choices = Object.fromEntries(TERM_FACT_CHOICES.map((f) => [formId(f), f.options![0].value]));
+	const facts = { mode, termType: type.id, roles: String(count), ...choices, ...Object.fromEntries(deps.flatMap((f) => (f.type === "switch" ? (d.raw[f.id] === true ? [[formId(f), true]] : []) : typeof d.raw[f.id] === "string" && d.raw[f.id] ? [[formId(f), d.raw[f.id]]] : []))) };
+	const shown = type.fields.filter((f) => fieldShown(type, f, d.raw));
+	const key = (f: (typeof type.fields)[number]) => (f.type === "role" ? roleFieldId(formId(f), count) : formId(f));
+	const values = Object.fromEntries(shown.map((f) => [key(f), d.raw[f.id] ?? (f.type === "switch" ? false : f.type === "recurrence" ? null : "")]));
+	const code = typeof d.raw.currency === "string" ? d.raw.currency : "";
 	const fields = Object.fromEntries(
 		shown.flatMap((f): [string, Partial<Field> & Record<string, unknown>][] => {
-			if (f.type === "role") return count ? [[roleFieldId(f.id, count), { options: roles.slice(0, count).map((r, i) => ({ value: String(i + 1), label: r.name })) }]] : [];
-			if (f.type === "recurrence") return [[f.id, { presets: REPEAT_PRESETS, ...(typeof d.raw.due === "string" && d.raw.due && { anchor: d.raw.due }), placeholder: "Once" }]];
-			return f.placeholder ? [[f.id, { placeholder: f.placeholder }]] : [];
+			if (f.type === "role") return count ? [[key(f), { options: [...(f.none ? [{ value: "0", label: f.none }] : []), ...roles.slice(0, count).map((r, i) => ({ value: String(i + 1), label: r.name }))] }]] : [];
+			if (f.type === "recurrence") {
+				const anchor = f.anchor && d.raw[f.anchor];
+				return [[key(f), { presets: REPEAT_PRESETS, ...(typeof anchor === "string" && anchor && { anchor }), placeholder: f.none ?? "Once" }]];
+			}
+			// An amount's placeholder is written the currency's way: 2,000 in USD, 2.000 in EUR.
+			if (f.type === "money" && f.example !== undefined) return [[key(f), { placeholder: code ? numberWords(f.example, code) : String(f.example) }]];
+			return f.placeholder ? [[key(f), { placeholder: f.placeholder }]] : [];
 		}),
 	);
-	if (count) for (const f of type.fields.filter((x) => x.type === "role")) if (!values[roleFieldId(f.id, count)]) delete values[roleFieldId(f.id, count)];
+	if (count) for (const f of type.fields.filter((x) => x.type === "role")) if (!values[key(f)]) delete values[key(f)];
 	const seg = term?.timeline[d.segment];
 	// How the whole term would read, once its fields make sense: with the period corrected, or the
 	// change added from its day.
@@ -711,7 +725,7 @@ function termDialog(w: World, d: TermDraft) {
 				},
 			}),
 			ui.form("term-fields", { facts, values, fields }),
-			...(count < 2 && type.fields.some((f) => f.type === "role") ? [{ type: "text", text: `${type.label} names two of the arrangement's roles: its kind has ${count === 1 ? "one" : "none"}. Add roles to its kind in Settings.`, tone: "warning" } satisfies Node] : []),
+			...(count < rolesNeeded(type) ? [{ type: "text", text: `${type.label} names ${rolesNeeded(type) === 1 ? "one" : "two"} of the arrangement's roles: its kind has ${count === 1 ? "one" : "none"}. Add roles to its kind in Settings.`, tone: "warning" } satisfies Node] : []),
 			...(reads ? [{ type: "text", text: `Reads: ${reads}.`, tone: "muted" } satisfies Node] : []),
 		],
 	});

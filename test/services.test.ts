@@ -59,7 +59,7 @@ async function start(services: Record<string, FakeService> = {}, caps = CAPS) {
 	const w = new World(new Store(file), () => clock);
 	seed(w);
 	w.store.close();
-	host = fakeHost(world({ file, now: () => ++clock, open: () => {} }), { services });
+	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock, open: () => {} }), { services });
 	await host.hello(caps);
 	await host.open(T);
 	await host.open(A);
@@ -310,13 +310,13 @@ test("not allowed yet, the drawer says how; without OnTrack, or on older hosts, 
 	expect(card(row(T, "Blue hatchback"), "Tasks").children[0].items).toHaveLength(1);
 	host!.close();
 
-	host = fakeHost(world({ file, now: () => ++clock }), { services: { tasks: { state: { state: "unavailable", reason: "No installed plugin provides tasks." } } } });
+	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock }), { services: { tasks: { state: { state: "unavailable", reason: "No installed plugin provides tasks." } } } });
 	await host.hello(CAPS);
 	await host.open(T);
 	expect(card(row(T, "Blue hatchback"), "Tasks")).toBeUndefined();
 	host.close();
 
-	host = fakeHost(world({ file, now: () => ++clock }));
+	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock }));
 	await host.hello(CAPS.filter((c) => c !== "services"));
 	await host.open(T);
 	expect(card(row(T, "Blue hatchback"), "Tasks")).toBeUndefined();
@@ -335,7 +335,7 @@ test("a slow OnTrack doesn't hold the screen: it draws without the tasks, then w
 	const w = new World(new Store(file), () => clock);
 	seed(w);
 	w.store.close();
-	host = fakeHost(world({ file, now: () => ++clock }), { services: { tasks: slow } });
+	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock }), { services: { tasks: slow } });
 	await host.hello(CAPS);
 	const opening = host.open(T);
 	await Bun.sleep(1700);
@@ -352,7 +352,7 @@ test("while a World screen is in view, World asks OnTrack again and draws what c
 	const w = new World(new Store(file), () => clock);
 	seed(w);
 	w.store.close();
-	host = fakeHost(world({ file, now: () => ++clock, pollMs: 40 }), { services: { tasks: { methods: { about: () => ({ tasks }) } } } });
+	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock, pollMs: 40 }), { services: { tasks: { methods: { about: () => ({ tasks }) } } } });
 	await host.hello([...CAPS, "in-view"]);
 	await host.open(T);
 	const titles = (name: string) => card(row(T, name), "Tasks").children[0].items?.map((i: any) => i.title) ?? [];
@@ -494,7 +494,7 @@ test("a change while an answer is on its way asks once more after it", async () 
 	const w = new World(new Store(file), () => clock);
 	seed(w);
 	w.store.close();
-	host = fakeHost(world({ file, now: () => ++clock }), { services: { tasks: slow } });
+	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock }), { services: { tasks: slow } });
 	await host.hello(SIGNALS);
 	await host.inView({ plugin: "world", screen: "things" });
 	expect(answer).toHaveLength(1);
@@ -519,7 +519,7 @@ test("with change signals World doesn't ask on a timer; without them, or from an
 	};
 	const asking = async (service: FakeService, caps: string[]) => {
 		host?.close();
-		host = fakeHost(world({ file, now: () => ++clock, pollMs: 30 }), { services: { tasks: service } });
+		host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock, pollMs: 30 }), { services: { tasks: service } });
 		await host.hello(caps);
 		await host.inView({ plugin: "world", screen: "things" });
 		await Bun.sleep(10);
@@ -536,7 +536,7 @@ test("with change signals World doesn't ask on a timer; without them, or from an
 
 	// OnTrack stops and starts again as an older version: World asks on a timer again.
 	host!.close();
-	host = fakeHost(world({ file, now: () => ++clock, pollMs: 30 }), { services: { tasks: signalling({ methods: { about } }) } });
+	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock, pollMs: 30 }), { services: { tasks: signalling({ methods: { about } }) } });
 	await host.hello(SIGNALS);
 	await host.inView({ plugin: "world", screen: "things" });
 	await host.serviceState("tasks", { state: "available", provider: { id: "ontrack", name: "OnTrack", version: "0.8.0", api: "1.1.0" } });
@@ -581,7 +581,7 @@ test("subjects.arrangements answers roles with their flags and dated shares, and
 			typeLabel: "Commitment schedule",
 			name: "Premium",
 			notes: "",
-			reads: "Insured pays Insurer €84 monthly from Mar 1, 2026; €90 from Mar 1, 2027",
+			reads: "Insured pays Insurer 84\u00a0€ monthly from Mar 1, 2026; 90\u00a0€ from Mar 1, 2027",
 			timeline: [
 				{ from: "", until: "2027-03-01", fields: { debtor: { role: insured, roleLabel: "Insured", things: [String(ids.car)] }, creditor: { role: insurer, roleLabel: "Insurer", things: [String(ids.insurer)] }, variable: false, amount: 8400, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-03-01" } },
 				{ from: "2027-03-01", until: "", fields: expect.objectContaining({ amount: 9000 }) },
@@ -618,6 +618,27 @@ test("subjects.arrangements answers roles with their flags and dated shares, and
 	const got = ((await host!.call("subjects", "get", { ids: [String(ids.insurance)] })) as any).data.subjects[0];
 	expect(got.terms).toBeUndefined();
 	expect(got.roles).toBeUndefined();
+});
+
+test("subjects.arrangements answers every type's fields as World keeps them, roles resolved and none as null (1.5)", async () => {
+	await start();
+	const [insurer, insured, holder] = withWorld((w) => {
+		const a = w.arrangement(ids.insurance)!;
+		const [insurer, insured, holder] = w.roles(a);
+		w.addTerm({ arrangement: a.id, type: "interest-rate", name: "Rate", fields: { debtor: holder.id, creditor: insurer.id, rate: "6.25", rateType: "fixed", index: "", quoted: "apr", compounding: "monthly" } });
+		w.addTerm({ arrangement: a.id, type: "notice-period", fields: { length: 30, unit: "days", by: null, purpose: "termination" } });
+		w.addTerm({ arrangement: a.id, type: "renewal", fields: { auto: true, months: 12, notice: 30, noticeUnit: "days" } });
+		w.addTerm({ arrangement: a.id, type: "service-interval", fields: { what: "Inspection", recurrence: { freq: "yearly", interval: 1 }, quantity: "", every: null, unit: "", responsible: insured.id } });
+		return [insurer, insured, holder].map((r) => String(r.id));
+	});
+	const answer = ((await host!.call("subjects", "arrangements", { ids: [String(ids.insurance)], termTypes: ["interest-rate", "notice-period", "renewal", "service-interval"] })) as any).data.arrangements[0];
+	expect(answer.terms.map((t: any) => [t.type, t.typeLabel, t.name, t.timeline[0].fields])).toEqual([
+		["interest-rate", "Interest rate", "Rate", { debtor: { role: holder, roleLabel: "Policyholder", things: [] }, creditor: { role: insurer, roleLabel: "Insurer", things: [String(ids.insurer)] }, rate: "6.25", rateType: "fixed", index: "", quoted: "apr", compounding: "monthly" }],
+		["notice-period", "Notice period", "Notice period", { length: 30, unit: "days", by: null, purpose: "termination" }],
+		["renewal", "Renewal", "Renewal", { auto: true, months: 12, notice: 30, noticeUnit: "days" }],
+		["service-interval", "Service interval", "Service interval", { what: "Inspection", recurrence: { freq: "yearly", interval: 1 }, quantity: "", every: null, unit: "", responsible: { role: insured, roleLabel: "Insured", things: [String(ids.car)] } }],
+	]);
+	expect(answer.terms.map((t: any) => t.reads)).toEqual(["Policyholder pays Insurer 6.25% fixed APR, compounded monthly", "30 days, by either party, to end it", "Renews automatically for 12 months; cancel with 30 days' notice", "Inspection yearly, by Insured"]);
 });
 
 test("a term added, changed or deleted, or a share changed, tells subjects' consumers the arrangement's id", async () => {
@@ -690,16 +711,16 @@ test("Money's card: spent and earned this year for a thing (as subject), an arra
 	await host!.open(A);
 	await host!.open(H);
 	const car = card(row(T, "Blue hatchback"), "Money");
-	expect(car.children[0].text).toBe("Spent €1,240 · earned €0 this year");
+	expect(car.children[0].text).toBe("Spent 1.240\u00a0€ · earned 0\u00a0€ this year");
 	expect(car.children[1].items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
-		["Northside Garage", "Transport: Fuel · Dec 4, 2026", "−€60"],
-		["Transport: Car upkeep", "Nov 2, 2026", "−€1,180"],
+		["Northside Garage", "Transport: Fuel · Dec 4, 2026", "−60\u00a0€"],
+		["Transport: Car upkeep", "Nov 2, 2026", "−1.180\u00a0€"],
 	]);
 	expect(car.children[1].open).toMatchObject({ id: "open-money-line" });
 	expect(card(row(T, "Me"), "Money").children[0].text).toBe("Nothing in Money for it this year.");
-	expect(card(row(A, "Car insurance"), "Money").children[0].text).toBe("Spent €84 · earned €0 this year");
-	expect(card(row(H, "Windshield claim"), "Money").children[0].text).toBe("Spent €0 · earned €250.50 this year");
-	expect(card(row(H, "Windshield claim"), "Money").children[1].items[0].meta).toBe("+€250.50");
+	expect(card(row(A, "Car insurance"), "Money").children[0].text).toBe("Spent 84\u00a0€ · earned 0\u00a0€ this year");
+	expect(card(row(H, "Windshield claim"), "Money").children[0].text).toBe("Spent 0\u00a0€ · earned 250,50\u00a0€ this year");
+	expect(card(row(H, "Windshield claim"), "Money").children[1].items[0].meta).toBe("+250,50\u00a0€");
 	// A line opens its entry where Money shows it; the provider is whoever serves `attributions` now.
 	const opened = await host!.event(T, "open-money-line", { rowId: String(ids.car), item: car.children[1].items[1].id });
 	expect(opened.error).toBeUndefined();
@@ -719,7 +740,7 @@ test("Money's card asks again only for what Money says changed, and hides when M
 	await host!.serviceChange("attributions", { ids: [String(ids.car)] });
 	await host!.idle();
 	expect(calls.slice(before).map((c) => c.ids)).toEqual([[String(ids.car)]]);
-	expect(card(row(T, "Blue hatchback"), "Money").children[0].text).toBe("Spent €60 · earned €0 this year");
+	expect(card(row(T, "Blue hatchback"), "Money").children[0].text).toBe("Spent 60\u00a0€ · earned 0\u00a0€ this year");
 	// Without links (no navigate.plugins), lines are only text.
 	expect(card(row(T, "Blue hatchback"), "Money").children[1].open).toBeUndefined();
 	// Not allowed: the drawer says how to allow it; gone: no card.
