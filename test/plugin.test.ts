@@ -61,9 +61,9 @@ function withWorld<T>(fn: (w: World) => T): T {
 	}
 }
 
-async function start(seed: (w: World) => void = () => {}, options: { sandbox?: boolean; caps?: string[] } = {}) {
+async function start(seed: (w: World) => void = () => {}, options: { sandbox?: boolean; caps?: string[]; locale?: string } = {}) {
 	withWorld(seed);
-	host = fakeHost(world({ file, now: () => ++clock, open: (path, reveal) => void opened.push([path, reveal]) }), { sandbox: options.sandbox });
+	host = fakeHost(world({ locale: () => options.locale ?? "en-US", file, now: () => ++clock, open: (path, reveal) => void opened.push([path, reveal]) }), { sandbox: options.sandbox });
 	await host.hello(options.caps ?? CAPS);
 	await host.open(T);
 	await host.open(A);
@@ -1025,7 +1025,7 @@ test("a sandboxed profile starts with the fictional sample, once", async () => {
 	expect(docs.map((d: any) => d.meta)).toEqual(["Expires Mar 1, 2027", "File missing"]);
 	expect(SAMPLE_MEASUREMENTS.length + SAMPLE_DOCUMENTS.length).toBeGreaterThan(0);
 	host!.close();
-	host = fakeHost(world({ file }), { sandbox: true });
+	host = fakeHost(world({ locale: () => "en-US", file }), { sandbox: true });
 	await host.hello(CAPS);
 	expect(withWorld((w) => w.things().length)).toBe(SAMPLE.length + 1);
 });
@@ -1069,7 +1069,7 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 	await event(A, "add-term", { rowId: lease.id });
 	const dialog = tree(A).dialog;
 	expect(dialog.id).toBe("term-new");
-	expect(dialog.facts).toEqual({ mode: "new", termType: "commitment-schedule", roles: "3" });
+	expect(dialog.facts).toEqual({ mode: "new", termType: "commitment-schedule", roles: "3", rateType: "fixed", loanTermBy: "months" });
 	// Tenant pays Landlord, monthly, from the arrangement's start, in the default currency.
 	expect(dialogFields()).toEqual({
 		type: ["Type", "commitment-schedule"],
@@ -1079,7 +1079,7 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 		creditor3: ["Receives", "1"],
 		variable: ["Variable amount", false],
 		amount: ["Amount", ""],
-		currency: ["Currency", "EUR"],
+		currency: ["Currency", "USD"],
 		recurrence: ["Repeats", { freq: "monthly", interval: 1 }],
 		due: ["First due", "2027-01-01"],
 	});
@@ -1093,13 +1093,13 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 	await event(A, "field", { form: "term-head", field: "name", value: "Rent" });
 	await event(A, "field", { form: "term-fields", field: "amount", value: "2,000" });
 	// How it reads shows as it's filled in.
-	expect(tree(A).dialog.children.at(-1)).toMatchObject({ type: "text", text: "Reads: Tenants pay Landlord €2,000 monthly from Jan 1, 2027." });
+	expect(tree(A).dialog.children.at(-1)).toMatchObject({ type: "text", text: "Reads: Tenants pay Landlord $2,000 monthly from Jan 1, 2027." });
 	const saved = await event(A, "save-term", { dialog: "term-new" });
 	expect(saved.error).toBeUndefined();
-	expect(saved.records).toEqual([{ row: lease.id, field: "Terms", to: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2027" }]);
+	expect(saved.records).toEqual([{ row: lease.id, field: "Terms", to: "Rent: Tenants pay Landlord $2,000 monthly from Jan 1, 2027" }]);
 	expect(tree(A).dialog).toBeUndefined();
-	expect(termItems().map((i: any) => [i.title, i.subtitle, i.actions.map((a: any) => a.id)])).toEqual([["Rent", "€2,000 monthly", ["edit-term", "change-term", "delete-term"]]]);
-	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2027"]);
+	expect(termItems().map((i: any) => [i.title, i.subtitle, i.actions.map((a: any) => a.id)])).toEqual([["Rent", "$2,000 monthly", ["edit-term", "change-term", "delete-term"]]]);
+	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord $2,000 monthly from Jan 1, 2027"]);
 	// A variable one hides Amount and shows Estimate.
 	await event(A, "add-term", { rowId: lease.id });
 	await event(A, "field", { form: "term-fields", field: "variable", value: true });
@@ -1108,8 +1108,8 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 	await event(A, "field", { form: "term-fields", field: "recurrence", value: null });
 	await event(A, "field", { form: "term-head", field: "name", value: "Repairs" });
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
-	expect(termItems().map((i: any) => i.subtitle)).toEqual(["€2,000 monthly", "Variable, once"]);
-	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2027", "Repairs: Tenants pay Landlord a variable amount once on Jan 1, 2027"]);
+	expect(termItems().map((i: any) => i.subtitle)).toEqual(["$2,000 monthly", "Variable, once"]);
+	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord $2,000 monthly from Jan 1, 2027", "Repairs: Tenants pay Landlord a variable amount once on Jan 1, 2027"]);
 });
 
 test("a term's Edit corrects the period in effect on a day; Change from a date adds one; Delete removes it", async () => {
@@ -1124,8 +1124,8 @@ test("a term's Edit corrects the period in effect on a day; Change from a date a
 	const lease = row(A, "Oak lease");
 	const item = termItems()[0];
 	// The list says what holds today; the reading below, the whole timeline.
-	expect(item.subtitle).toBe("€2,000 monthly");
-	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,100 from Mar 1, 2027"]);
+	expect(item.subtitle).toBe("2.000\u00a0€ monthly");
+	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord 2.000\u00a0€ monthly from Jan 1, 2026; 2.100\u00a0€ from Mar 1, 2027"]);
 	// Edit opens on the period in effect today (Dec 19, 2026): the first.
 	await event(A, "edit-term", { rowId: lease.id, item: item.id });
 	expect(tree(A).dialog).toMatchObject({ id: "term-edit", title: "Edit Rent", facts: { mode: "edit" } });
@@ -1134,11 +1134,11 @@ test("a term's Edit corrects the period in effect on a day; Change from a date a
 	// Another day picks the other period.
 	await event(A, "field", { form: "term-head", field: "at", value: "2027-06-01" });
 	expect(dialogFields()).toMatchObject({ from: ["From", "2027-03-01"], amount: ["Amount", "2100"] });
-	await event(A, "field", { form: "term-fields", field: "amount", value: "2,150" });
-	expect(tree(A).dialog.children.at(-1).text).toBe("Reads: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,150 from Mar 1, 2027.");
+	await event(A, "field", { form: "term-fields", field: "amount", value: "2.150" });
+	expect(tree(A).dialog.children.at(-1).text).toBe("Reads: Tenants pay Landlord 2.000\u00a0€ monthly from Jan 1, 2026; 2.150\u00a0€ from Mar 1, 2027.");
 	const edited = await event(A, "save-term-edit", { dialog: "term-edit" });
 	expect(edited.error).toBeUndefined();
-	expect(edited.records).toEqual([{ row: lease.id, field: "Terms", from: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,100 from Mar 1, 2027", to: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,150 from Mar 1, 2027" }]);
+	expect(edited.records).toEqual([{ row: lease.id, field: "Terms", from: "Rent: Tenants pay Landlord 2.000\u00a0€ monthly from Jan 1, 2026; 2.100\u00a0€ from Mar 1, 2027", to: "Rent: Tenants pay Landlord 2.000\u00a0€ monthly from Jan 1, 2026; 2.150\u00a0€ from Mar 1, 2027" }]);
 	// Change from a date: the fields in effect that day, until one is changed.
 	await event(A, "change-term", { rowId: lease.id, item: item.id });
 	expect(tree(A).dialog).toMatchObject({ id: "term-change", title: "Change Rent from a date", facts: { mode: "change" } });
@@ -1147,18 +1147,170 @@ test("a term's Edit corrects the period in effect on a day; Change from a date a
 	await event(A, "field", { form: "term-head", field: "from", value: "2028-03-01" });
 	expect(dialogFields().amount).toEqual(["Amount", "2150"]);
 	await event(A, "field", { form: "term-fields", field: "amount", value: "2200" });
-	expect(tree(A).dialog.children.at(-1).text).toBe("Reads: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,150 from Mar 1, 2027; €2,200 from Mar 1, 2028.");
+	expect(tree(A).dialog.children.at(-1).text).toBe("Reads: Tenants pay Landlord 2.000\u00a0€ monthly from Jan 1, 2026; 2.150\u00a0€ from Mar 1, 2027; 2.200\u00a0€ from Mar 1, 2028.");
 	expect((await event(A, "save-term-change", { dialog: "term-change" })).error).toBeUndefined();
-	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,150 from Mar 1, 2027; €2,200 from Mar 1, 2028"]);
+	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord 2.000\u00a0€ monthly from Jan 1, 2026; 2.150\u00a0€ from Mar 1, 2027; 2.200\u00a0€ from Mar 1, 2028"]);
 	// An agent's dialog is its own.
 	await host!.open(A, AGENT);
 	await agentEvent(A, "add-term", { rowId: lease.id });
 	expect(tree(A, AGENT).dialog.id).toBe("term-new");
 	expect(tree(A).dialog).toBeUndefined();
 	const deleted = await event(A, "delete-term", { rowId: lease.id, item: item.id });
-	expect(deleted.records).toEqual([{ row: lease.id, field: "Terms", from: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,150 from Mar 1, 2027; €2,200 from Mar 1, 2028", to: "—" }]);
+	expect(deleted.records).toEqual([{ row: lease.id, field: "Terms", from: "Rent: Tenants pay Landlord 2.000\u00a0€ monthly from Jan 1, 2026; 2.150\u00a0€ from Mar 1, 2027; 2.200\u00a0€ from Mar 1, 2028", to: "—" }]);
 	expect(nodeIn(row(A, "Oak lease").pane, "card", "Terms").children[0].type).toBe("text");
 	expect((await event(A, "edit-term", { rowId: lease.id, item: item.id })).error).toContain("That term is no longer here.");
+});
+
+/** A form field in the open dialog, by id. */
+const dialogField = (id: string) => tree(A).dialog.children.filter((n: any) => n.type === "form").flatMap((f: any) => f.fields).find((f: any) => f.id === id);
+/** Opens Add term on Oak lease with a type, sets these fields and saves; returns Save's answer. */
+async function addTerm(type: string, fields: Record<string, unknown>) {
+	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+	await event(A, "field", { form: "term-head", field: "type", value: type });
+	for (const [field, value] of Object.entries(fields)) await event(A, "field", { form: field === "name" ? "term-head" : "term-fields", field, value });
+	return event(A, "save-term", { dialog: "term-new" });
+}
+
+test("Add term offers every type; a choice or a switch shows the fields that depend on it; each reads in words", async () => {
+	await start((w) => {
+		leased(w);
+		w.addMeasurement({ thing: w.things().find((t) => t.name === "Oak flat")!.id, quantity: "Boiler hours", value: 1200, unit: "h" });
+	});
+	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+	expect(nodeIn(tree(A).dialog.children, "form").fields.find((f: any) => f.id === "type")).toMatchObject({ type: "select", value: "commitment-schedule" });
+	// A deposit: Landlord holds it, Tenants paid it, refundable, due from the lease's start; its amount's placeholder in the currency's way.
+	await event(A, "field", { form: "term-head", field: "type", value: "deposit" });
+	expect(dialogFields()).toEqual({
+		type: ["Type", "deposit"],
+		name: ["Name", ""],
+		notes: ["Notes", ""],
+		depositHolder3: ["Held by", "1"],
+		depositPayer3: ["Paid by", "2"],
+		depositAmount: ["Amount", ""],
+		depositCurrency: ["Currency", "USD"],
+		refundable: ["Refundable", true],
+		depositDue: ["Due", "2027-01-01"],
+	});
+	expect(dialogField("depositAmount").placeholder).toBe("4,000");
+	await event(A, "field", { form: "term-fields", field: "depositAmount", value: "4,000" });
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	// A notice period: given by either party unless a role is chosen.
+	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+	await event(A, "field", { form: "term-head", field: "type", value: "notice-period" });
+	expect(dialogField("noticeBy3")).toMatchObject({ value: "0", options: [{ value: "0", label: "Either party" }, { value: "1", label: "Landlord" }, { value: "2", label: "Tenant" }, { value: "3", label: "Leased" }] });
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toContain("Give the notice's length");
+	await event(A, "field", { form: "term-fields", field: "noticeLength", value: "60" });
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	// A renewal: its notice shows only while it renews automatically.
+	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+	await event(A, "field", { form: "term-head", field: "type", value: "renewal" });
+	expect(tree(A).dialog.facts).toMatchObject({ termType: "renewal", autoRenews: true });
+	expect(Object.keys(dialogFields())).toEqual(["type", "name", "notes", "autoRenews", "renewalMonths", "cancelNotice", "cancelNoticeUnit"]);
+	await event(A, "field", { form: "term-fields", field: "autoRenews", value: false });
+	expect(tree(A).dialog.facts.autoRenews).toBeUndefined();
+	expect(Object.keys(dialogFields())).toEqual(["type", "name", "notes", "autoRenews", "renewalMonths"]);
+	await event(A, "field", { form: "term-fields", field: "autoRenews", value: true });
+	await event(A, "field", { form: "term-fields", field: "cancelNotice", value: "60" });
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	// An interest rate: Index and margin shows only while it's variable.
+	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+	await event(A, "field", { form: "term-head", field: "type", value: "interest-rate" });
+	expect(tree(A).dialog.facts).toMatchObject({ termType: "interest-rate", rateType: "fixed" });
+	expect(dialogField("rateIndex")).toBeUndefined();
+	await event(A, "field", { form: "term-fields", field: "rateType", value: "variable" });
+	expect(tree(A).dialog.facts.rateType).toBe("variable");
+	expect(dialogField("rateIndex")).toMatchObject({ label: "Index and margin", placeholder: "12-month SOFR + 2.25%" });
+	await event(A, "field", { form: "term-fields", field: "rate", value: "6,25 %" });
+	await event(A, "field", { form: "term-fields", field: "rateIndex", value: "Prime + 1%" });
+	expect(tree(A).dialog.children.at(-1).text).toBe("Reads: Tenants pay Landlord 6.25% variable APR (Prime + 1%), compounded monthly.");
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	// A loan: its term in months, or until a date.
+	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+	await event(A, "field", { form: "term-head", field: "type", value: "loan" });
+	expect(tree(A).dialog.facts.loanTermBy).toBe("months");
+	expect([dialogField("loanMonths")?.label, dialogField("maturity")]).toEqual(["Months", undefined]);
+	await event(A, "field", { form: "term-fields", field: "loanTermBy", value: "maturity" });
+	expect([dialogField("loanMonths"), dialogField("maturity")?.label]).toEqual([undefined, "Matures"]);
+	await event(A, "field", { form: "term-fields", field: "principal", value: "250,000" });
+	await event(A, "field", { form: "term-fields", field: "maturity", value: "2037-01-01" });
+	await event(A, "field", { form: "term-fields", field: "loanLender3", value: "1" });
+	await event(A, "field", { form: "term-fields", field: "loanBorrower3", value: "2" });
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	// A billing rate: hourly, invoiced monthly, net 30 to start with.
+	expect((await addTerm("billing-rate", { billingAmount: "95" })).error).toBeUndefined();
+	// A service interval: a reading chosen brings its unit.
+	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+	await event(A, "field", { form: "term-head", field: "type", value: "service-interval" });
+	expect(dialogField("serviceQuantity")).toMatchObject({ type: "combobox", placeholder: "Odometer", freeform: true, options: [{ value: "Boiler hours", label: "Boiler hours" }] });
+	await event(A, "field", { form: "term-fields", field: "serviceWhat", value: "Boiler inspection" });
+	await event(A, "field", { form: "term-fields", field: "serviceQuantity", value: "Boiler hours" });
+	expect(dialogField("serviceUnit").value).toBe("h");
+	await event(A, "field", { form: "term-fields", field: "serviceEvery", value: "2,000" });
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	expect(termItems().map((i: any) => `${i.title}: ${i.subtitle}`)).toEqual([
+		"Deposit: $4,000, refundable",
+		"Notice period: 60 days, either party",
+		"Renewal: Automatic, 12 months",
+		"Interest rate: 6.25% variable APR (Prime + 1%)",
+		"Loan: $250,000 until Jan 1, 2037, amortizing",
+		"Billing rate: $95 an hour, net 30",
+		"Service interval: Every 12 months or 2,000 h",
+	]);
+	expect(termTexts()).toEqual([
+		"Deposit: Landlord holds a refundable $4,000 deposit from Tenants, due Jan 1, 2027",
+		"Notice period: 60 days, by either party, to end it",
+		"Renewal: Renews automatically for 12 months; cancel with 60 days' notice. Its Renews date says when it next renews.",
+		"Interest rate: Tenants pay Landlord 6.25% variable APR (Prime + 1%), compounded monthly",
+		"Loan: Landlord lends Tenants $250,000 on Jan 1, 2027 until Jan 1, 2037, amortizing",
+		"Billing rate: Landlord bills Tenants $95 an hour, invoiced monthly, net 30",
+		"Service interval: Boiler inspection every 12 months or 2,000 h, by Landlord",
+	]);
+});
+
+test("a new type's Edit and Change from a date work as a schedule's: by its own form fields", async () => {
+	await start((w) => {
+		leased(w);
+		const a = w.arrangements()[0];
+		const [landlord, tenant] = w.roles(a);
+		w.addTerm({ arrangement: a.id, type: "deposit", name: "Deposit", fields: { holder: landlord.id, payer: tenant.id, amount: 400_000, currency: "EUR", refundable: true, due: "2027-01-01" } });
+	});
+	const item = termItems()[0];
+	await event(A, "edit-term", { rowId: row(A, "Oak lease").id, item: item.id });
+	expect(dialogFields()).toMatchObject({ depositHolder3: ["Held by", "1"], depositPayer3: ["Paid by", "2"], depositAmount: ["Amount", "4000"], depositCurrency: ["Currency", "EUR"] });
+	expect(dialogField("depositAmount").placeholder).toBe("4.000");
+	// In euros a decimal follows ",": the en-US way is refused with how to write it.
+	await event(A, "field", { form: "term-fields", field: "depositAmount", value: "4100.50" });
+	expect((await event(A, "save-term-edit", { dialog: "term-edit" })).error).toContain('In EUR decimals follow ",": write 84,50.');
+	await event(A, "field", { form: "term-fields", field: "depositAmount", value: "4.100,50" });
+	expect((await event(A, "save-term-edit", { dialog: "term-edit" })).error).toBeUndefined();
+	expect(termTexts()).toEqual(["Deposit: Landlord holds a refundable 4.100,50\u00a0€ deposit from Tenants, due Jan 1, 2027"]);
+	await event(A, "change-term", { rowId: row(A, "Oak lease").id, item: item.id });
+	await event(A, "field", { form: "term-head", field: "from", value: "2028-01-01" });
+	expect(dialogFields().depositAmount).toEqual(["Amount", "4100,50"]);
+	await event(A, "field", { form: "term-fields", field: "refundable", value: false });
+	expect((await event(A, "save-term-change", { dialog: "term-change" })).error).toBeUndefined();
+	expect(termTexts()).toEqual(["Deposit: Landlord holds a refundable 4.100,50\u00a0€ deposit from Tenants, due Jan 1, 2027; a non-refundable 4.100,50\u00a0€ deposit, due Jan 1, 2027 from Jan 1, 2028"]);
+});
+
+test("a new term's currency: the newest term's, else the Mac's region's, else US dollars", async () => {
+	for (const [locale, code, placeholder] of [["en-GB", "GBP", "2,000"], ["de-AT", "EUR", "2.000"], ["en-HU", "HUF", "2000"], ["de-CH", "CHF", "2'000"], ["en-AQ", "USD", "2,000"]]) {
+		await start(leased, { locale });
+		await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+		expect([locale, dialogField("currency").value, dialogField("amount").placeholder]).toEqual([locale, code, placeholder]);
+		host!.close();
+		host = undefined;
+		for (const f of [file, `${file}-wal`, `${file}-shm`]) rmSync(f, { force: true });
+	}
+	// Once a term counts in a currency, the next starts with it, whatever the region.
+	await start((w) => {
+		leased(w);
+		const a = w.arrangements()[0];
+		const [landlord, tenant] = w.roles(a);
+		w.addTerm({ arrangement: a.id, type: "deposit", fields: { holder: landlord.id, payer: tenant.id, amount: 100_000, currency: "JPY", refundable: true, due: "" } });
+		w.addTerm({ arrangement: a.id, type: "notice-period", fields: { length: 30, unit: "days", by: null, purpose: "termination" } });
+	}, { locale: "en-GB" });
+	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+	expect(dialogField("currency").value).toBe("JPY");
 });
 
 test("a role that carries shares shows each one's share on its pills; changing one keeps the old share in Dates & history", async () => {
@@ -1242,13 +1394,30 @@ test("Settings: a role holds shares and owns the subject, each a switch of its o
 test("the sandbox's sample shares and terms", async () => {
 	await start(() => {}, { sandbox: true });
 	const lease = row(A, "Harbor View lease");
-	expect(nodeIn(lease.pane, "card", "Terms").children[0].items.map((i: any) => `${i.title}: ${i.subtitle}`)).toEqual(["Rent: €2,000 monthly", "Deposit: €4,000 once", "Utilities: About €150 monthly"]);
-	expect(termTexts("Harbor View lease")).toEqual([
-		"Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,100 from Mar 1, 2027",
-		"Deposit: Tenants pay Landlord €4,000 once on Jan 1, 2026",
-		"Utilities: Tenants pay Landlord a variable amount (about €150) monthly from Jan 15, 2026",
+	// A lease: rent and utilities, its deposit, notice and renewal (with the next renewal, from the lease's Renews date).
+	expect(nodeIn(lease.pane, "card", "Terms").children[0].items.map((i: any) => `${i.title}: ${i.subtitle}`)).toEqual([
+		"Rent: 2.000\u00a0€ monthly",
+		"Utilities: About 150\u00a0€ monthly",
+		"Deposit: 4.000\u00a0€, refundable",
+		"Notice: 2 months, either party",
+		"Renewal: Automatic, 12 months",
 	]);
-	expect(termTexts("Car insurance")).toEqual(["Premium: Policyholder pays Insurer €84 monthly from Mar 1, 2026"]);
+	expect(termTexts("Harbor View lease")).toEqual([
+		"Rent: Tenants pay Landlord 2.000\u00a0€ monthly from Jan 1, 2026; 2.100\u00a0€ from Mar 1, 2027",
+		"Utilities: Tenants pay Landlord a variable amount (about 150\u00a0€) monthly from Jan 15, 2026",
+		"Deposit: Landlord holds a refundable 4.000\u00a0€ deposit from Tenants, due Jan 1, 2026",
+		"Notice: 2 months, by either party, to end it",
+		"Renewal: Renews automatically for 12 months; cancel with 60 days' notice. Next renewal Dec 31, 2027; last day to cancel Nov 1, 2027.",
+	]);
+	expect(termTexts("Car insurance")).toEqual(["Premium: Policyholder pays Insurer 84\u00a0€ monthly from Mar 1, 2026"]);
+	// A mortgage: the loan, its payments and its rate, which changed in 2023.
+	expect(termTexts("Maple Street mortgage")).toEqual([
+		"Loan: Lender lends Borrowers 320.000\u00a0€ on Sep 1, 2018 over 25 years (until Sep 1, 2043), amortizing",
+		"Payment: Borrowers pay Lender 1.650\u00a0€ monthly from Oct 1, 2018",
+		"Interest: Borrowers pay Lender 3.85% fixed APR, compounded monthly; 4.6% variable APR (12-month Euribor + 1.2%) from Sep 1, 2023",
+	]);
+	// The car's service: next due from the last Car service (130 days ago) and the odometer then.
+	expect(termTexts("Car servicing")).toEqual(["Servicing: Car service every 12 months or 15,000 km, by Provider. Next due: Aug 11, 2027 or at 94,800 km, whichever comes first (last Aug 11, 2026; now 84,200 km)."]);
 	const house = row(A, "Me and Sam Rivera own Maple Street house");
 	expect(nodeIn(house.pane, "form").fields.find((f: any) => f.id === "share1").value.map((t: any) => t.value)).toEqual(["50%", "50%"]);
 	expect(nodeIn(house.pane, "card", "Dates & history").children[0].items.map((i: any) => `${i.title} ${i.subtitle} ${i.meta ?? ""}`.trim())).toEqual([

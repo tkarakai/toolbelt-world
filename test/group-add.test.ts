@@ -53,7 +53,7 @@ async function start(caps: string[]) {
 		w.addArrangement({ kind: w.arrangementKindNamed("Insurance")!.id, parties: [[insurer.id], [car.id]], renews: "2027-03-01" });
 		w.addArrangement({ kind: w.arrangementKindNamed("Lease")!.id, parties: [[insurer.id], [me]], ends: "2025-01-31" });
 	});
-	host = fakeHost(world({ file, now: () => ++clock }));
+	host = fakeHost(world({ locale: () => "en-US", file, now: () => ++clock }));
 	await host.hello(caps);
 	for (const s of [T, A, H]) await host.open(s);
 }

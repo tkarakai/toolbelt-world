@@ -5,7 +5,8 @@
 // Things, arrangements and happenings each have a screen; Settings holds the kinds of both.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
 import { MAX_ROLES, PARTICIPATIONS, type Arrangement, type Thing } from "./model";
-import { CURRENCIES, roleFieldId, TERM_TYPES, type TermField } from "./terms";
+import { CURRENCIES } from "./currency";
+import { formId, roleFieldId, TERM_TYPES, type TermField, type TermType } from "./terms";
 
 /** The screens, by manifest id, and their surfaces. */
 export const THINGS = "things";
@@ -70,8 +71,9 @@ export type Lists = {
 	arrangementKinds: () => VocabularyEntry[];
 	arrangements: () => VocabularyEntry[];
 	happenings: () => VocabularyEntry[];
+	quantities: () => string[];
 };
-let lists: Lists = { things: () => [], kinds: () => [], arrangementKinds: () => [], arrangements: () => [], happenings: () => [] };
+let lists: Lists = { things: () => [], kinds: () => [], arrangementKinds: () => [], arrangements: () => [], happenings: () => [], quantities: () => [] };
 /** The keys of a field that takes things and arrangements (and happenings, for About): a key per type, each by its labels. */
 export const SUBJECT_TYPES = { thing: "Person or thing", arrangement: "Arrangement", happening: "Happening" } as const;
 const typeEntry = (type: keyof typeof SUBJECT_TYPES, entries: VocabularyEntry[]): VocabularyEntry => ({ id: type, label: SUBJECT_TYPES[type], values: entries.map((e) => e.label) });
@@ -91,39 +93,52 @@ const ROLE_FIELDS = Object.fromEntries(
 /** A dialog's role count, for the role fields of a term (their options are the arrangement's roles). */
 const ROLE_COUNTS = Array.from({ length: MAX_ROLES }, (_, i) => i + 1);
 /** A term type's field as declared form fields: a role field once per role count. */
-function termField(type: string, f: TermField): [string, object][] {
-	const when = { termType: type, ...(f.when && { [f.when.field]: f.when.is }) };
+function termField(type: TermType, f: TermField): [string, Record<string, unknown>][] {
+	const dep = f.when && type.fields.find((x) => x.id === f.when!.field)!;
+	const when = { termType: type.id, ...(dep && { [formId(dep)]: f.when!.is }) };
 	const base = { label: f.label, describe: f.describe, ...(f.required && { required: true }) };
+	const id = formId(f);
 	switch (f.type) {
 		case "role":
 			return ROLE_COUNTS.map((n) => [
-				roleFieldId(f.id, n),
-				{ ...base, type: "select", options: ROLE_COUNTS.slice(0, n).map((i) => ({ value: String(i), label: `{role${i}}` })), when: { ...when, roles: String(n) }, describe: `${f.describe} By the role's place in the arrangement's kind ("1" its first role); the choices show the roles' names.` },
+				roleFieldId(id, n),
+				{
+					...base,
+					type: "select",
+					options: [...(f.none ? [{ value: "0", label: f.none }] : []), ...ROLE_COUNTS.slice(0, n).map((i) => ({ value: String(i), label: `{role${i}}` }))],
+					when: { ...when, roles: String(n) },
+					describe: `${f.describe} By the role's place in the arrangement's kind ("1" its first role); the choices show the roles' names.`,
+				},
 			]);
-		case "money":
-			return [[f.id, { ...base, type: "text", when }]];
 		case "currency":
-			return [[f.id, { ...base, type: "select", options: CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} · ${c.label}` })), when }]];
+			return [[id, { ...base, type: "select", options: CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} · ${c.label}` })), when }]];
+		case "choice":
+			return [[id, { ...base, type: "select", options: f.options, when }]];
 		case "switch":
-			return [[f.id, { ...base, type: "switch", when }]];
+			return [[id, { ...base, type: "switch", when }]];
 		case "recurrence":
-			return [[f.id, { ...base, type: "recurrence", ...(f.none && { none: f.none }), when }]];
+			return [[id, { ...base, type: "recurrence", ...(f.none && { none: f.none }), when }]];
 		case "date":
-			return [[f.id, { ...base, type: "datetime", time: false, when }]];
+			return [[id, { ...base, type: "datetime", time: false, when }]];
+		case "quantity":
+			return [[id, { ...base, type: "combobox", options: { vocabulary: "quantities" }, freeform: true, when }]];
 		default:
-			return [[f.id, { ...base, type: "text", when }]];
+			// Money, numbers, decimals and text are typed.
+			return [[id, { ...base, type: "text", when }]];
 	}
 }
-const TERM_FIELDS = Object.fromEntries(TERM_TYPES.flatMap((t) => t.fields.flatMap((f) => termField(t.id, f))));
-/** A term dialog's facts: which dialog (`mode`), the term's type, how many roles the arrangement has, and each switch field's value. */
+const TERM_FIELDS = Object.fromEntries(TERM_TYPES.flatMap((t) => t.fields.flatMap((f) => termField(t, f))));
+/** The fields a term field's `when` depends on: each a fact of the dialogs, a switch on or a choice's value. */
+const TERM_FACT_FIELDS = new Map(TERM_TYPES.flatMap((t) => t.fields.filter((f) => f.when).map((f) => t.fields.find((x) => x.id === f.when!.field)!)).map((f) => [formId(f), f]));
+/** A term dialog's facts: which dialog (`mode`), the term's type, how many roles the arrangement has, and the switches and choices fields depend on. */
 const TERM_DIALOG_FACTS = {
 	mode: { values: [{ value: "new", label: "Add term" }, { value: "edit", label: "Edit" }, { value: "change", label: "Change from a date" }], describe: "Which dialog: a new term, a correction, or a change from a date." },
 	termType: { values: TERM_TYPES.map((t) => ({ value: t.id, label: t.label })), describe: "The term's type: its fields show." },
 	roles: { values: ["0", ...ROLE_COUNTS.map(String)].map((n) => ({ value: n, label: `${n} roles` })), describe: "How many roles the arrangement's kind has: the role fields for that many show." },
-	...Object.fromEntries(TERM_TYPES.flatMap((t) => t.fields.filter((f) => f.type === "switch").map((f) => [f.id, { describe: `${f.label} is on.` }]))),
+	...Object.fromEntries([...TERM_FACT_FIELDS].map(([id, f]) => [id, f.type === "choice" ? { values: f.options, describe: `${f.label}'s value.` } : { describe: `${f.label} is on.` }])),
 };
 /** A term's fields depend on its type: what each type is, for agents. */
-const TERM_TYPE_WORDS = TERM_TYPES.map((t) => `${t.id} (${t.label}): ${t.describe}`).join(" ");
+const TERM_TYPE_WORDS = `The types, by id (Vocabulary "term-types" says what each is for): ${TERM_TYPES.map((t) => `${t.id} (${t.label})`).join(", ")}.`;
 const KIND_FIELDS = {
 	name: { label: "Name", type: "text" as const, describe: "The kind's name (Vehicle), as a thing's Kind reads." },
 	plural: { label: "Group", type: "text" as const, describe: "What People & things calls a group of them (Vehicles); the name when empty." },
@@ -440,6 +455,7 @@ export const ui = declarePlugin({
 		things: { describe: "The people, things and places in World, by name; Me is the person", entries: () => lists.things() },
 		involved: { describe: "The people, things and places a role can hold, by name; Me is the person", entries: () => lists.things().map((e) => ({ ...e, flag: true })) },
 		"shared-involved": { describe: "The people, things and places a role that carries shares can hold, by name, each with its share as a percentage (60%); Me is the person", entries: () => lists.things().map((e) => ({ ...e, freeform: true })) },
+		quantities: { describe: "The quantities World has readings of (Odometer, Weight), by their spelling: a service interval's reading", entries: () => lists.quantities().map((q) => ({ id: q, label: q })) },
 		"term-types": { describe: "The types of term an arrangement can have", entries: () => TERM_TYPES.map((t) => ({ id: t.id, label: t.label, describe: t.describe })) },
 		"involve-tag": { describe: "What a happening can involve: key thing (the people, things and places, by name; Me is the person) and key arrangement (the arrangements, by name)", entries: () => [typeEntry("thing", lists.things()), typeEntry("arrangement", lists.arrangements())] },
 		"about-tag": { describe: "What a task can be about: key thing, key arrangement and key happening (by what happened and its date), each by name", entries: () => [typeEntry("thing", lists.things()), typeEntry("arrangement", lists.arrangements()), typeEntry("happening", lists.happenings())] },

@@ -12,7 +12,8 @@ data, on one Mac: there are no accounts and no sharing.
 | `src/declared.ts` | Everything the screens offer, declared once (`declarePlugin`): agents' map and the screens' builders. |
 | `src/ui.ts` | How the screens look: tables, drawers, dialogs; search and filters. |
 | `src/model.ts` | What World keeps and its rules: kinds, things, Me, arrangements with their roles and shares, terms and their timelines, happenings, measurements, documents, labels, dates. |
-| `src/terms.ts` | The types of term (`TERM_TYPES`): each one's fields, checks and how it reads; money and currencies. |
+| `src/terms.ts` | The types of term (`TERM_TYPES`): each one's fields, checks, how it reads and what it says next. |
+| `src/currency.ts` | The currencies World lists, the locale each is written by (`CURRENCY_LOCALES`, identical in Money), and money parsed and written by them. |
 | `src/store.ts` | The SQLite database: records and their revisions. |
 | `src/upgrade.ts` | Upgrades an older `world.sqlite` to the schema the code reads. |
 | `src/migrate.ts` | The manifest's migration entry (`migrate.js`): runs `upgrade.ts` on ToolBelt's staged data. |
@@ -188,33 +189,114 @@ A new term (`addTerm`) has one segment, its revision valid from that segment's `
 
 **Types of term** (`TERM_TYPES`, a registry in code, not data: a new type needs no schema change,
 only an entry): each `TermType` has an `id`, a `label`, `fields` (`TermField`: id, label, a field
-type of `role`, `money`, `currency`, `switch`, `recurrence`, `date` or `text`, and when it's shown:
-`when: { field, is }`), `initial` (a new term's fields, given the kind's roles, the currency last
-used and the arrangement's start), `check` (refuses what doesn't hold and normalizes, so equal
-terms store equal bytes) and `reads` (the segment in words, and, given the segment before, only
-what changed). A field's value is stored as: a role field the role's id (a number: renaming the
-role renames it everywhere), money an integer in the currency's minor units (cents; yen have none,
-dinars three: `CURRENCIES`), a currency its ISO 4217 code, a recurrence the SDK's `Recurrence` or
-null, a date `YYYY-MM-DD`. The form's text goes through `parseFields` (the role pickers' positions to
-role ids, "€2,000" to 200000, a typed repeat rule through `parseRecurrence`) and back through
-`formatFields`.
+type, and when it's shown: `when: { field, is }`, a switch's value or a choice's), `initial` (a new
+term's fields, given the kind's roles, the currency a new term starts with and the arrangement's
+start), `check` (refuses what doesn't hold and normalizes, so equal terms store equal bytes),
+`reads` (the segment in words, and, given the segment before, only what changed), `brief` (a few
+words for the list) and, for some, `next` (what the segment in effect today says next, from World's
+records). A field's `id` is the key its value is stored and answered by, unique in its type; its
+form field id (`form`, else `id`) is unique across every type (checked when the module loads), so
+`currency` is `currency` in a commitment schedule and `loanCurrency` in a loan: a form lays its
+fields out in their declared order, and a field shared by two types would show where the first
+declared it. A field's value is stored by its field type:
 
-One type so far, **commitment schedule** (`commitment-schedule`): who pays whom, how much, and
-when. Fields: `debtor` (Pays) and `creditor` (Receives), two different roles of the arrangement's
-kind; `variable`; `amount` (more than zero; null when `variable`) or, when `variable`, an optional
-`estimate`; `currency`; `recurrence` (null: once); `due`, the first due date, which anchors the
-recurrence. It reads "Tenants pay Landlord €2,000 monthly from Jan 1, 2026", "Tenants pay
-Landlord €4,000 once on Jan 1, 2026", "… a variable amount (about €150) …". A term reads as its
-segments joined: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,100 from Mar 1,
-2027" (`termWords`, `timelineWords`). Its occurrences in a segment are the recurrence's dates from
-`due` (the SDK's `occurrences(recurrence, due, …)`) that fall in [`from`, `until`): each later
-segment keeps its own `due`, so a change of amount from Mar 1 keeps paying on the same days.
+| Field type | Stored as | The form |
+| --- | --- | --- |
+| `role` | the role's id (a number: renaming the role renames it everywhere); a field with `none` takes null for no particular role | a select of the kind's roles by position, `"0"` for none |
+| `money` | an integer in its `currency` field's minor units (cents; yen have none, dinars three: `CURRENCIES`) | text, written the currency's way |
+| `currency` | an ISO 4217 code | a select |
+| `switch` | a boolean | a switch |
+| `recurrence` | the SDK's `Recurrence`, or null (its `none` label: Once, On completion) | the recurrence field |
+| `date` | `YYYY-MM-DD` or "" | a date |
+| `text` | trimmed text | text |
+| `number` | a whole number, or null | text ("10,000") |
+| `decimal` | exact decimal text, canonical ("6.25", never a float: LifeOR2 §3.3), or null | text ("6,25 %") |
+| `choice` | one of its `options`' values, or "" | a select |
+| `quantity` | the name of a measured quantity ("Odometer"), or "" | a free-form combobox over `quantities` |
+
+The form's values go through `parseFields` (a role picker's position to a role id, "2,000" to
+200000, a typed repeat rule through `parseRecurrence`, "6,25 %" to "6.25", a hidden field to its
+empty value) and back through `formatFields`.
+
+**Money in a currency's own way** (`src/currency.ts`). Each listed currency is written by its
+conventional locale (`CURRENCY_LOCALES`: USD en-US, EUR de-DE, GBP en-GB, HUF hu-HU, CHF de-CH, JPY
+ja-JP, CAD en-CA, AUD en-AU, …; Arabic-script locales with Latin digits), a currency not listed by
+the Mac's locale (`setMacLocale`, read once from `defaults read -g AppleLocale`): `moneyWords`
+"$2,000", "2.000 €", "CHF 2'000.50", "¥1,200", without cents when there are none. An amount field is
+edited as digits with the currency's decimal mark ("2000,50" in EUR, `moneyText`), and `parseMoney`
+reads typed text by the same conventions: the decimal mark once, then at most the currency's
+decimals; spaces and apostrophes group anywhere; the thousands separator only before groups of three
+digits (two in India's lakhs), so "84.50" in EUR is refused with how to write it ("84,50") rather than
+read as 8,450; a currency sign or code on either side is fine; a number (an agent's) is read as it is.
+Money keeps identical copies of `CURRENCY_LOCALES` and `REGION_CURRENCY`. A new term's currency is
+the newest term's with a currency, else the Mac's region's (`regionCurrency`: en-GB GBP, de-AT EUR),
+else US dollars (`DEFAULT_CURRENCY`).
+
+The types:
+
+- **Commitment schedule** (`commitment-schedule`): who pays whom, how much, and when. `debtor`
+  (Pays) and `creditor` (Receives), two different roles; `variable`; `amount` (more than zero; null
+  when `variable`) or, when `variable`, an optional `estimate`; `currency`; `recurrence` (null:
+  once); `due`, the first due date, which anchors the recurrence. It reads "Tenants pay Landlord
+  $2,000 monthly from Jan 1, 2026", "… $4,000 once on Jan 1, 2026", "… a variable amount (about
+  $150) …". Its occurrences in a segment are the recurrence's dates from `due` (the SDK's
+  `occurrences(recurrence, due, …)`) that fall in [`from`, `until`): each later segment keeps its own
+  `due`, so a change of amount from Mar 1 keeps paying on the same days.
+- **Interest rate** (`interest-rate`): `debtor` (Pays) and `creditor` (Receives); `rate`, a yearly
+  percentage as decimal text with at most four decimals (−1000 to 1000); `rateType` `fixed` or
+  `variable`; `index`, the index and margin in words ("12-month SOFR + 2.25%", only when variable,
+  else ""); `quoted` `apr` or `nominal`; `compounding` `monthly`, `daily` or `annual`. "Borrowers pay
+  Lender 6.25% fixed APR, compounded monthly"; brief "6.25% fixed APR".
+- **Loan** (`loan`): `lender` and `borrower`; `principal` (money) and `currency`; `disbursed`, the
+  day it was paid out; `termBy` `months` (then `months`, 1–1200, and `maturity` "") or `maturity`
+  (then `maturity`, after `disbursed`, and `months` null); `repayment` `amortizing`,
+  `interest-only` or `balloon`. "Lender lends Borrowers $320,000 on Sep 1, 2018 over 25 years
+  (until Sep 1, 2043), amortizing". Its payments are a commitment schedule and its rate an interest
+  rate, each a term of its own.
+- **Deposit** (`deposit`): `holder` (Held by) and `payer` (Paid by); `amount` and `currency`;
+  `refundable`; `due` (a date or ""). "Landlord holds a refundable $4,000 deposit from Tenants, due
+  Jan 1, 2026".
+- **Billing rate** (`billing-rate`): `creditor` (Bills) and `debtor` (Billed); `amount` and
+  `currency`; `per` `hour`, `day`, `week`, `month` or `fixed` (a fixed fee); `cadence`, how often it
+  invoices (a `Recurrence`, or null for on completion); `net`, the days after an invoice payment is
+  due (0–365; 0 on receipt; null when not agreed). "Contractor bills Client $120 an hour, invoiced
+  monthly, net 30".
+- **Notice period** (`notice-period`): `length` (1–1000) in `unit` `days`, `weeks` or `months`;
+  `by`, the role that must give it, or null for either party; `purpose` `termination`,
+  `non-renewal` or `rent-change`. "60 days, by either party, to end it"; with the term named Notice,
+  "Notice: 60 days, by either party, to end it".
+- **Renewal** (`renewal`): `auto`; `months`, each renewal's length (1–600; needed when `auto`, else
+  optional); `notice` (0–1000, or null) in `noticeUnit` (`days`, `weeks`, `months`), only when
+  `auto` (else null and ""). "Renews automatically for 12 months; cancel with 60 days' notice",
+  "Renews by agreement". The arrangement's own Renews date is its anchor and is never copied into the
+  term. `next` derives from it: the **next renewal** is Renews when it is today or later; when Renews
+  has passed and the term renews automatically, it is Renews plus the fewest whole renewal periods
+  (`shiftDate` by months, counted from Renews, so Jan 31 stays the month's end) that reach today or
+  later; otherwise Renews has passed ("It was due to renew …"). The **last day to cancel** is the next
+  renewal less the notice (a notice given on that day still counts): "Next renewal Dec 31, 2027; last
+  day to cancel Nov 1, 2027", or "… the last day to cancel it was …" once passed. Without a Renews
+  date it says that date gives the next renewal.
+- **Service interval** (`service-interval`): a recurring obligation that isn't money. `what`
+  ("Car service"); `recurrence` (a `Recurrence` or null); `quantity`, a quantity measured on the
+  arrangement's subject ("Odometer", or ""), with `every` (a whole number, needed with a quantity,
+  else null) and `unit` (optional, filled from the quantity's last reading when it's chosen in the
+  dialog); a repeat, a reading or both; `responsible`, a role. "Car service every 12 months or
+  10,000 mi, by Owner". `next`: the last time is the newest happening that involves the arrangement
+  or its subject (the things in its subject roles now, else everyone in it now: `subjectThings`)
+  whose title contains `what`, without case; from it the next date is the recurrence's next
+  occurrence after that day, and the next reading the subject's newest reading of the quantity on
+  or before that day plus `every`: "Next due: Aug 11, 2027 or at 94,800 km, whichever comes first
+  (last Aug 11, 2026; now 84,200 km)", "Due now: …" once the date or the current reading is
+  reached. Without such a happening it says only the rule.
+
+A term reads as its segments joined: "Rent: Tenants pay Landlord $2,000 monthly from Jan 1, 2026;
+$2,100 from Mar 1, 2027" (`termWords`, `timelineWords`). What it says next (`termNext`, from the
+segment in effect today) is shown after its words in the drawer, but isn't part of them: history
+records and `reads` hold only what the term says.
 
 Candidate types, none built: premium (insurance: payer, insurer, amount, frequency, and what it
-covers), salary (employer, employee, gross amount, pay frequency), loan (lender, borrower,
-principal, rate, term, repayment schedule), coverage (insurer, insured, limit, deductible), notice
-period (which party, how long), service level (provider, what, how often), and price indexation
-(how a commitment schedule's amount moves with an index).
+covers), coverage (insurer, insured, limit, deductible), and price indexation (how a commitment
+schedule's amount moves with an index).
 
 ### Happenings
 
@@ -324,11 +406,18 @@ counts each kind.
   (edit: the day whose period it corrects, today unless set; changing it loads that period) and
   From (edit: when that period starts; change: from when the new fields hold, which loads the
   fields in effect that day until one is changed). `term-fields`: the type's fields, each shown by
-  the facts `termType` and its `when` (`variable`), ending with how the segment reads ("Reads: …").
-  A kind with fewer than two roles says a commitment schedule needs two. Add term's Save is
+  the facts `termType` and its `when`, ending with how the segment reads ("Reads: …"). Every switch
+  or choice another field depends on is a fact of the dialogs, named by its form id: a switch while
+  it's on (`variable`, `autoRenews`), a choice always by a value (`rateType`, `loanTermBy`: the
+  current type's value, another type's first option). An amount's placeholder is an example in the
+  currency's way ("2,000" in USD, "2.000" in EUR); choosing a service interval's reading fills its
+  empty Unit with the quantity's last unit. A kind with fewer roles than the type's required role
+  fields says so (`rolesNeeded`). Add term's Save is
   `save-term`; Edit's `save-term-edit` corrects the name, notes and period in one transaction;
   Change's `save-term-change` adds the segment; each records the term's words on the
-  arrangement's row (field Terms), and Delete records it gone.
+  arrangement's row (field Terms), and Delete records it gone. The Terms card lists each term with
+  its brief, then each in full with what it says next ("… Next renewal Dec 31, 2027; last day to
+  cancel Nov 1, 2027.").
 
 The form's role fields are six fixed slots (`role1`…`role6`), each shown only while the
 arrangement has that role (facts `role1`…), its label the role's name: a declared tags field's
@@ -337,9 +426,10 @@ shares uses `share1`…`share6` instead (fact `sharesN`): a tags field over the 
 vocabulary, whose entries are free-form, so each pill carries its share as its value ("60%"); a
 value is read by `parseShare`, and one without a share keeps the share it had.
 The term dialogs' role pickers follow the same rule: a select's options must be its declared set,
-so each role field is declared once per number of roles (`debtor2`…`debtor6`, `creditor2`…), its
-options the positions `1`…`N` labeled by the role names (`{role1}`…), shown while the fact `roles`
-is that number (`roleFieldId`).
+so each role field is declared once per number of roles (`debtor2`…`debtor6`, `rateDebtor2`…,
+`noticeBy2`…), its options the positions `1`…`N` labeled by the role names (`{role1}`…), after
+`"0"` for a field with `none` ("Either party"), shown while the fact `roles` is that number
+(`roleFieldId`).
 
 **Happenings** (`screen:happenings`): the table `happenings`, What happened, Involved and When,
 newest first, grouped by month. Search matches what happened, who it involved and its notes.
@@ -388,8 +478,10 @@ changes nothing until Save, which records each field it changed on the row.
 
 **Sandbox mode**: a sandboxed profile with only Me starts with `SAMPLE`, `SAMPLE_ARRANGEMENTS`
 (owners' shares, among them Maple Street house, Me's alone until 2022 and Me's and Sam's half each
-since), `SAMPLE_TERMS` (the Harbor View lease's rent rising on Mar 1, 2027, its deposit and
-variable utilities, and the car insurance's premium),
+since), `SAMPLE_TERMS` (the Harbor View lease's rent rising on Mar 1, 2027, its variable
+utilities, deposit, notice and renewal; the car insurance's premium; the Maple Street mortgage's
+loan, payment and interest rate, fixed until it went variable on Sep 1, 2023; and the car's service
+every 12 months or 15,000 km, due again from the Car service happening 130 days ago),
 `SAMPLE_HAPPENINGS`, `SAMPLE_MEASUREMENTS` (dated back from today) and `SAMPLE_DOCUMENTS`, fictional,
 once. Sample documents with text are written into World's data folder (`Sample documents`); one
 without stays missing, to show that state.
@@ -399,7 +491,7 @@ without stays missing, to show that state.
 The contracts are public and versioned: a new major `api` for anything that breaks callers, a new
 minor for additions. Both need capability `services` (optional: without it, World works alone).
 
-### `subjects` (World provides, API 1.4.0)
+### `subjects` (World provides, API 1.5.0)
 
 A subject is one of World's things, arrangements or happenings: `{ id, type, typeLabel, name,
 label, kind, kindLabel, icon, archived, self, date?, screen }`. `id` is World's id as text and stays when the
@@ -425,7 +517,7 @@ Params World would refuse (a bad id, a future date, an empty title) answer `inva
 people can read. `forget` deletes nothing: a happening a caller recorded is the person's.
 
 **Arrangements in detail (1.4).** `arrangements` is a method of its own, so `get` and `list` answer
-1.0–1.3 consumers exactly as before. An `ArrangementDetail` is:
+1.0–1.3 consumers exactly as before. 1.5 adds types of term, nothing else. An `ArrangementDetail` is:
 
 ```ts
 {
@@ -450,11 +542,34 @@ people can read. `forget` deletes nothing: a happening a caller recorded is the 
 
 A term's `fields` are its type's as World stores them, except that a role field is resolved to
 `{ role, roleLabel, things }` (or null): the role's id, its name, and the ids of the things in it
-today. A commitment schedule's fields: `debtor`, `creditor` (roles), `variable` (boolean),
-`amount` and `estimate` (integers in the currency's minor units, or null), `currency` (ISO 4217),
-`recurrence` (the SDK's `Recurrence`, or null for once), `due` (the first due date). A consumer
-gets the occurrences of a segment with the SDK's `occurrences(recurrence, due, …)`, keeping those
-in [`from`, `until`) (and `due` itself when `recurrence` is null).
+today. A consumer reads only the types it knows and ignores any other `type`: types are added
+without a new major `api`. The types and their `fields` (1.4: the commitment schedule; 1.5: the
+others; "Terms" above says what each means and how they're checked):
+
+```ts
+// Role = { role: string, roleLabel: string, things: string[] }; Minor = an integer in the currency's minor units
+"commitment-schedule": { debtor: Role, creditor: Role, variable: boolean, amount: Minor | null, estimate: Minor | null,
+                         currency: string, recurrence: Recurrence | null, due: string }
+"interest-rate":       { debtor: Role, creditor: Role, rate: string /* "6.25", percent, exact */, rateType: "fixed" | "variable",
+                         index: string, quoted: "apr" | "nominal", compounding: "monthly" | "daily" | "annual" }
+"loan":                { lender: Role, borrower: Role, principal: Minor, currency: string, disbursed: string,
+                         termBy: "months" | "maturity", months: number | null, maturity: string,
+                         repayment: "amortizing" | "interest-only" | "balloon" }
+"deposit":             { holder: Role, payer: Role, amount: Minor, currency: string, refundable: boolean, due: string }
+"billing-rate":        { creditor: Role, debtor: Role, amount: Minor, currency: string, per: "hour" | "day" | "week" | "month" | "fixed",
+                         cadence: Recurrence | null /* null: on completion */, net: number | null /* days after an invoice */ }
+"notice-period":       { length: number, unit: "days" | "weeks" | "months", by: Role | null /* null: either party */,
+                         purpose: "termination" | "non-renewal" | "rent-change" }
+"renewal":             { auto: boolean, months: number | null, notice: number | null, noticeUnit: "days" | "weeks" | "months" | "" }
+"service-interval":    { what: string, recurrence: Recurrence | null, quantity: string, every: number | null, unit: string,
+                         responsible: Role }
+```
+
+A consumer gets a commitment schedule's occurrences in a segment with the SDK's
+`occurrences(recurrence, due, …)`, keeping those in [`from`, `until`) (and `due` itself when
+`recurrence` is null). A renewal's next date isn't a field: it is the arrangement's `renews`, rolled
+on as "Terms" says; a service interval's next due point needs World's happenings and readings, so
+only `reads` and the drawer say it.
 
 **Who is in a role on a date.** `things` is today's. For a date D, take the role's `assignments`
 with (`from` = "" or `from` ≤ D) and (`to` = "" or `to` ≥ D): `from` and `to` are inclusive. Their
@@ -541,7 +656,7 @@ showing the old answer until the new one comes. Without `services.changes`, answ
 at the next render.
 
 While `attributions` is available, a thing's, an arrangement's (after Terms) and a happening's
-drawers show **Money**: "Spent €1,240 · earned €0 this year" (whole amounts without cents), then the
+drawers show **Money**: "Spent 1.240 € · earned 0 € this year" (in the currency Money answers, written its own way, `moneyWords`; whole amounts without cents), then the
 latest lines (counterparty, or the ledger account without one; the account and date; the signed
 amount), or "Nothing in Money for it this year." ("… as part of it …" for a context). While World
 isn't allowed yet, the card says ToolBelt's reason; without Money, or on older hosts, there is no
@@ -569,9 +684,12 @@ OnTrack. Following a link between screens (`open-arrangement`, `open-party`, `op
 Deletes are `destructive` and always ask; Open and Show in Finder are `external`. A thing's
 documents and measurements are lists (`agent.lists`): agents run an item's action with row and
 item. An arrangement's `terms` are a list too: Add term opens `term-new` (its description lists
-the types and their fields, `TERM_TYPE_WORDS`), and an agent picks the type first, then the fields
-the type shows (`debtorN`/`creditorN` for the kind's N roles, as positions; Amount as text such as
-"2,000"; Repeats as a `Recurrence`); Edit, Change from a date and Delete are item actions. A role
+the types by id, `TERM_TYPE_WORDS`, and the `term-types` vocabulary says what each is for: a
+declared description holds at most 1,000 characters), and an agent picks the type first, then the
+fields the type shows (role fields such as `debtorN`, `rateDebtorN` or `noticeByN` for the kind's N
+roles, as positions, `"0"` for either party; amounts as text in the currency's way, "2,000.50" in
+USD or "2.000,50" in EUR, or plain digits; choices by value; Repeats as a `Recurrence`); Edit,
+Change from a date and Delete are item actions. A role
 that shares is set with `shareN`, each pill's value its share ("60%").
 
 ## Tests
@@ -583,9 +701,14 @@ kind shares and what they take, changing an arrangement's kind, keeping things' 
 step, a role's pills and their dates, Replaces and Part of, how
 arrangements read (with plural verbs), ended, deleting a party; happenings' checks, order and
 deleting a thing; happenings that involve arrangements, and deleting one. `test/terms.test.ts`:
-shares (parsing, sums over overlapping periods, a share changed over time, the role flags), money,
-the commitment schedule's checks, timelines (adding, changing from a date, correcting, merging, the
-segment on a day), how terms read, kind changes and role removals that terms refuse, and deletes.
+shares (parsing, sums over overlapping periods, a share changed over time, the role flags), money
+in each currency's own way (parsing by its decimal mark and grouping, refusals that say how,
+editing text, words), exact rates and whole numbers, moving dates, every type's checks, readings,
+briefs and round trip through the form (the renewal's next date and last day to cancel, rolled on
+and passed; the service interval's next due point by date and reading, due now, and none without
+a last time, found on the subject from World's happenings and readings), timelines (adding,
+changing from a date for any type, correcting, merging, the segment on a day), how terms read,
+kind changes and role removals that terms refuse, and deletes.
 `test/upgrade.test.ts` upgrades the 0.1.0 fixture (kinds, roles, every revision, a failure that
 leaves it as it was) and the 0.4.0 fixture (the role flags, Ownership's new revision, a renamed
 kind left alone, a failure). `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
@@ -595,7 +718,7 @@ sends (with those it reaches), none for a measurement or an unchanged edit, no i
 `yours` for a happening recorded answering a call, nothing without the capability; OnTrack's
 signals asking again and drawing only when the tasks differ, asking once more after an answer on
 its way, and the timer off with signals and on without them or from an older provider;
-`arrangements` (roles, shares, terms with resolved roles, filters, refusals) and the signals terms
+`arrangements` (roles, shares, terms with resolved roles, every type's fields with a role of none as null, filters, refusals) and the signals terms
 and shares send; Money's `attributions` (the Money card for a thing as subject, an arrangement and
 a happening as context, this year's params, lines opening in Money, asking again only for the ids
 Money says changed, lines without links, not allowed, unavailable, a failure and absent). `test/plugin.test.ts` runs the plugin on the SDK's
@@ -604,7 +727,7 @@ against the host's validators (`host.invalid`); it covers the four screens (Sett
 dialogs and refusals, kind changes and role removals that ask first, Log a happening from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
 Archive and its revert, deletes, links between screens, search and filters, the Terms card and its dialogs (Add term, Edit by
 Period on, Change from a date, Delete), share pills and Edit dates' Share, the settings' share and
-owns switches, the sandbox sample terms and shares
+owns switches, Add term for every type (fields a choice or a switch shows, either party, a reading's unit, amounts' placeholders), a new type's Edit and Change from a date in euros, a new term's currency by the newest term and the Mac's region, the sandbox sample terms (a lease, a mortgage, a car's service) and shares
 measurements and documents (opening through an injected opener, the sandbox's refusal to open, the
 sample's relative paths), and hosts without `ui.history` or `ui.list-open`. `scripts/verify-package.ts` runs the built
 archive as ToolBelt does, adds a thing through events and checks `world.sqlite` keeps it, then runs

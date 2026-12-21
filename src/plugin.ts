@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { ARRANGEMENTS, bindIcons, bindLists, HAPPENINGS, ROLE_SLOTS, SETTINGS, SHARE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, ICONS, isHue, isParticipation, KIND, listWords, MAX_ROLES, MEASUREMENT, parseShare, shareWords, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType, type Term } from "./model";
-import { DEFAULT_CURRENCY, formatFields, parseFields, roleFieldId, termType, TERM_TYPES } from "./terms";
+import { DEFAULT_CURRENCY, regionCurrency, setMacLocale } from "./currency";
+import { formatFields, formId, parseFields, roleFieldId, termType, TERM_TYPES } from "./terms";
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS, SAMPLE_TERMS } from "./sample";
 import { Invalid, Store } from "./store";
 import { Money, type As } from "./money";
@@ -18,8 +19,19 @@ import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, 
 export type Opener = (path: string, reveal: boolean) => void;
 const openWithMac: Opener = (path, reveal) => void Bun.spawn(["/usr/bin/open", ...(reveal ? ["-R"] : []), path], { stdout: "ignore", stderr: "ignore" });
 
-/** Tests pass their own clock, database file, file opener and how often to ask OnTrack again. */
-export type Options = { now?: () => number; file?: string; open?: Opener; pollMs?: number };
+/** The Mac's region and language ("en_HU" → "en-HU"): a new term's currency, and how a currency World doesn't list is written. */
+function macLocale(): string | undefined {
+	try {
+		const r = Bun.spawnSync(["/usr/bin/defaults", "read", "-g", "AppleLocale"], { stdout: "pipe", stderr: "ignore", timeout: 2000 });
+		const locale = r.success ? r.stdout.toString().trim().split("@")[0].replace(/_/g, "-") : "";
+		return locale || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Tests pass their own clock, database file, file opener, how often to ask OnTrack again and the Mac's locale. */
+export type Options = { now?: () => number; file?: string; open?: Opener; pollMs?: number; locale?: () => string | undefined };
 
 /** What an archive or unarchive's record puts back. */
 type ArchiveRevert = { archived: boolean };
@@ -104,6 +116,9 @@ const groupsOf = (payload: unknown): unknown[] => (payload && typeof payload ===
 export function world(options: Options = {}): PluginDefinition {
 	const now = options.now ?? Date.now;
 	const open = options.open ?? openWithMac;
+	/** The Mac's locale, read once, when first needed. */
+	let locale: { value: string | undefined } | undefined;
+	const macRegion = () => (locale ??= { value: (options.locale ?? macLocale)() }).value;
 	let model: World | undefined;
 	const w = () => {
 		if (model) return model;
@@ -366,10 +381,12 @@ export function world(options: Options = {}): PluginDefinition {
 			} else {
 				const type = termType(d.type)!;
 				const count = Math.min(roles.length, MAX_ROLES);
-				const f = type.fields.find((x) => (x.type === "role" ? roleFieldId(x.id, count) : x.id) === field);
+				const f = type.fields.find((x) => (x.type === "role" ? roleFieldId(formId(x), count) : formId(x)) === field);
 				if (!f) return false;
 				const v = f.type === "switch" ? value === true : f.type === "recurrence" ? (value ?? null) : text;
-				set({ raw: { ...d.raw, [f.id]: v }, touched: true });
+				// A reading chosen for a service interval brings its unit, unless one is given.
+				const unit = f.type === "quantity" && text && type.fields.some((x) => x.id === "unit") && !String(d.raw.unit ?? "") ? w().quantityUnit(text) : "";
+				set({ raw: { ...d.raw, [f.id]: v, ...(unit && { unit }) }, touched: true });
 			}
 		} else if (d.dialog === "kind" || d.dialog === "arrangement-kind") {
 			if (field === "name" || field === "plural" || field === "verb") set({ [field]: text });
@@ -484,11 +501,13 @@ export function world(options: Options = {}): PluginDefinition {
 	/** A thing's words in history records. */
 	const thingName = (id: number) => w().thing(id)?.name ?? "—";
 
-	/** The currency a new term starts with: the one the newest term counts in, else the default. */
+	/** The currency a new term starts with: the one the newest term with money counts in, else the Mac's region's, else US dollars. */
 	const defaultCurrency = () => {
-		const last = w().terms().at(-1);
-		const code = last?.timeline.at(-1)?.fields.currency;
-		return typeof code === "string" ? code : DEFAULT_CURRENCY;
+		for (const t of w().terms().reverse()) {
+			const code = t.timeline.at(-1)?.fields.currency;
+			if (typeof code === "string" && code) return code;
+		}
+		return regionCurrency(macRegion()) ?? DEFAULT_CURRENCY;
 	};
 	/** The term an item names, on the arrangement row it's in. */
 	function termOfItem(rowId: unknown, item: unknown): Term {
@@ -558,8 +577,10 @@ export function world(options: Options = {}): PluginDefinition {
 				arrangements: () => [...world.arrangementLabels()].map(([id, label]) => ({ id: String(id), label })),
 				// The newest happenings, as many as a vocabulary entry's values hold.
 				happenings: () => [...world.happeningLabels(world.happenings().slice(0, DECLARED_LIMITS.values))].map(([id, label]) => ({ id: String(id), label })),
+				quantities: () => world.quantityNames().slice(0, DECLARED_LIMITS.entries),
 			});
 			bindIcons(ICONS.map((i) => i.label));
+			setMacLocale(macRegion());
 			const self = world.selfId();
 			// A sandboxed profile starts with fictional people and things, so the screens have something to show.
 			if (ctx.sandbox && world.things().length === 1) {
@@ -576,7 +597,8 @@ export function world(options: Options = {}): PluginDefinition {
 					for (const t of SAMPLE_TERMS) {
 						const a = world.arrangement(made.get(t.arrangement)!)!;
 						const role = (v: unknown) => world.roles(a).find((r) => r.name === v)?.id ?? null;
-						const fields = (f: Record<string, unknown>) => ({ ...f, debtor: role(f.debtor), creditor: role(f.creditor) });
+						const roleFields = termType(t.type)!.fields.filter((f) => f.type === "role").map((f) => f.id);
+						const fields = (f: Record<string, unknown>) => ({ ...f, ...Object.fromEntries(roleFields.map((id) => [id, role(f[id])])) });
 						const [first, ...changes] = t.timeline;
 						const term = world.addTerm({ arrangement: a.id, type: t.type, name: t.name, fields: fields(first.fields), from: first.from });
 						for (const c of changes) world.changeTermFrom(term.id, c.from, fields(c.fields));

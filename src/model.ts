@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { HUES, type Hue } from "@toolbelt/sdk";
 import { Invalid, stable, type Current, type Store } from "./store";
-import { rolesNamed, termType, type ReadContext, type TermFields, type TermRole } from "./terms";
+import { rolesNamed, termType, type NextContext, type ReadContext, type TermFields, type TermRole } from "./terms";
 
 // ── kinds ───────────────────────────────────────────────────────────────
 
@@ -1164,6 +1164,45 @@ export class World {
 		return type ? type.brief(t.timeline[this.currentSegment(t)].fields) : "";
 	}
 
+	/**
+	 * What a term's segment in effect today says next, from World's records ("Next renewal Dec 31,
+	 * 2027; last day to cancel Nov 1, 2027"); "" when its type says nothing. Not part of its words,
+	 * which hold only what the term says.
+	 */
+	termNext(t: Pick<TermState, "type" | "timeline" | "arrangement">): string {
+		const type = termType(t.type);
+		const a = this.arrangement(t.arrangement);
+		if (!type?.next || !a) return "";
+		const subject = this.subjectThings(a);
+		const ctx: NextContext = {
+			roles: this.termRoles(a),
+			count: (role) => this.inRole(a, role).length,
+			today: this.today(),
+			renews: a.renews,
+			lastHappening: (what) => {
+				const words = what.trim().toLowerCase();
+				if (!words) return undefined;
+				return this.happenings().find((h) => h.title.toLowerCase().includes(words) && h.involved.some((id) => id === a.id || subject.includes(id)))?.date;
+			},
+			reading: (quantity, on) => {
+				const q = quantity.trim().toLowerCase();
+				const m = subject
+					.flatMap((thing) => this.measurementsOf(thing))
+					.filter((x) => x.quantity.toLowerCase() === q && (!on || x.date <= on))
+					.sort((x, y) => y.date.localeCompare(x.date) || y.id - x.id)[0];
+				return m && { value: m.value, unit: m.unit, date: m.date };
+			},
+		};
+		return type.next(t.timeline[this.currentSegment(t)].fields, ctx);
+	}
+
+	/** What an arrangement is about: the things in its subject roles now, else everyone in it now. */
+	subjectThings(a: Arrangement): number[] {
+		const roles = this.roles(a);
+		const subjects = roles.filter((r) => r.participation === "subject");
+		return [...new Set((subjects.length ? subjects : roles).flatMap((r) => this.inRole(a, r.id)))];
+	}
+
 	/** A term in words, with its name: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2027". */
 	termWords(t: Pick<TermState, "type" | "timeline" | "arrangement" | "name">): string {
 		return `${t.name}: ${this.timelineWords(t)}`;
@@ -1259,6 +1298,19 @@ export class World {
 			.all<MeasurementState>(MEASUREMENT)
 			.filter((m) => m.thing === thing)
 			.sort((x, y) => y.date.localeCompare(x.date) || y.id - x.id);
+	}
+
+	/** Every quantity World has a reading of, by its first spelling, in name order: a service interval's choices. */
+	quantityNames(): string[] {
+		const seen = new Map<string, string>();
+		for (const m of this.store.all<MeasurementState>(MEASUREMENT).sort((x, y) => x.id - y.id)) if (!seen.has(m.quantity.toLowerCase())) seen.set(m.quantity.toLowerCase(), m.quantity);
+		return [...seen.values()].sort((x, y) => x.localeCompare(y, undefined, { sensitivity: "base" }));
+	}
+
+	/** The unit a quantity was last read in, on any thing (km), or "". */
+	quantityUnit(quantity: string): string {
+		const q = quantity.trim().toLowerCase();
+		return this.store.all<MeasurementState>(MEASUREMENT).filter((m) => m.quantity.toLowerCase() === q).sort((x, y) => y.date.localeCompare(x.date) || y.id - x.id)[0]?.unit ?? "";
 	}
 
 	measurement(id: number): Measurement | undefined {

@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseShare, shareWords, World, type Arrangement } from "../src/model";
 import { Store } from "../src/store";
-import { formatFields, moneyText, moneyWords, parseFields, parseMoney, pluralNoun, termType } from "../src/terms";
+import { moneyText, moneyWords, parseMoney } from "../src/currency";
+import { formatFields, parseDecimal, parseFields, parseWhole, pluralNoun, shiftDate, TERM_TYPES, termType } from "../src/terms";
 
 let dir: string;
 let w: World;
@@ -30,7 +31,7 @@ const SCHEDULE = "commitment-schedule";
 /** A commitment schedule's fields, rent-like, by role ids. */
 const rent = (a: Arrangement, amount = 200_000, extra: Record<string, unknown> = {}) => {
 	const [landlord, tenant] = w.roles(a);
-	return { debtor: tenant.id, creditor: landlord.id, variable: false, amount, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2027-01-01", ...extra };
+	return { debtor: tenant.id, creditor: landlord.id, variable: false, amount, estimate: null, currency: "USD", recurrence: { freq: "monthly", interval: 1 }, due: "2027-01-01", ...extra };
 };
 
 test("shares are written as people write them and read back as percentages", () => {
@@ -135,20 +136,51 @@ test("a role's shares and owning are flags of its own: owning needs shares, and 
 });
 
 test("money is parsed exactly in a currency's minor units and read back in words", () => {
-	expect(parseMoney("2,000", "EUR")).toBe(200_000);
-	expect(parseMoney("€ 84.5", "EUR")).toBe(8_450);
+	// Each currency is read by its own conventions: its decimal mark, and its thousands separator only where it groups three digits.
+	expect(parseMoney("2,000", "USD")).toBe(200_000);
+	expect(parseMoney("$ 84.5", "USD")).toBe(8_450);
+	expect(parseMoney("2.000", "EUR")).toBe(200_000);
+	expect(parseMoney("2.000,50 €", "EUR")).toBe(200_050);
+	expect(parseMoney("€ 84,5", "EUR")).toBe(8_450);
 	expect(parseMoney("84 EUR", "EUR")).toBe(8_400);
+	expect(parseMoney("2 000,50", "EUR")).toBe(200_050);
+	expect(parseMoney("2'000.50", "CHF")).toBe(200_050);
+	expect(parseMoney("CHF 2’000", "CHF")).toBe(200_000);
+	expect(parseMoney("1 234 567,5 Ft", "HUF")).toBe(123_456_750);
+	expect(parseMoney("1,200", "JPY")).toBe(1_200);
 	expect(parseMoney("1 200", "JPY")).toBe(1_200);
+	expect(parseMoney("1,00,000.25", "INR")).toBe(10_000_025);
 	expect(parseMoney("12.345", "KWD")).toBe(12_345);
+	expect(parseMoney("12.345", "EUR")).toBe(1_234_500);
+	expect(parseMoney(84.5, "EUR")).toBe(8_450);
 	expect(parseMoney("", "EUR")).toBeNull();
-	expect(() => parseMoney("12.345", "EUR")).toThrow("at most 2 decimals");
+	// A decimal written the other way is refused with how to write it, never read as thousands.
+	expect(() => parseMoney("84.50", "EUR")).toThrow('In EUR decimals follow ",": write 84,50.');
+	expect(() => parseMoney("2,000", "EUR")).toThrow("at most 2 decimals in EUR");
+	expect(() => parseMoney("84,50", "USD")).toThrow('In USD decimals follow ".": write 84.50.');
+	expect(() => parseMoney("2.000", "HUF")).toThrow('In HUF decimals follow ","');
+	expect(() => parseMoney("12,345", "EUR")).toThrow("at most 2 decimals");
 	expect(() => parseMoney("12.5", "JPY")).toThrow("whole number in JPY");
+	expect(() => parseMoney("-5", "USD")).toThrow("positive number");
 	expect(() => parseMoney("lots", "EUR")).toThrow("positive number");
 	expect(() => parseMoney("5", "XXX")).toThrow("isn't one of the currencies");
-	expect(moneyText(200_050, "EUR")).toBe("2000.50");
+	// Edited as plain digits with the currency's decimal mark; read in words by its own conventions.
+	expect(moneyText(200_050, "EUR")).toBe("2000,50");
+	expect(moneyText(200_050, "USD")).toBe("2000.50");
+	expect(moneyText(200_050, "CHF")).toBe("2000.50");
 	expect(moneyText(200_000, "EUR")).toBe("2000");
-	expect(moneyWords(200_000, "EUR")).toBe("€2,000");
+	expect(moneyText(1_200, "JPY")).toBe("1200");
+	expect(moneyWords(200_000, "EUR")).toBe("2.000\u00a0€");
+	expect(moneyWords(200_050, "EUR")).toBe("2.000,50\u00a0€");
 	expect(moneyWords(8_450, "USD")).toBe("$84.50");
+	expect(moneyWords(200_000, "GBP")).toBe("£2,000");
+	expect(moneyWords(200_050, "CHF")).toBe("CHF\u00a02'000.50");
+	expect(moneyWords(123_456_750, "HUF")).toBe("1\u00a0234\u00a0567,50\u00a0Ft");
+	// ICU builds differ on the yen sign for ja-JP: "¥" on macOS, full-width "￥" on Linux.
+	expect(moneyWords(1_200, "JPY")).toMatch(/^[¥￥]1,200$/);
+	expect(moneyWords(200_000, "CAD")).toBe("$2,000");
+	expect(moneyWords(200_000, "AUD")).toBe("$2,000");
+	expect(moneyWords(12_345, "KWD")).not.toMatch(/[٠-٩]/);
 	expect(pluralNoun("Tenant")).toBe("Tenants");
 	expect(pluralNoun("Beneficiary")).toBe("Beneficiaries");
 });
@@ -159,9 +191,9 @@ test("a commitment schedule's fields are checked by its type: two different role
 		{ id: 1, name: "Landlord" },
 		{ id: 2, name: "Tenant" },
 	];
-	const raw = { debtor: "2", creditor: "1", variable: false, amount: "2,000", estimate: "", currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2027-01-01" };
+	const raw = { debtor: "2", creditor: "1", variable: false, amount: "2,000", estimate: "", currency: "USD", recurrence: { freq: "monthly", interval: 1 }, due: "2027-01-01" };
 	const fields = parseFields(type, raw, roles);
-	expect(fields).toEqual({ debtor: 2, creditor: 1, variable: false, amount: 200_000, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2027-01-01" });
+	expect(fields).toEqual({ debtor: 2, creditor: 1, variable: false, amount: 200_000, estimate: null, currency: "USD", recurrence: { freq: "monthly", interval: 1 }, due: "2027-01-01" });
 	expect(formatFields(type, fields, roles)).toEqual({ ...raw, amount: "2000" });
 	expect(() => parseFields(type, { ...raw, creditor: "2" }, roles)).toThrow("Pays and Receives are different roles.");
 	expect(() => parseFields(type, { ...raw, amount: "" }, roles)).toThrow("Give the amount, or mark it variable.");
@@ -177,7 +209,7 @@ test("a term's timeline: a change from a day adds a segment, a correction rewrit
 	const lease = w.addArrangement({ kind: akindId("Lease"), parties: [[w.selfId()], [person("Robin"), person("Jo")], [home("Oak house")]], name: "Oak lease" });
 	const t = w.addTerm({ arrangement: lease.id, type: SCHEDULE, name: " Rent ", fields: rent(lease) });
 	expect(t).toMatchObject({ name: "Rent", arrangement: lease.id, timeline: [{ from: "", until: "" }] });
-	expect(w.termWords(t)).toBe("Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2027");
+	expect(w.termWords(t)).toBe("Rent: Tenants pay Landlord $2,000 monthly from Jan 1, 2027");
 	// Rent rises from Mar 1: a new segment, its revision valid from that day.
 	nextDay();
 	w.changeTermFrom(t.id, "2027-03-01", rent(lease, 210_000));
@@ -186,13 +218,13 @@ test("a term's timeline: a change from a day adds a segment, a correction rewrit
 		["", "2027-03-01", 200_000],
 		["2027-03-01", "", 210_000],
 	]);
-	expect(w.timelineWords(now())).toBe("Tenants pay Landlord €2,000 monthly from Jan 1, 2027; €2,100 from Mar 1, 2027");
+	expect(w.timelineWords(now())).toBe("Tenants pay Landlord $2,000 monthly from Jan 1, 2027; $2,100 from Mar 1, 2027");
 	const revs = w.store.revisions<any>(t.id);
 	expect(revs.map((r) => [r.validFrom, r.state.timeline.length])).toEqual([
 		[null, 1],
 		["2027-03-01", 2],
 	]);
-	// What was known when stays: the first revision still says €2,000 throughout.
+	// What was known when stays: the first revision still says $2,000 throughout.
 	expect(revs[0].state.timeline[0].fields.amount).toBe(200_000);
 	// A correction of the first period.
 	w.correctSegment(t.id, 0, { fields: rent(lease, 195_000) });
@@ -232,13 +264,13 @@ test("a term's timeline: a change from a day adds a segment, a correction rewrit
 test("how terms read: once, a variable amount, a single payer, a change of rule", () => {
 	const lease = w.addArrangement({ kind: akindId("Lease"), parties: [[w.selfId()], [person("Robin")], [home("Oak house")]] });
 	const deposit = w.addTerm({ arrangement: lease.id, type: SCHEDULE, name: "Deposit", fields: rent(lease, 400_000, { recurrence: null, due: "2027-01-01" }) });
-	expect(w.termWords(deposit)).toBe("Deposit: Tenant pays Landlord €4,000 once on Jan 1, 2027");
+	expect(w.termWords(deposit)).toBe("Deposit: Tenant pays Landlord $4,000 once on Jan 1, 2027");
 	const bills = w.addTerm({ arrangement: lease.id, type: SCHEDULE, name: "", fields: rent(lease, 0, { variable: true, amount: null, estimate: 15_000 }) });
 	expect(bills.name).toBe("Commitment schedule");
-	expect(w.timelineWords(bills)).toBe("Tenant pays Landlord a variable amount (about €150) monthly from Jan 1, 2027");
+	expect(w.timelineWords(bills)).toBe("Tenant pays Landlord a variable amount (about $150) monthly from Jan 1, 2027");
 	w.changeTermFrom(bills.id, "2027-06-01", rent(lease, 0, { variable: true, amount: null, estimate: null, recurrence: { freq: "monthly", interval: 3 } }));
-	expect(w.timelineWords(w.term(bills.id)!)).toBe("Tenant pays Landlord a variable amount (about €150) monthly from Jan 1, 2027; a variable amount every 3 months from Jun 1, 2027");
-	expect(() => w.addTerm({ arrangement: lease.id, type: "notice-period", fields: {} })).toThrow('"notice-period" isn\'t a kind of term World knows.');
+	expect(w.timelineWords(w.term(bills.id)!)).toBe("Tenant pays Landlord a variable amount (about $150) monthly from Jan 1, 2027; a variable amount every 3 months from Jun 1, 2027");
+	expect(() => w.addTerm({ arrangement: lease.id, type: "price-indexation", fields: {} })).toThrow('"price-indexation" isn\'t a kind of term World knows.');
 	expect(() => w.addTerm({ arrangement: 9999, type: SCHEDULE, fields: {} })).toThrow("no longer here");
 });
 
@@ -251,7 +283,7 @@ test("terms follow their kind's roles: a kind change maps them by name, and a ro
 	expect(() => w.setRoles(leaseKind.id, [leaseKind.roles[0], leaseKind.roles[2]])).toThrow("names Tenant");
 	// Renaming one is fine: terms name roles by id.
 	w.changeTemplate(leaseKind.id, leaseKind.roles[1].id, { name: "Resident" });
-	expect(w.termWords(w.term(t.id)!)).toBe("Rent: Resident pays Landlord €2,000 monthly from Jan 1, 2027");
+	expect(w.termWords(w.term(t.id)!)).toBe("Rent: Resident pays Landlord $2,000 monthly from Jan 1, 2027");
 	// A kind with the same role names takes it, its terms naming its roles' ids.
 	const rental = w.addArrangementKind({
 		name: "Rental",
@@ -263,7 +295,7 @@ test("terms follow their kind's roles: a kind change maps them by name, and a ro
 	});
 	w.setArrangementKind(lease.id, rental.id);
 	expect(w.term(t.id)!.timeline[0].fields).toMatchObject({ debtor: rental.roles[0].id, creditor: rental.roles[1].id });
-	expect(w.termWords(w.term(t.id)!)).toBe("Rent: Resident pays Landlord €2,000 monthly from Jan 1, 2027");
+	expect(w.termWords(w.term(t.id)!)).toBe("Rent: Resident pays Landlord $2,000 monthly from Jan 1, 2027");
 	// One without a role of that name is refused, naming the term.
 	const service = w.arrangementKindNamed("Service")!.id;
 	expect(() => w.setArrangementKind(lease.id, service, true)).toThrow("Rent names Resident, which Service has no place for: change or delete that term first.");
@@ -271,4 +303,227 @@ test("terms follow their kind's roles: a kind change maps them by name, and a ro
 	// Deleting the arrangement deletes its terms.
 	w.deleteArrangement(lease.id);
 	expect(w.term(t.id)).toBeUndefined();
+});
+
+// ── the other types ──
+
+const ROLES = [
+	{ id: 1, name: "Lender" },
+	{ id: 2, name: "Borrower" },
+	{ id: 3, name: "Home" },
+];
+/** Parses raw form values by a type, and checks that formatting them back gives what the form showed. */
+function roundTrip(type: string, raw: Record<string, unknown>) {
+	const t = termType(type)!;
+	const fields = parseFields(t, raw, ROLES);
+	expect(parseFields(t, formatFields(t, fields, ROLES), ROLES)).toEqual(fields);
+	return fields;
+}
+
+test("rates are exact decimal text, whole numbers are read as people write them, and dates move by days or months", () => {
+	expect(parseDecimal("6.25", "Rate")).toBe("6.25");
+	expect(parseDecimal(" 06,250 % ", "Rate")).toBe("6.25");
+	expect(parseDecimal("4.125", "Rate")).toBe("4.125");
+	expect(parseDecimal("-0.75", "Rate")).toBe("-0.75");
+	expect(parseDecimal("-0", "Rate")).toBe("0");
+	expect(parseDecimal(".5", "Rate")).toBe("0.5");
+	expect(parseDecimal("", "Rate")).toBeNull();
+	expect(() => parseDecimal("6.12345", "Rate")).toThrow("at most four decimals");
+	expect(() => parseDecimal("six", "Rate")).toThrow("must be a number");
+	expect(parseWhole("10,000", "Every")).toBe(10_000);
+	expect(parseWhole("10 000", "Every")).toBe(10_000);
+	expect(parseWhole("60", "Notice")).toBe(60);
+	expect(parseWhole("", "Notice")).toBeNull();
+	expect(() => parseWhole("10.5", "Every")).toThrow("whole number");
+	expect(() => parseWhole("1,00", "Every")).toThrow("whole number");
+	expect(shiftDate("2027-12-31", -60, "days")).toBe("2027-11-01");
+	expect(shiftDate("2027-03-31", -1, "months")).toBe("2027-02-28");
+	expect(shiftDate("2028-01-31", 1, "months")).toBe("2028-02-29");
+	expect(shiftDate("2027-01-01", 2, "weeks")).toBe("2027-01-15");
+	expect(shiftDate("2018-09-01", 300, "months")).toBe("2043-09-01");
+});
+
+test("every type has a label, a description and fields, and starts from values its own checks can complete", () => {
+	expect(TERM_TYPES.map((t) => t.id)).toEqual(["commitment-schedule", "interest-rate", "loan", "deposit", "billing-rate", "notice-period", "renewal", "service-interval"]);
+	for (const t of TERM_TYPES) {
+		expect(t.label.length).toBeGreaterThan(0);
+		expect(t.describe.length).toBeLessThan(1000);
+		const raw = t.initial(ROLES, "USD", "2027-01-01");
+		for (const f of t.fields) expect(Object.keys(raw)).toContain(f.id);
+	}
+});
+
+test("an interest rate: two roles, an exact rate, fixed or variable with its index, how it's quoted and compounds", () => {
+	const raw = { debtor: "2", creditor: "1", rate: "6,250", rateType: "fixed", index: "ignored while fixed", quoted: "apr", compounding: "monthly" };
+	const fields = roundTrip("interest-rate", raw);
+	expect(fields).toEqual({ debtor: 2, creditor: 1, rate: "6.25", rateType: "fixed", index: "", quoted: "apr", compounding: "monthly" });
+	const t = termType("interest-rate")!;
+	const ctx = { roles: ROLES, count: (r: number) => (r === 2 ? 2 : 1) };
+	expect(t.reads(fields, ctx)).toBe("Borrowers pay Lender 6.25% fixed APR, compounded monthly");
+	expect(t.brief(fields)).toBe("6.25% fixed APR");
+	const variable = roundTrip("interest-rate", { ...raw, rate: "5.1", rateType: "variable", index: " 12-month SOFR  + 2.25% ", quoted: "nominal", compounding: "daily" });
+	expect(variable).toMatchObject({ rate: "5.1", rateType: "variable", index: "12-month SOFR + 2.25%" });
+	expect(t.reads(variable, ctx)).toBe("Borrowers pay Lender 5.1% variable nominal (12-month SOFR + 2.25%), compounded daily");
+	// A later segment reads as what changed.
+	expect(t.reads(variable, ctx, fields)).toBe("5.1% variable nominal (12-month SOFR + 2.25%), compounded daily");
+	expect(t.reads({ ...fields, rate: "6.5" }, ctx, fields)).toBe("6.5% fixed APR");
+	expect(() => parseFields(t, { ...raw, creditor: "2" }, ROLES)).toThrow("Pays and Receives are different roles.");
+	expect(() => parseFields(t, { ...raw, rate: "" }, ROLES)).toThrow("Give the rate, in percent.");
+	expect(() => parseFields(t, { ...raw, rate: "1200" }, ROLES)).toThrow("at most 1000%");
+	expect(() => parseFields(t, { ...raw, rateType: "floating" }, ROLES)).toThrow("Fixed or variable is one of fixed, variable");
+	expect(() => parseFields(t, { ...raw, compounding: "" }, ROLES)).toThrow("Choose how it compounds");
+});
+
+test("a loan: its principal, when it was paid out, its term in months or until a date, and how it's repaid", () => {
+	const raw = { lender: "1", borrower: "2", principal: "320,000", currency: "USD", disbursed: "2018-09-01", termBy: "months", months: "300", maturity: "2030-01-01", repayment: "amortizing" };
+	const fields = roundTrip("loan", raw);
+	expect(fields).toEqual({ lender: 1, borrower: 2, principal: 32_000_000, currency: "USD", disbursed: "2018-09-01", termBy: "months", months: 300, maturity: "", repayment: "amortizing" });
+	const t = termType("loan")!;
+	const ctx = { roles: ROLES, count: () => 1 };
+	expect(t.reads(fields, ctx)).toBe("Lender lends Borrower $320,000 on Sep 1, 2018 over 25 years (until Sep 1, 2043), amortizing");
+	expect(t.brief(fields)).toBe("$320,000 over 25 years, amortizing");
+	const dated = roundTrip("loan", { ...raw, termBy: "maturity", months: "18", repayment: "balloon" });
+	expect(dated).toMatchObject({ months: null, maturity: "2030-01-01" });
+	expect(t.reads(dated, ctx)).toBe("Lender lends Borrower $320,000 on Sep 1, 2018 until Jan 1, 2030, with a balloon payment");
+	expect(t.brief({ ...dated, repayment: "interest-only" })).toBe("$320,000 until Jan 1, 2030, interest only");
+	expect(t.reads({ ...fields, months: 18 }, ctx)).toContain("over 18 months (until Mar 1, 2020)");
+	expect(() => parseFields(t, { ...raw, principal: "" }, ROLES)).toThrow("Give the principal");
+	expect(() => parseFields(t, { ...raw, months: "" }, ROLES)).toThrow("Give its term in months");
+	expect(() => parseFields(t, { ...raw, termBy: "maturity", maturity: "2018-01-01" }, ROLES)).toThrow("It matures after the day it was paid out.");
+	expect(() => parseFields(t, { ...raw, disbursed: "" }, ROLES)).toThrow("Say when it was paid out.");
+	expect(() => parseFields(t, { ...raw, borrower: "1" }, ROLES)).toThrow("Lender and Borrower are different roles.");
+});
+
+test("a deposit: who holds it and who paid it, refundable or not, and an optional due date", () => {
+	const raw = { holder: "1", payer: "2", amount: "4.000", currency: "EUR", refundable: true, due: "2026-01-01" };
+	const fields = roundTrip("deposit", raw);
+	expect(fields).toEqual({ holder: 1, payer: 2, amount: 400_000, currency: "EUR", refundable: true, due: "2026-01-01" });
+	const t = termType("deposit")!;
+	const ctx = { roles: [{ id: 1, name: "Landlord" }, { id: 2, name: "Tenant" }], count: (r: number) => (r === 2 ? 2 : 1) };
+	expect(t.reads(fields, ctx)).toBe("Landlord holds a refundable 4.000\u00a0€ deposit from Tenants, due Jan 1, 2026");
+	expect(t.brief(fields)).toBe("4.000\u00a0€, refundable");
+	const kept = roundTrip("deposit", { ...raw, amount: "500", refundable: false, due: "" });
+	expect(t.reads(kept, ctx)).toBe("Landlord holds a non-refundable 500\u00a0€ deposit from Tenants");
+	expect(t.reads(kept, ctx, fields)).toBe("a non-refundable 500\u00a0€ deposit");
+	expect(() => parseFields(t, { ...raw, amount: "" }, ROLES)).toThrow("Give the deposit's amount.");
+	expect(() => parseFields(t, { ...raw, payer: "1" }, ROLES)).toThrow("Held by and Paid by are different roles.");
+});
+
+test("a billing rate: per hour, day, week, month or a fixed fee, invoiced on a repeat or on completion, net N days", () => {
+	const raw = { creditor: "1", debtor: "2", amount: "120", currency: "USD", per: "hour", cadence: { freq: "monthly", interval: 1 }, net: "30" };
+	const fields = roundTrip("billing-rate", raw);
+	expect(fields).toEqual({ creditor: 1, debtor: 2, amount: 12_000, currency: "USD", per: "hour", cadence: { freq: "monthly", interval: 1 }, net: 30 });
+	const t = termType("billing-rate")!;
+	const ctx = { roles: [{ id: 1, name: "Contractor" }, { id: 2, name: "Client" }], count: () => 1 };
+	expect(t.reads(fields, ctx)).toBe("Contractor bills Client $120 an hour, invoiced monthly, net 30");
+	expect(t.brief(fields)).toBe("$120 an hour, net 30");
+	const fixed = roundTrip("billing-rate", { ...raw, amount: "15,000", per: "fixed", cadence: null, net: "0" });
+	expect(t.reads(fixed, ctx)).toBe("Contractor bills Client $15,000 as a fixed fee, invoiced on completion, due on receipt");
+	const daily = roundTrip("billing-rate", { ...raw, per: "day", net: "" });
+	expect(daily.net).toBeNull();
+	expect(t.brief(daily)).toBe("$120 a day");
+	expect(() => parseFields(t, { ...raw, net: "400" }, ROLES)).toThrow("from 0 to 365 days");
+	expect(() => parseFields(t, { ...raw, per: "" }, ROLES)).toThrow("Choose what the rate is per");
+});
+
+test("a notice period: a length, by a role or either party, and what it's for", () => {
+	const raw = { length: "60", unit: "days", by: "0", purpose: "termination" };
+	const fields = roundTrip("notice-period", raw);
+	expect(fields).toEqual({ length: 60, unit: "days", by: null, purpose: "termination" });
+	expect(formatFields(termType("notice-period")!, fields, ROLES).by).toBe("0");
+	const t = termType("notice-period")!;
+	const ctx = { roles: [{ id: 1, name: "Landlord" }, { id: 2, name: "Tenant" }], count: (r: number) => (r === 2 ? 2 : 1) };
+	expect(t.reads(fields, ctx)).toBe("60 days, by either party, to end it");
+	expect(t.brief(fields)).toBe("60 days, either party");
+	const tenant = roundTrip("notice-period", { length: "1", unit: "months", by: "2", purpose: "non-renewal" });
+	expect(t.reads(tenant, ctx)).toBe("1 month, by Tenants, not to renew");
+	expect(t.reads({ ...tenant, purpose: "rent-change", by: 1 }, ctx)).toBe("1 month, by Landlord, before a rent change");
+	expect(() => parseFields(t, { ...raw, length: "" }, ROLES)).toThrow("Give the notice's length");
+	expect(() => parseFields(t, { ...raw, unit: "years" }, ROLES)).toThrow("In is one of days, weeks, months");
+});
+
+test("a renewal: automatic or not, its period and notice; the next renewal and the last day to cancel come from Renews", () => {
+	const raw = { auto: true, months: "12", notice: "60", noticeUnit: "days" };
+	const fields = roundTrip("renewal", raw);
+	expect(fields).toEqual({ auto: true, months: 12, notice: 60, noticeUnit: "days" });
+	const t = termType("renewal")!;
+	const base = { roles: [], count: () => 0, lastHappening: () => undefined, reading: () => undefined };
+	expect(t.reads(fields, base)).toBe("Renews automatically for 12 months; cancel with 60 days' notice");
+	expect(t.reads({ ...fields, notice: 1, noticeUnit: "months" }, base)).toBe("Renews automatically for 12 months; cancel with 1 month's notice");
+	expect(t.brief(fields)).toBe("Automatic, 12 months");
+	const next = (f: Record<string, unknown>, today: string, renews: string) => t.next!(f, { ...base, today, renews });
+	expect(next(fields, "2026-12-19", "2027-12-31")).toBe("Next renewal Dec 31, 2027; last day to cancel Nov 1, 2027.");
+	// Past its Renews date, an automatic renewal rolls on by whole periods from it.
+	expect(next(fields, "2028-03-01", "2027-12-31")).toBe("Next renewal Dec 31, 2028; last day to cancel Nov 1, 2028.");
+	expect(next(fields, "2027-11-15", "2027-12-31")).toBe("Next renewal Dec 31, 2027; the last day to cancel it was Nov 1, 2027.");
+	expect(next(fields, "2026-12-19", "")).toBe("Its Renews date says when it next renews.");
+	// Not automatic: no notice, and a past Renews date stays past.
+	const manual = roundTrip("renewal", { auto: false, months: "", notice: "60", noticeUnit: "days" });
+	expect(manual).toEqual({ auto: false, months: null, notice: null, noticeUnit: "" });
+	expect(t.reads(manual, base)).toBe("Renews by agreement");
+	expect(t.brief(manual)).toBe("By agreement");
+	expect(next(manual, "2028-03-01", "2027-12-31")).toBe("It was due to renew Dec 31, 2027.");
+	expect(next(manual, "2026-03-01", "2027-12-31")).toBe("Next renewal Dec 31, 2027.");
+	expect(() => parseFields(t, { ...raw, months: "" }, ROLES)).toThrow("Say how many months each renewal lasts.");
+});
+
+test("a service interval: a repeat, a reading, or both; next due from the last time it happened and the reading then", () => {
+	const raw = { what: " Car service ", recurrence: { freq: "monthly", interval: 12 }, quantity: "Odometer", every: "10,000", unit: "mi", responsible: "1" };
+	const fields = roundTrip("service-interval", raw);
+	expect(fields).toEqual({ what: "Car service", recurrence: { freq: "monthly", interval: 12 }, quantity: "Odometer", every: 10_000, unit: "mi", responsible: 1 });
+	const t = termType("service-interval")!;
+	const ctx = { roles: [{ id: 1, name: "Owner" }], count: () => 1 };
+	expect(t.reads(fields, ctx)).toBe("Car service every 12 months or 10,000 mi, by Owner");
+	expect(t.brief(fields)).toBe("Every 12 months or 10,000 mi");
+	const yearly = roundTrip("service-interval", { ...raw, what: "Boiler inspection", recurrence: { freq: "yearly", interval: 1 }, quantity: "", every: "", unit: "" });
+	expect(t.reads(yearly, ctx)).toBe("Boiler inspection yearly, by Owner");
+	const reading = roundTrip("service-interval", { ...raw, recurrence: null, unit: "" });
+	expect(t.reads(reading, ctx)).toBe("Car service every 10,000 on the odometer, by Owner");
+	expect(() => parseFields(t, { ...raw, recurrence: null, quantity: "" , every: ""}, ROLES)).toThrow("Say how often it's due: a repeat, a reading, or both.");
+	expect(() => parseFields(t, { ...raw, every: "" }, ROLES)).toThrow("Say every how much of Odometer it's due.");
+	expect(() => parseFields(t, { ...raw, quantity: "" }, ROLES)).toThrow("Say which reading Every counts");
+	expect(() => parseFields(t, { ...raw, what: "" }, ROLES)).toThrow("Say what's due");
+	// Next due: from the last time, by the date and the reading then, whichever comes first.
+	const readings = [
+		{ value: 71_000, unit: "mi", date: "2026-03-01" },
+		{ value: 75_500, unit: "mi", date: "2026-11-30" },
+	];
+	const next = (f: Record<string, unknown>, today: string, last: string | undefined) =>
+		t.next!(f, { ...ctx, today, renews: "", lastHappening: () => last, reading: (_q, on) => readings.filter((r) => !on || r.date <= on).at(-1) });
+	expect(next(fields, "2026-12-19", "2026-03-04")).toBe("Next due: Mar 4, 2027 or at 81,000 mi, whichever comes first (last Mar 4, 2026; now 75,500 mi).");
+	expect(next(fields, "2027-03-05", "2026-03-04")).toStartWith("Due now: Mar 4, 2027 or at 81,000 mi");
+	expect(next({ ...fields, every: 4_000 }, "2026-12-19", "2026-03-04")).toStartWith("Due now:");
+	expect(next(yearly, "2026-12-19", "2026-03-04")).toBe("Next due: Mar 4, 2027 (last Mar 4, 2026).");
+	// Nothing recorded yet: only the rule.
+	expect(next(fields, "2026-12-19", undefined)).toBe("");
+});
+
+test("World finds a service's last time and readings on the arrangement's subject, and a term of any type changes from a date", () => {
+	const owner = w.selfId();
+	const car = w.addThing({ name: "Grey van", kind: kindId("Vehicle") }).id;
+	const garage = w.addThing({ name: "Ridge Garage", kind: kindId("Organization") }).id;
+	const a = w.addArrangement({ kind: akindId("Service"), parties: [[garage], [car]], name: "Van servicing" });
+	const [provider] = w.roles(a);
+	const t = w.addTerm({ arrangement: a.id, type: "service-interval", name: "Service", fields: { what: "Van service", recurrence: { freq: "monthly", interval: 12 }, quantity: "odometer", every: 10_000, unit: "", responsible: provider.id } });
+	expect(w.termNext(t)).toBe("");
+	w.addMeasurement({ thing: car, quantity: "Odometer", value: "40,000", unit: "km", date: "2026-02-01" });
+	w.addMeasurement({ thing: car, quantity: "Odometer", value: "47,250", unit: "km", date: "2026-12-01" });
+	// A happening about something else, or titled otherwise, doesn't count.
+	w.addHappening({ title: "Van service", date: "2026-05-01", involved: [owner] });
+	w.addHappening({ title: "Tyres", date: "2026-03-01", involved: [car] });
+	expect(w.termNext(t)).toBe("");
+	w.addHappening({ title: "Annual van service at Ridge", date: "2026-02-10", involved: [car, garage] });
+	expect(w.termNext(t)).toBe("Next due: Feb 10, 2027 or at 50,000 km, whichever comes first (last Feb 10, 2026; now 47,250 km).");
+	expect(w.quantityNames()).toEqual(["Odometer"]);
+	expect(w.quantityUnit("odometer")).toBe("km");
+	// Change from a date works for every type: an interest rate going variable.
+	const loan = w.addArrangement({ kind: akindId("Loan"), parties: [[garage], [owner]], name: "Van loan" });
+	const [lender, borrower] = w.roles(loan);
+	const rate = (f: Record<string, unknown>) => ({ debtor: borrower.id, creditor: lender.id, rate: "5.5", rateType: "fixed", index: "", quoted: "apr", compounding: "monthly", ...f });
+	const r = w.addTerm({ arrangement: loan.id, type: "interest-rate", fields: rate({}) });
+	expect(r.name).toBe("Interest rate");
+	w.changeTermFrom(r.id, "2027-06-01", rate({ rate: "4.9", rateType: "variable", index: "Prime − 1%" }));
+	expect(w.termWords(w.term(r.id)!)).toBe("Interest rate: Borrower pays Lender 5.5% fixed APR, compounded monthly; 4.9% variable APR (Prime − 1%) from Jun 1, 2027");
+	expect(w.termBrief(w.term(r.id)!)).toBe("5.5% fixed APR");
+	expect(() => w.addTerm({ arrangement: loan.id, type: "interest-rate", fields: rate({ rate: "6.250" }) })).toThrow("decimal text such as 6.25");
 });

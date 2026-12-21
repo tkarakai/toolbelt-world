@@ -44,10 +44,24 @@ there, and an arrangement's people and things take you back.
   drawer's pills show each share; click one's value to change it. A change keeps the old share in
   Dates & history (Me 100% until 2022, then 50%). Shares in a role add up to at most 100% at any
   time; the rest can stay unsaid.
-- **Terms** are what an arrangement says in numbers and dates. A commitment schedule says who pays
-  whom, how much and how often: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1; €2,100 from
-  Mar 1, 2027". Add term in the drawer's Terms card; **Change from a date** records a change in the
-  world (the rent goes up), keeping what held before, and **Edit** corrects a mistake.
+- **Terms** are what an arrangement says in numbers and dates, each read in words. An arrangement
+  can have any number, of any type:
+  - a **commitment schedule**: who pays whom, how much and how often ("Rent: Tenants pay Landlord
+    2.000 € monthly from Jan 1; 2.100 € from Mar 1, 2027");
+  - an **interest rate** ("Borrowers pay Lender 6.25% fixed APR, compounded monthly");
+  - a **loan**: its principal, when it was paid out, its term and how it's repaid;
+  - a **deposit** ("Landlord holds a refundable $4,000 deposit from Tenants");
+  - a **billing rate** for a service agreement ("$120 an hour, invoiced monthly, net 30");
+  - a **notice period** ("Notice: 60 days, by either party, to end it");
+  - a **renewal**, with the next renewal and the last day to cancel worked out from the
+    arrangement's Renews date;
+  - a **service interval** that isn't money ("Car service every 12 months or 10,000 mi"), with when
+    it's next due from the last time you logged it and the odometer then.
+
+  Add term in the drawer's Terms card; **Change from a date** records a change in the world (the
+  rent goes up), keeping what held before, and **Edit** corrects a mistake. Amounts are written each
+  currency's own way ($2,000.50, 2.000,50 €, CHF 2'000.50) and typed the same way; a new term starts
+  in the currency of your last one, else your Mac's region's.
 
 **Happenings** are what happened and when: an oil change, a vaccination, a purchase, a claim, with
 the people, things and arrangements it involved (pick the kind first, then which ones) and notes
@@ -70,7 +84,7 @@ changes it.
   things, can say what a task is about and record what happened.
 - **Money's totals**: with Money installed and World allowed to use its attributions (Settings →
   Plugins → Services), the drawers of things, arrangements and happenings show what Money's books
-  say was spent on and earned from them this year ("Spent €1,240 · earned €0 this year") and the
+  say was spent on and earned from them this year ("Spent 1.240 € · earned 0 € this year", in that currency's own way) and the
   latest transactions, each opening in Money. A change in Money shows within a moment.
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
   change asks you first.
@@ -95,7 +109,10 @@ await ctx.services.call("subjects", "recordHappening", { title: "Oil change", su
 
 Since API 1.4, `arrangements` answers arrangements in detail: each role's people and things with
 their dates and shares (basis points), whether a role holds shares or owns the subject, and each
-term's timeline, its roles resolved to the things in them:
+term's timeline, its roles resolved to the things in them. API 1.5 adds the types of term beyond
+the commitment schedule (interest rate, loan, deposit, billing rate, notice period, renewal,
+service interval; their fields are in docs/architecture.md); read the types you know and ignore
+the rest:
 
 ```ts
 const { arrangements } = await ctx.services.call("subjects", "arrangements", { termTypes: ["commitment-schedule"] });
