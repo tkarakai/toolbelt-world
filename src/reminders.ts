@@ -8,8 +8,8 @@
 // reminder off stops future tasks and leaves the ones made alone.
 import { ServiceCallError, type Context, type LinkPolicy } from "@toolbelt/sdk";
 import { documentDateId, renewalDates } from "./facets";
-import { dateWords, type World } from "./model";
-import { moneyKey, OCCURRENCE_TERMS, SCHEDULE, termOccurrences, type Occurrence } from "./occurrences";
+import type { World } from "./model";
+import { moneyKey, OCCURRENCE_PAST_DAYS, OCCURRENCE_TERMS, SCHEDULE, termOccurrences, type Occurrence } from "./occurrences";
 import type { PaidView } from "./obligations";
 import { Invalid, type Current } from "./store";
 import { shiftDate } from "./terms";
@@ -24,6 +24,13 @@ export const DEFAULT_DAYS: Record<ReminderFor, number> = { occurrences: 5, "canc
 export const MAX_DAYS = 366;
 /** A deadline World was off for still gets its task this many days after it passed. */
 export const GRACE_DAYS = 7;
+/**
+ * Turning on a reminder for a term's occurrences also reminds about the ones already overdue and
+ * still unpaid (or undone): those due this many days before, one task each, at most `OVERDUE_TASKS`
+ * of the latest.
+ */
+export const OVERDUE_DAYS = OCCURRENCE_PAST_DAYS;
+export const OVERDUE_TASKS = 3;
 /** The tasks a reminder keeps, newest last: older ones are long settled. */
 export const KEPT_TASKS = 400;
 /** How often World looks for reminders coming due while it runs (and at each day's start). */
@@ -117,21 +124,21 @@ export function deadlines(w: World, r: ReminderState, from: string, to: string):
 				const holds = (role: unknown) => typeof role === "number" && a.assignments.some((s) => s.role === role && s.thing === self && (s.from === "" || s.from <= o.date) && (s.to === "" || s.to >= o.date));
 				name = holds(seg?.debtor) ? `Pay ${o.label}` : holds(seg?.creditor) ? `Check ${o.label} is paid` : o.label;
 			}
-			return { key: o.id, due: o.date, title: name, about: o.id, date: "due", label: o.label, notes: `From World: ${o.label}, due ${dateWords(o.date)} (${title}).`, occurrence: o };
+			return { key: o.id, due: o.date, title: name, about: o.id, date: "due", label: o.label, notes: `From World: ${o.label} (${title}).`, occurrence: o };
 		});
 	}
 	if (r.for === "expires") {
 		const d = w.documents().find((x) => x.id === r.target);
 		if (!d || !d.expires || !inRange(d.expires)) return [];
 		const thing = w.thing(d.thing);
-		return [{ key: `doc-${d.id}:${d.expires}`, due: d.expires, title: `Renew ${d.title}`, about: String(d.thing), date: documentDateId(d), label: `${d.title} expires`, notes: `From World: ${d.title}${thing ? ` (${thing.name})` : ""} expires ${dateWords(d.expires)}.` }];
+		return [{ key: `doc-${d.id}:${d.expires}`, due: d.expires, title: `Renew ${d.title}`, about: String(d.thing), date: documentDateId(d), label: `${d.title} expires`, notes: `From World: ${d.title}${thing ? ` (${thing.name})` : ""} expires.` }];
 	}
 	const a = w.arrangement(r.target);
 	if (!a) return [];
 	const title = w.title(a);
-	if (r.for === "ends") return a.ends && inRange(a.ends) ? [{ key: `ends:${a.ends}`, due: a.ends, title: `${title} ends`, about: String(a.id), date: "ends", label: "Ends", notes: `From World: ${title} ends ${dateWords(a.ends)}.` }] : [];
+	if (r.for === "ends") return a.ends && inRange(a.ends) ? [{ key: `ends:${a.ends}`, due: a.ends, title: `${title} ends`, about: String(a.id), date: "ends", label: "Ends", notes: `From World: ${title} ends.` }] : [];
 	const { cancelBy } = renewalDates(w, a);
-	return cancelBy && inRange(cancelBy) ? [{ key: `cancel-by:${cancelBy}`, due: cancelBy, title: `Cancel ${title} or let it renew`, about: String(a.id), date: "cancel-by", label: "Last day to cancel", notes: `From World: the last day to cancel ${title} before it renews is ${dateWords(cancelBy)}.` }] : [];
+	return cancelBy && inRange(cancelBy) ? [{ key: `cancel-by:${cancelBy}`, due: cancelBy, title: `Cancel ${title} or let it renew`, about: String(a.id), date: "cancel-by", label: "Last day to cancel", notes: `From World: the last day to cancel ${title} before it renews.` }] : [];
 }
 
 /** The next deadline of a reminder from today (within a year and a half), with the task made for it, if any: for the drawer. */
@@ -143,7 +150,8 @@ export function nextDeadline(w: World, r: Reminder): { deadline: Deadline; task?
 }
 
 /** What the coordinator needs: the World, whether occurrences are paid (Money), and the clock. */
-export type ReminderDeps = { world: () => World; paid: (ctx: Context, keys: string[]) => Promise<PaidView>; now: () => number };
+/** `made`: a task was made, so a Tasks card's kept answer is out of date. */
+export type ReminderDeps = { world: () => World; paid: (ctx: Context, keys: string[]) => Promise<PaidView>; now: () => number; made?: () => void };
 
 /**
  * Makes the tasks reminders are due to make, one run at a time: a run asked for while one is under
@@ -178,34 +186,48 @@ export class ReminderRunner {
 		return this.running;
 	}
 
-	/** The tasks every active reminder is due to make now. */
+	/**
+	 * The tasks every active reminder is due to make now: deadlines from `GRACE_DAYS` ago up to its
+	 * days before, since it was turned on; for a term's occurrences also the latest overdue ones
+	 * before that, while unpaid (Money says open) or undone. A schedule's occurrence Money says is
+	 * paid or canceled gets none; while Money is starting or its answer is on its way, World waits for
+	 * it rather than remind about a payment already made (a later run makes the task).
+	 */
 	private async once(ctx: Context) {
 		if (!Tasks.status(ctx).available) return;
 		const w = this.deps.world();
 		const today = w.today();
+		const grace = shiftDate(today, -GRACE_DAYS, "days");
 		let problem: string | undefined;
 		let asked = false;
 		for (const r0 of reminders(w)) {
 			if (!r0.active) continue;
-			const due = deadlines(w, r0, shiftDate(today, -GRACE_DAYS, "days"), shiftDate(today, r0.days, "days")).filter((d) => d.due >= r0.since && !d.occurrence?.done);
-			if (!due.length) continue;
-			// A schedule's occurrence already paid, or canceled, needs no reminder.
-			const keys = due.flatMap((d) => (d.occurrence?.type === SCHEDULE ? [moneyKey(d.occurrence.term, d.occurrence.date)] : []));
+			const back = r0.for === "occurrences" ? shiftDate(r0.since, -OVERDUE_DAYS, "days") : r0.since;
+			const all = deadlines(w, r0, back < grace ? back : grace, shiftDate(today, r0.days, "days")).filter((d) => !d.occurrence?.done);
+			const coming = all.filter((d) => d.due >= r0.since && d.due >= grace);
+			const overdue = r0.for === "occurrences" ? all.filter((d) => d.due < r0.since && d.due < today) : [];
+			if (!coming.length && !overdue.length) continue;
+			const keys = [...coming, ...overdue].flatMap((d) => (d.occurrence?.type === SCHEDULE ? [moneyKey(d.occurrence.term, d.occurrence.date)] : []));
 			const money = keys.length ? await this.deps.paid(ctx, keys) : undefined;
-			for (const d of due) {
+			const answer = (d: Deadline) => (d.occurrence?.type === SCHEDULE && money ? money.paid.get(moneyKey(d.occurrence.term, d.occurrence.date)) : undefined);
+			// No answer yet, but one may come: Money is starting, or asked and not yet answered.
+			const awaited = (d: Deadline) => d.occurrence?.type === SCHEDULE && !!money && !answer(d) && !money.absent.has(moneyKey(d.occurrence.term, d.occurrence.date)) && (!!money.waiting || (money.available && !money.error));
+			// Overdue when turned on: only what's known to be unpaid (Money's open) or undone (a service's open due point).
+			const unpaid = overdue.filter((d) => (d.occurrence?.type === SCHEDULE ? answer(d)?.status.state === "open" : true)).slice(-OVERDUE_TASKS);
+			for (const d of [...unpaid, ...coming]) {
 				const r = w.store.get<ReminderState>(REMINDER, r0.id);
 				if (!r || !r.active) break;
 				const had = r.tasks.find((t) => t.key === d.key);
 				if (had && !had.pending) continue;
-				if (d.occurrence?.type === SCHEDULE && money?.available) {
-					const p = money.paid.get(moneyKey(d.occurrence.term, d.occurrence.date));
-					if (p && p.status.state !== "open") continue;
-				}
+				const p = answer(d);
+				if (p && p.status.state !== "open") continue;
+				if (awaited(d)) continue;
 				problem = (await this.make(ctx, r, d, had)) ?? problem;
 				asked = true;
 			}
 		}
-		// The drawers show each reminder's next task and what couldn't be done.
+		// The drawers show each reminder's next task, the Tasks cards the tasks made, and what couldn't be done.
+		if (asked) this.deps.made?.();
 		if (asked || problem !== this.problem) ctx.invalidate();
 		this.problem = problem;
 	}

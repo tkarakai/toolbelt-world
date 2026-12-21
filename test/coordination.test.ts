@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { facetsProblem, PERSON, ServiceCallError, type RecordStatusFacet } from "@toolbelt/sdk";
+import { facetsProblem, PERSON, reconcile, ServiceCallError, type LinkedItem, type LinkMemory, type LinkPolicy, type RecordFacets, type RecordStatusFacet } from "@toolbelt/sdk";
 import { fakeHost, type FakeService } from "@toolbelt/sdk/testing";
 import { ARRANGEMENTS, surface, THINGS } from "../src/declared";
 import { World } from "../src/model";
@@ -99,6 +99,8 @@ function ontrack(made: Made[], api = "1.3.0", fail?: () => ServiceCallError | un
 				return { id: `t${number}`, number };
 			},
 			about: (params: any) => {
+				// Every open task about World's subjects, as a Tasks card asks.
+				if (!params.subjects) return { tasks: made.map((m) => ({ id: m.id, number: m.number, title: m.title, state: "todo", stateLabel: "To do", done: false, due: m.due ?? "", subjects: m.subjects.map((s) => (typeof s === "string" ? s : (s as { id: string }).id)) })) };
 				const id = params.subjects[0];
 				return { tasks: made.filter((m) => m.subjects.some((s) => (typeof s === "string" ? s : (s as { id: string }).id) === id)).map((m) => ({ id: m.id, number: m.number, title: m.title, state: "todo", stateLabel: "To do", done: false, due: m.due ?? "", subjects: [id] })) };
 			},
@@ -107,13 +109,14 @@ function ontrack(made: Made[], api = "1.3.0", fail?: () => ServiceCallError | un
 	};
 }
 
-async function start(services: Record<string, FakeService> = {}, opts: { seed?: boolean } = {}) {
+/** `moneyStart`: how long World waits for Money to start (none by default: Money is there or not). */
+async function start(services: Record<string, FakeService> = {}, opts: { seed?: boolean; moneyStart?: number } = {}) {
 	if (opts.seed !== false) {
 		const w = new World(new Store(file), () => clock);
 		seed(w);
 		w.store.close();
 	}
-	host = fakeHost(world({ file, now: () => ++clock, open: () => {} }), { services });
+	host = fakeHost(world({ file, now: () => ++clock, open: () => {}, moneyStartMs: opts.moneyStart ?? 0 }), { services });
 	await host.hello(CAPS);
 	await settled();
 	return host;
@@ -123,6 +126,16 @@ async function settled() {
 	for (let i = 0; i < 12; i++) {
 		await host!.idle();
 		await Bun.sleep(2);
+	}
+}
+/** Seeds World's database and runs `fn` over it before World starts. */
+function withWorldSeeded<R>(fn: (w: World) => R): R {
+	const w = new World(new Store(file), () => clock);
+	try {
+		seed(w);
+		return fn(w);
+	} finally {
+		w.store.close();
 	}
 }
 /** Runs `fn` over World's database beside the running plugin. */
@@ -254,10 +267,10 @@ test("subjects.get answers any occurrence still due on its day, and leaves out u
 	expect(await host!.call("subjects", "get", { ids: ["o12"] })).toMatchObject({ ok: false, error: { code: "invalid" } });
 });
 
-test("without Money a schedule's occurrences are open, and their summary says why", async () => {
+test("without an answer from Money a schedule's occurrence has no status, never a guessed one, and its summary says why", async () => {
 	await start();
 	const [nov] = await subjects("get", { ids: [id(ids.rent, "2026-11-01")] });
-	expect(nov.facets).toEqual({ existence: "active", status: { state: "open", reason: "Money isn't available: open until Money says it's paid" }, dates: [{ id: "due", label: "Due", date: "2026-11-01", kind: "due" }], summary: "Overdue since Nov 1, 2026 · Money isn't available" });
+	expect(nov.facets).toEqual({ existence: "active", dates: [{ id: "due", label: "Due", date: "2026-11-01", kind: "due" }], summary: "Overdue since Nov 1, 2026 · Money isn't available" });
 	// Money there but not allowed: says that instead.
 	await host!.serviceState("obligations", { state: "unauthorized", reason: "Allow World to use obligations from Money.", provider: { id: "money", name: "Money", version: "0.1.0", api: "1.0.0" } });
 	const [again] = await subjects("get", { ids: [id(ids.rent, "2026-11-01")] });
@@ -268,7 +281,102 @@ test("without Money a schedule's occurrences are open, and their summary says wh
 	host = undefined;
 	await start({ obligations: { methods: { status: () => { throw new ServiceCallError("failed", "Books are locked."); } }, state: { state: "available", provider: { id: "money", name: "Money", version: "0.1.0", api: "1.0.0" } } } }, { seed: false });
 	const [failing] = await subjects("get", { ids: [id(ids.rent, "2026-11-01")] });
-	expect(failing.facets.status).toEqual({ state: "open", reason: "Money couldn't say (failed)" });
+	expect(failing.facets.status).toBeUndefined();
+	expect(failing.facets.summary).toBe("Overdue since Nov 1, 2026 · Money couldn't say (failed)");
+});
+
+/** OnTrack following an occurrence, as it does: reconciles each answer of World's and keeps what the policy did. */
+function follower(due: string) {
+	const policy: LinkPolicy = { outcomes: ["succeeded", "failed", "canceled"], cancelWhen: ["archived", "deleted", "ended"], due: { date: "due", daysBefore: 0 }, mirror: true };
+	let memory: LinkMemory = {};
+	let item: LinkedItem = { outcome: "open", due };
+	const updates: string[] = [];
+	return {
+		updates,
+		get item() {
+			return item;
+		},
+		see(facets: RecordFacets) {
+			expect(facetsProblem(facets)).toBeUndefined();
+			const r = reconcile(facets, policy, memory, item, { title: "Rent, Dec 2026", source: "World", today: "2026-12-19" });
+			if (r.outcome) updates.push(r.outcome.reason);
+			if (r.due) updates.push(r.due.reason);
+			updates.push(...r.notes);
+			item = { outcome: r.outcome?.to ?? item.outcome, due: r.due?.to ?? item.due };
+			memory = r.memory;
+		},
+	};
+}
+
+test("a cold start with Money ready late changes no task: an occurrence's status is unknown, not open, until Money answers", async () => {
+	const books: Record<string, Book> = { [moneyKey(ids.rent, "2026-12-01")]: { state: "succeeded", outstanding: 0, reason: "Paid on Dec 2, 2026", since: "2026-12-02" } };
+	const dec = id(ids.rent, "2026-12-01");
+	const task = follower("2026-12-01");
+	// Money answering: the reminder task about Dec's rent settles.
+	await start({ obligations: money(books) });
+	task.see((await subjects("get", { ids: [dec] }))[0].facets);
+	expect(task.item.outcome).toBe("succeeded");
+	const settledWith = [...task.updates];
+	const stopping = () => {
+		host!.close();
+		host = undefined;
+	};
+	// Cold start: Money isn't running yet when World answers.
+	for (let restart = 0; restart < 2; restart++) {
+		stopping();
+		const starting = { ...money(books), state: { state: "unavailable" as const, reason: "The plugin allowed to provide obligations isn't running." } };
+		await start({ obligations: starting }, { seed: false, moneyStart: 60_000 });
+		const early = (await subjects("get", { ids: [dec] }))[0].facets;
+		expect(early.status).toBeUndefined();
+		expect(early.summary).toBe("Overdue since Dec 1, 2026");
+		task.see(early);
+		// Nothing on screen says Money isn't there while it starts: a past payment is being checked.
+		await host!.open(A);
+		await settled();
+		expect(JSON.stringify(tree(A))).not.toContain("isn't available");
+		const payments = list(card(row(A, "Harbor View lease"), "Payments"), "occurrences").items;
+		expect(payments.slice(0, 2).map((i: any) => [i.suffix.text, i.icon])).toEqual([
+			["Checking", "circle-dashed"],
+			["Checking", "circle-dashed"],
+		]);
+		// Money comes: World tells its consumers, who read the real answer.
+		const before = host!.serviceNotifies.length;
+		await host!.serviceState("obligations", { state: "available", provider: { id: "money", name: "Money", version: "0.1.0", api: "1.0.0" } });
+		await settled();
+		expect(host!.serviceNotifies.slice(before).flatMap((n) => n.ids ?? [])).toContain(dec);
+		task.see((await subjects("get", { ids: [dec] }))[0].facets);
+	}
+	// Money slow to answer once running: the answer on its way is unknown too, and its consumers hear when it comes.
+	stopping();
+	const slow = money(books);
+	const status = slow.methods!.status!;
+	slow.methods!.status = async (params: any, ...rest: any[]) => {
+		await Bun.sleep(1700);
+		return (status as any)(params, ...rest);
+	};
+	await start({ obligations: slow }, { seed: false });
+	const before = host!.serviceNotifies.length;
+	const waiting = (await subjects("get", { ids: [dec] }))[0].facets;
+	expect(waiting.status).toBeUndefined();
+	task.see(waiting);
+	await Bun.sleep(400);
+	await settled();
+	expect(host!.serviceNotifies.slice(before).flatMap((n) => n.ids ?? [])).toContain(dec);
+	task.see((await subjects("get", { ids: [dec] }))[0].facets);
+	// The task was settled once and never reopened.
+	expect(task.updates).toEqual(settledWith);
+	expect(task.item.outcome).toBe("succeeded");
+});
+
+test("Money gone for good after World's start: a past payment is Not confirmed, and its status stays unknown", async () => {
+	await start({ obligations: { ...money({}), state: { state: "unavailable", reason: "No installed plugin provides obligations." } } }, { moneyStart: 30 });
+	await Bun.sleep(60);
+	await settled();
+	await host!.open(A);
+	await settled();
+	const payments = list(card(row(A, "Harbor View lease"), "Payments"), "occurrences").items;
+	expect(payments[0].suffix).toMatchObject({ text: "Not confirmed", tooltip: "Money isn't available, so World can't tell whether it was paid" });
+	expect((await subjects("get", { ids: [id(ids.rent, "2026-12-01")] }))[0].facets.status).toBeUndefined();
 });
 
 test("a rent occurrence turns succeeded when Money says it's settled, and its consumers hear its id", async () => {
@@ -401,7 +509,7 @@ test("Remind me before each rent makes one task per due date in OnTrack, with a 
 			title: "Pay Rent, Jan 2027",
 			subjects: [{ id: jan, policy: { outcomes: ["succeeded", "failed", "canceled"], cancelWhen: ["archived", "deleted", "ended"], due: { date: "due", daysBefore: 0 }, mirror: true } }],
 			due: "2027-01-01",
-			notes: "From World: Rent, Jan 2027, due Jan 1, 2027 (Harbor View lease).",
+			notes: "From World: Rent, Jan 2027 (Harbor View lease).",
 			id: "t142",
 			number: 142,
 		},
@@ -457,6 +565,50 @@ test("a paid occurrence gets no reminder, and one turned off makes no more tasks
 	await host!.event(A, "field", { form: "reminder-draft", field: "active", value: false });
 	expect(await host!.event(A, "save-reminder", { dialog: "reminder" })).toMatchObject({ unchanged: true });
 	expect(withWorld((w) => reminderOf(w, ids.lease, "ends"))).toBeUndefined();
+});
+
+test("turning a reminder on also reminds about overdue occurrences Money says are unpaid, one task each, and the lease's Tasks card shows them", async () => {
+	const made: Made[] = [];
+	const books: Record<string, Book> = {
+		[moneyKey(ids.rent, "2026-10-01")]: { state: "open", outstanding: 200_000 },
+		[moneyKey(ids.rent, "2026-11-01")]: { state: "succeeded", outstanding: 0, reason: "Paid on Nov 3, 2026", since: "2026-11-03" },
+		[moneyKey(ids.rent, "2026-12-01")]: { state: "open", outstanding: 50_000 },
+	};
+	await start({ obligations: money(books), tasks: ontrack(made) });
+	await host!.open(A);
+	await host!.event(A, "remind", { rowId: String(ids.lease), item: `term:${ids.rent}` });
+	await host!.event(A, "save-reminder", { dialog: "reminder" });
+	await settled();
+	// Dec 19, 5 days before: Dec is unpaid; Nov is paid; Oct 1 is more than 60 days back. Jan isn't within 5 days yet.
+	expect(made.map((m) => [occurrenceKeys([m])[0], m.title, m.due])).toEqual([[id(ids.rent, "2026-12-01"), "Pay Rent, Dec 2026", "2026-12-01"]]);
+	// The lease's Tasks card lists its occurrences' tasks.
+	await host!.open(A);
+	await settled();
+	const tasks = list(card(row(A, "Harbor View lease"), "Tasks"), "tasks");
+	expect(tasks.items.map((i: any) => i.title)).toEqual(["#142 Pay Rent, Dec 2026"]);
+	// Another run makes nothing more.
+	await host!.event(A, "remind", { rowId: String(ids.lease), item: `term:${ids.rent}` });
+	await host!.event(A, "save-reminder", { dialog: "reminder" });
+	await settled();
+	expect(made).toHaveLength(1);
+});
+
+test("while Money starts, a reminder waits for its answer rather than remind about a payment already made", async () => {
+	const made: Made[] = [];
+	const books: Record<string, Book> = { [moneyKey(ids.rent, "2027-01-01")]: { state: "succeeded", outstanding: 0, reason: "Paid on Dec 18, 2026", since: "2026-12-18" } };
+	withWorldSeeded((w) => setReminder(w, ids.rent, "occurrences", true, 20));
+	await start({ obligations: { ...money(books), state: { state: "unavailable", reason: "The plugin allowed to provide obligations isn't running." } }, tasks: ontrack(made) }, { seed: false, moneyStart: 60_000 });
+	expect(made).toEqual([]);
+	await host!.serviceState("obligations", { state: "available", provider: { id: "money", name: "Money", version: "0.1.0", api: "1.0.0" } });
+	await settled();
+	// Jan is paid: no task, ever.
+	expect(made).toEqual([]);
+	// Money there but its books don't know Feb: once Feb is within 20 days, it gets its task.
+	clock = Date.parse("2027-01-15T09:00:00");
+	host!.close();
+	host = undefined;
+	await start({ obligations: money(books), tasks: ontrack(made) }, { seed: false });
+	expect(occurrenceKeys(made)).toEqual([id(ids.rent, "2027-02-01")]);
 });
 
 test("a task asked for but not kept (World stopped) is found in OnTrack, not made again", async () => {
