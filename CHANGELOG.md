@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.5.0 — 2026-12-21
 - **A calmer arrangement drawer.** The Terms card lists each term in a few words, with the full readings folded under In words. Reminders show On or Off at a glance with their date on the right, and the card's header says how many are on. A document shows when it expires and its file's name instead of its folder. On a phone the tables drop the Kind column first, since rows are already grouped by kind.
 - **Faster dialogs.** Add measurement starts with the thing's latest reading (Odometer, mi) and the value focused, so a new reading is the number and ⌘↵; What was measured offers the quantities you've measured before, and picking one brings its unit. A term's notes move below its fields. A share pill offers 25%, 33.33%, 50%, 66.67%, 75% and 100%, or any share you type.
 - Arrangement names read as English with Me: "Sam and I own Maple Street house", "I own Blue hatchback", "Dr. Okafor cares for me" (once you rename Me, your name is used as it is). Messages that name an arrangement put its name in quotes.
