@@ -166,7 +166,7 @@ function remindersCard(w: World, a: Arrangement, c: CoordinationView, ctx?: Cont
 			.map((t) => ({ id: `term:${t.id}`, title: t.name, subtitle: reminderLine(w, mine(t.id, "occurrences"), t.type === SERVICE, pill), on: !!mine(t.id, "occurrences")?.active })),
 		...(() => {
 			const { cancelBy } = renewalDates(w, a);
-			return cancelBy ? [{ id: "cancel-by", title: "Last day to cancel", date: cancelBy, subtitle: reminderLine(w, mine(a.id, "cancel-by"), false, pill), on: !!mine(a.id, "cancel-by")?.active }] : [];
+			return cancelBy ? [{ id: "cancel-by", title: pill ? "Cancel by" : "Last day to cancel", date: cancelBy, subtitle: reminderLine(w, mine(a.id, "cancel-by"), false, pill), on: !!mine(a.id, "cancel-by")?.active }] : [];
 		})(),
 		...(a.ends && a.ends >= w.today() ? [{ id: "ends", title: "Ends", date: a.ends, subtitle: reminderLine(w, mine(a.id, "ends"), false, pill), on: !!mine(a.id, "ends")?.active }] : []),
 	];

@@ -13,8 +13,7 @@ data, on one Mac: there are no accounts and no sharing.
 | `src/ui.ts` | How the screens look: tables, drawers, dialogs; search and filters. |
 | `src/model.ts` | What World keeps and its rules: kinds, things, Me, arrangements with their roles and shares, terms and their timelines, events, measurements, documents, labels, dates. |
 | `src/terms.ts` | The types of term (`TERM_TYPES`): each one's fields, checks, how it reads and what it says next. |
-| `src/currency.ts` | The currencies (`CURRENCIES`: decimals and conventional locale), the region's currency, and amounts and dates written and read by a locale. One file shared with Money, byte for byte. |
-| `src/amounts.ts` | World's money over `currency.ts`: the listed currencies only, amounts in words and in a field, `parseMoney` with World's refusals. |
+| `src/format.ts` | The person's Language & region (`ctx.preferences`) and World's words over the SDK's formats: dates, months, amounts, numbers, readings and shares, `readAmount` and `readNumber` with World's refusals, the units a measurement system suggests. |
 | `src/store.ts` | The SQLite database: records and their revisions. |
 | `src/upgrade.ts` | Upgrades an older `world.sqlite` to the schema the code reads. |
 | `src/migrate.ts` | The manifest's migration entry (`migrate.js`): runs `upgrade.ts` on ToolBelt's staged data. |
@@ -162,8 +161,9 @@ is before today; the screens and titles name the current ones.
 it is part of) are arrangement ids or null, never itself or a loop; deleting one clears them in
 the others (a revision each). Dates are local dates or ""; impossible ones (Feb 30) are refused. An
 arrangement **reads** (`title`) as its own name, else its kind's verb between its first two roles'
-current things ("Harbor Mutual insures Blue hatchback"; "Me and Sam own the house", the verb made
-plural by `pluralVerb`), else as its kind with all its current things ("Lease: Harbor Mutual"),
+current things ("Harbor Mutual insures Blue hatchback"; "Sam and I own the house", the verb made
+plural by `pluralVerb`; Me, while it keeps that name, is "I" last among the first role's things
+and "me" in the second: "I own Blue hatchback", "Dr. Okafor cares for me"), else as its kind with all its current things ("Lease: Harbor Mutual"),
 and has **ended** once its end date is before today. There is no status: ended comes from the end
 date.
 
@@ -221,43 +221,41 @@ declared it. A field's value is stored by its field type:
 | Field type | Stored as | The form |
 | --- | --- | --- |
 | `role` | the role's id (a number: renaming the role renames it everywhere); a field with `none` takes null for no particular role | a select of the kind's roles by position, `"0"` for none |
-| `money` | an integer in its `currency` field's minor units (cents; yen have none, dinars three: `CURRENCIES`) | text, written the currency's way |
-| `currency` | an ISO 4217 code | a select |
+| `money` | an integer in its `currency` field's minor units (cents; yen have none, dinars three: the SDK's `currencyOf`) | the host's money field, `{ minor, currency }`, its currency picked beside the amount |
+| `currency` | an ISO 4217 code the SDK knows (`CURRENCY_CODES`) | none: the money fields carry it |
 | `switch` | a boolean | a switch |
 | `recurrence` | the SDK's `Recurrence`, or null (its `none` label: Once, On completion) | the recurrence field |
 | `date` | `YYYY-MM-DD` or "" | a date |
 | `text` | trimmed text | text |
-| `number` | a whole number, or null | text ("10,000") |
-| `decimal` | exact decimal text, canonical ("6.25", never a float: LifeOR2 §3.3), or null | text ("6,25 %") |
+| `number` | a whole number, or null | the host's number field, with its `unit`, `min` and `max` |
+| `decimal` | exact decimal text, canonical ("6.25", never a float: LifeOR2 §3.3), or null | the host's number field, with its `decimals` |
 | `choice` | one of its `options`' values, or "" | a select |
 | `quantity` | the name of a measured quantity ("Odometer"), or "" | a free-form combobox over `quantities` |
 
-The form's values go through `parseFields` (a role picker's position to a role id, "2,000" to
-200000, a typed repeat rule through `parseRecurrence`, "6,25 %" to "6.25", a hidden field to its
-empty value) and back through `formatFields`.
+The form's values go through `parseFields` (a role picker's position to a role id, `{ minor,
+currency }` to the amount and its currency field, a typed repeat rule through `parseRecurrence`,
+6.25 to "6.25", a hidden field to its empty value) and back through `formatFields`. An agent may
+write an amount or a number as text: `readAmount` and `readNumber` read plain digits with "." as
+the decimal mark ("2000.50", "2000.50 EUR" naming its currency) the same in every region, then the
+person's own way ("2.000,50" with a German region); they refuse negative amounts, currencies the
+SDK doesn't know and more decimals than the currency has, saying how to write one.
 
-**Money in a currency's own way** (`src/currency.ts`, over which `src/amounts.ts` holds World's
-choices). Each listed currency is written by its conventional locale (`CURRENCIES`: USD en-US, EUR
-de-DE, GBP en-GB, HUF hu-HU, CHF de-CH, JPY ja-JP, CAD en-CA, AUD en-AU, …; where the region's
-language is written right to left, its English locale, so AED is en-AE), with the narrow symbol, a
-currency not listed by the Mac's locale (`setMacLocale`, read once from `defaults read -g
-AppleLocale`): `moneyWords` "$2,000", "2.000 €", "CHF 2'000.50", "￥1,200", without cents when there
-are none. An amount field is edited as digits with the currency's decimal mark and no grouping
-("2000,50" in EUR, `moneyText`). `parseMoney` reads typed text as Money does (`readAmount`): spaces
-and apostrophes group anywhere; of `.` and `,`, the currency's decimal mark (once) starts the
-fraction and the other only groups before it ("2.000,50" in EUR); without the decimal mark, the other
-groups when it groups digits ("2.000" is 2,000 in EUR) and a single one that can't is the decimal
-mark ("84.50" in EUR is 84.50); more decimals than the currency has are refused with how it writes
-an amount ("1.234,56"); a currency sign or code on either side is fine; a number (an agent's) is
-read as it is. World refuses negative amounts and currencies it doesn't list, and turns
-`currency.ts`'s `AmountError` into `Invalid`.
-
-**One file in two plugins.** `src/currency.ts` is Money's `src/currency.ts` too, byte for byte: it
-imports nothing, and each plugin wraps it. Change both copies in the same change;
-`test/currency-copy.test.ts` in each repo pins the file's SHA-256 and fails, naming the other copy,
-when they drift. A new term's currency is
-the newest term's with a currency, else the Mac's region's (`regionCurrency`: en-GB GBP, de-AT EUR),
-else US dollars (`DEFAULT_CURRENCY`).
+**Language & region** (`src/format.ts`, capability `preferences`). The person's region decides
+how numbers and dates are written; a currency only gives its symbol and decimals. World keeps the
+preferences from `ctx.preferences` (`setPreferences` at start and in `onPreferences`, which also
+re-answers `subjects` and signals consumers), and screens hand the host typed values
+(`ui.typed-values`, required: the declared money and number fields need it, so World needs
+ToolBelt 0.49.0): amounts (`typed.money`), dates, readings (`typed.quantity`, `fixed` in the unit
+they were recorded in), the Money card's figures. Text World writes itself (term readings and
+briefs, refusals, toasts, records, agents' answers) goes through the SDK's `formatMoney`,
+`formatDate`, `formatNumber` and `formatQuantity` with the same preferences: the language stays
+English, so rent reads "€2,000.00 monthly" with a US region and "2.000,00 € monthly" with a German
+one. Amounts always show their currency's decimals. An occurrence's
+month label ("Rent, Jan 2027") is a fixed English name, since it names a record across regions.
+A new term's currency is the newest term's with a currency, else the preferred currency
+(`ctx.preferences.currency`). A new measurement's unit placeholders follow the measurement system
+(km and kg for metric, mi and kg for UK, mi and lb for US); a reading keeps the unit it was
+recorded in.
 
 The types:
 
@@ -404,14 +402,17 @@ archived things are left out; with it, only they show. The Kind filter counts ea
   with the date and who else was involved (the rest counted, on Events); clicking one shows it
   there (`open-event`). The card's Log an event opens New event over this screen with
   the thing involved; its Save keeps the person with the thing.
-- **Documents** (the table's list `documents`): each link's title, path, its file's Finder icon
-  (`file:<path>`) and Expires, Expired or File missing. Each item offers Open and Show in Finder
+- **Documents** (the table's list `documents`): each link's title, its file's Finder icon
+  (`file:<path>`), when it expires and the file's name ("Expires Mar 1, 2027 · policy.pdf"), and
+  with `ui.cell-suffix` a pill for File missing, Expired or Expires soon (within 30 days). Each item offers Open and Show in Finder
   (`external`: `/usr/bin/open`, with `-R` to reveal; a missing file is refused with where it was;
   a sandboxed profile only says what it would open), Edit (a dialog over the link; a path left as
   shown stays) and Remove. Add document opens the Add document dialog.
 - **Measurements** (list `measurements`): the latest value of up to four quantities as figures
-  (`stats`), then the 20 newest readings, each with Delete. Add measurement opens its dialog,
-  starting today. Changes to both lists are recorded on the thing's row (Measurement, Document).
+  (`stats`), then the 20 newest readings (the quantity, the date below, the reading on the right),
+  each with Delete. Add measurement opens its dialog, starting today with the thing's latest
+  reading's quantity and unit and the value focused; What was measured is a free-form combobox
+  over `quantities`, and one picked brings its last unit. Value is the host's number field. Changes to both lists are recorded on the thing's row (Measurement, Document).
   A row's `stats` aren't shown beside a pane, and no drawer node draws a trend yet.
 
 **Arrangements** (`screen:arrangements`): the table `arrangements`, Arrangement (how it reads),
@@ -442,30 +443,43 @@ counts each kind.
 - New arrangement starts empty, Name first and no kind; choosing a kind shows its roles, and a
   Kind typed as a new name shows a new kind's roles and adds the kind on Save.
 - **The term dialogs** (`term-new` "Add term", `term-edit` "Edit Rent", `term-change` "Change Rent
-  from a date") share two forms. `term-head`: Type (new only, a select over `term-types`; changing
-  it starts its fields again from the type's `initial`), Name and Notes (new and edit), Period on
+  from a date") share three forms. `term-head`: Type (new only, a select over `term-types`; changing
+  it starts its fields again from the type's `initial`), Name (new and edit), Period on
   (edit: the day whose period it corrects, today unless set; changing it loads that period) and
   From (edit: when that period starts; change: from when the new fields hold, which loads the
   fields in effect that day until one is changed). `term-fields`: the type's fields, each shown by
-  the facts `termType` and its `when`, ending with how the segment reads ("Reads: …"). Every switch
+  the facts `termType` and its `when`. `term-notes`: Notes (new and edit), below the fields; the
+  dialog ends with how the segment reads ("Reads: …"). Every switch
   or choice another field depends on is a fact of the dialogs, named by its form id: a switch while
   it's on (`variable`, `autoRenews`), a choice always by a value (`rateType`, `loanTermBy`: the
-  current type's value, another type's first option). An amount's placeholder is an example in the
-  currency's way ("2,000" in USD, "2.000" in EUR); choosing a service interval's reading fills its
+  current type's value, another type's first option). A money field starts in the term's currency
+  (a new term's default), offers every currency with that one first, and its placeholder is an
+  example in the person's number format ("2,000"); picking another currency in it changes the
+  term's. Number fields carry their unit (%, months, days) and bounds. Choosing a service interval's reading fills its
   empty Unit with the quantity's last unit. A kind with fewer roles than the type's required role
   fields says so (`rolesNeeded`). Add term's Save is
   `save-term`; Edit's `save-term-edit` corrects the name, notes and period in one transaction;
   Change's `save-term-change` adds the segment; each records the term's words on the
   arrangement's row (field Terms), and Delete records it gone. The Terms card lists each term with
-  its brief, then each in full with what it says next ("… Next renewal Dec 31, 2027; last day to
-  cancel Nov 1, 2027.").
+  its brief; **In words** (a collapsible card with `ui.collapsible-cards`, closed to start, else the
+  rest of the Terms card) has each in full with what it says next ("… Next renewal Dec 31, 2027;
+  last day to cancel Nov 1, 2027."). **Payments** (Services when all are service intervals, Due
+  dates when mixed) lists the terms' recent and next occurrences oldest first: the term's name, a
+  status pill (`ui.cell-suffix`: Settled or Done, Canceled, Failed, Overdue, Due today, Due
+  tomorrow, Due in N days (warning within a week, info within 30), Upcoming; a past payment
+  without Money is Not confirmed, muted, since nothing can say whether it was paid), when it was
+  due with what's paid below, and the amount on the right ("≈" for an estimate). Its header says
+  how many are overdue or due this week and the next date, toned danger or warning, with one
+  segment per occurrence (`ui.card-segments`).
 
 The form's role fields are six fixed slots (`role1`…`role6`), each shown only while the
 arrangement has that role (facts `role1`…), its label the role's name: a declared tags field's
 keys must be its whole vocabulary, so a field per role can't take a set of its own. A role that
 shares uses `share1`…`share6` instead (fact `sharesN`): a tags field over the `shared-involved`
-vocabulary, whose entries are free-form, so each pill carries its share as its value ("60%"); a
-value is read by `parseShare`, and one without a share keeps the share it had.
+vocabulary, whose entries are free-form, so each pill carries its share as its value ("60%"),
+offering 25%, 33.33%, 50%, 66.67%, 75% and 100% in the person's number format; a value is read by
+`parseShare`, and one without a share keeps the share it had. Edit dates and share's Share is the
+host's number field (0–100, two decimals, "%").
 The term dialogs' role pickers follow the same rule: a select's options must be its declared set,
 so each role field is declared once per number of roles (`debtor2`…`debtor6`, `rateDebtor2`…,
 `noticeBy2`…), its options the positions `1`…`N` labeled by the role names (`{role1}`…), after
@@ -524,7 +538,9 @@ utilities, deposit, notice and renewal; the car insurance's premium; the Maple S
 loan, payment and interest rate, fixed until it went variable on Sep 1, 2023; and the car's service
 every 12 months or 15,000 km, due again from the Car service event 130 days ago),
 `SAMPLE_EVENTS`, `SAMPLE_MEASUREMENTS` (dated back from today) and `SAMPLE_DOCUMENTS`, fictional,
-once. Sample documents with text are written into World's data folder (`Sample documents`); one
+once. `sampleFor(currency, measurement)` fits them to the preferences when seeding: the terms count
+in the preferred currency (as Money's sandbox does, so its sample rent matches), and outside the
+metric system distances are miles (every 10,000 mi, rounded to hundreds) and, for US, weights pounds. Sample documents with text are written into World's data folder (`Sample documents`); one
 without stays missing, to show that state.
 
 ## Services
@@ -790,9 +806,9 @@ showing the old answer until the new one comes. Without `services.changes`, answ
 at the next render.
 
 While `attributions` is available, a thing's, an arrangement's (after Terms) and an event's
-drawers show **Money**: "Spent 1.240 € · earned 0 € this year" (in the currency Money answers, written its own way, `moneyWords`; whole amounts without cents), then the
-latest lines (counterparty, or the ledger account without one; the account and date; the signed
-amount), or "Nothing in Money for it this year." ("… as part of it …" for a context). While World
+drawers show **Money**: Spent this year and Earned this year as figures (`stats`, typed amounts in
+the currency Money answers), then the latest lines (counterparty, or the ledger account without
+one; the account and date; the signed amount on the right, "+" for money in), or "Nothing in Money for it this year." ("… as part of it …" for a context). While World
 isn't allowed yet, the card says ToolBelt's reason; without Money, or on older hosts, there is no
 card. With `ui.list-open` and `navigate.plugins`, clicking a line opens its entry in Money
 (`open-money-line`: `ctx.navigate(screen, { plugin: <the provider>, select })`); otherwise lines
@@ -804,9 +820,11 @@ World coordinates the reminder tasks for everything that comes from an arrangeme
 only says whether a payment is made, and OnTrack keeps the tasks. In an arrangement's drawer the
 **Reminders** card lists each commitment schedule and service interval, its last day to cancel
 (when it has one) and its end (when it's ahead); a thing's drawer lists each document that
-expires. Each says "Off" or how it reminds and what's next: "5 days before each due date · next:
-Rent, Feb 2027 → OnTrack #142" (or "task on Jan 27, 2027" before it's made, "asking OnTrack…"
-while pending). Its Remind me… (`remind`) opens the `reminder` dialog: a switch and Days before,
+expires. Each has an On or Off pill (`ui.cell-suffix`; "Off" as its line without it), its date on
+the right (the last day to cancel, titled Cancel by, the end, the expiry), and how it reminds and what's next: "5 days
+before each due date · next: Rent, Feb 2027 → OnTrack #142" (or "task on Jan 27, 2027" before it's
+made, "asking OnTrack…" while pending; "No reminder" when off). The card's header says how many
+are on. Days before is the host's number field (0–366). Its Remind me… (`remind`) opens the `reminder` dialog: a switch and Days before,
 5 by default before each due date or due point (0: on the day), 14 before the last day to cancel,
 30 before an end or an expiry. Save (`save-reminder`) writes the record; turning off one that was
 never on changes nothing. While OnTrack's `tasks` isn't available the card says why; with an
@@ -880,8 +898,8 @@ step, a role's pills and their dates, Replaces and Part of, how
 arrangements read (with plural verbs), ended, deleting a party; events' checks, order and
 deleting a thing; events that involve arrangements, and deleting one. `test/terms.test.ts`:
 shares (parsing, sums over overlapping periods, a share changed over time, the role flags), money
-in each currency's own way (parsing by its decimal mark and grouping, a single mark of the other
-kind as the decimal mark, refusals that say how, editing text, words), exact rates and whole numbers, moving dates, every type's checks, readings,
+by the person's region (an agent's plain digits, a code naming the currency, a region's own
+format, refusals that say how, words with a US and a Hungarian region), exact rates and whole numbers, moving dates, every type's checks, readings,
 briefs and round trip through the form (the renewal's next date and last day to cancel, rolled on
 and passed; the service interval's next due point by date and reading, due now, and none without
 a last time, found on the subject from World's events and readings), timelines (adding,
@@ -897,11 +915,10 @@ the last day to cancel, events), occurrence ids and Money's keys, `list`'s windo
 unknown and deleted ids, statuses from a fake `obligations` (settled, partly paid with progress,
 expected, voided, unknown), Money absent, not allowed and failing, a rent turning succeeded on
 Money's signal with the occurrence's id signaled, a service interval done by an event recorded
-about it and reopened when it's deleted, the drawer's occurrences opening Money's obligation and
-the event; Remind me for each kind of deadline with its policy and date id, one task per deadline
+about it and reopened when it's deleted, the drawer's occurrences (status pills, the Payments header, In words) opening Money's
+obligation and the event, past payments Not confirmed without Money; Remind me for each kind of deadline with its policy and date id, one task per deadline
 across reruns and restarts, a paid occurrence skipped, turning off, a pending task found in
-OnTrack rather than made again, OnTrack refusing and not answering, and an OnTrack before 1.3. `test/currency-copy.test.ts`: `src/currency.ts`
-is the copy Money keeps (its pinned SHA-256). `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
+OnTrack rather than made again, OnTrack refusing and not answering, and an OnTrack before 1.3. `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
 refusals, callers written before 1.6 (`happening` in `types`, `recordHappening` leaving events out), Make a task and Make a renewal task, a failed and a slow provider, not allowed, absent,
 and an older host; change signals: the ids a thing's, an arrangement's and an event's change
 sends (with those it reaches), none for a measurement or an unchanged edit, no ids for a kind,
@@ -917,7 +934,7 @@ against the host's validators (`host.invalid`); it covers the four screens (Sett
 dialogs and refusals, kind changes and role removals that ask first, Log an event from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
 Archive and its revert, deletes, links between screens, search and filters, the Terms card and its dialogs (Add term, Edit by
 Period on, Change from a date, Delete), share pills and Edit dates' Share, the settings' share and
-owns switches, Add term for every type (fields a choice or a switch shows, either party, a reading's unit, amounts' placeholders), a new type's Edit and Change from a date in euros, a new term's currency by the newest term and the Mac's region, the sandbox sample terms (a lease, a mortgage, a car's service) and shares
+owns switches, Add term for every type (fields a choice or a switch shows, either party, a reading's unit, money and number fields), a new type's Edit and Change from a date in euros (an agent's text, a currency picked in the field), a new term's currency by the newest term and the preferred one with each region's placeholder, the sandbox sample terms (a lease, a mortgage, a car's service) and shares, the sample in miles and dollars or kilometres and euros and a live region change,
 measurements and documents (opening through an injected opener, the sandbox's refusal to open, the
 sample's relative paths), and hosts without `ui.history` or `ui.list-open`. `scripts/verify-package.ts` runs the built
 archive as ToolBelt does, adds a thing through events and checks `world.sqlite` keeps it, then runs
