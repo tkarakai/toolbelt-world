@@ -17,7 +17,7 @@ const kindId = (w: World, name: string) => w.kindNamed(name)!.id;
 const akindId = (w: World, name: string) => w.arrangementKindNamed(name)!.id;
 
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "navigate", "ui.list-open", "ui.cell-suffix", "services"];
+const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "navigate", "ui.list-open", "ui.cell-suffix", "services"];
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
 const H = surface(HAPPENINGS);
@@ -252,7 +252,7 @@ test("an arrangement's tasks are those about it; Make a renewal task is due when
 	expect(tasks.children[0].items[0].title).toBe("#42 Renew the car insurance");
 	// Without a date, there's nothing to renew by.
 	const owned = row(A, "Me owns Blue hatchback");
-	expect(owned.facts).toEqual({ tasks: true, role1: true, role2: true });
+	expect(owned.facts).toEqual({ tasks: true, role1: true, role2: true, shares1: true });
 	expect(card(owned, "Tasks").actions.map((a: any) => a.id)).toEqual(["make-task"]);
 
 	await host!.event(A, "make-renewal-task", { rowId: insurance.id });
@@ -543,4 +543,102 @@ test("with change signals World doesn't ask on a timer; without them, or from an
 	const asked = host.serviceCalls.length;
 	await Bun.sleep(150);
 	expect(host.serviceCalls.length).toBeGreaterThan(asked);
+});
+
+// ── subjects 1.4: arrangements, their shares and terms ──
+
+const premium = (w: World, amount: number) => {
+	const [insurer, insured] = w.roles(w.arrangement(ids.insurance)!);
+	return { debtor: insured.id, creditor: insurer.id, variable: false, amount, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-03-01" };
+};
+
+test("subjects.arrangements answers roles with their flags and dated shares, and terms with roles resolved", async () => {
+	const termId = { premium: 0 };
+	await start();
+	const sam = withWorld((w) => {
+		const sam = w.addThing({ name: "Sam", kind: kindId(w, "Person") }).id;
+		const own = w.arrangementsOf(ids.car).find((a) => w.arrangementKindOf(a).name === "Ownership")!;
+		w.setRole(own.id, w.roles(own)[0].id, [{ thing: ids.me, share: 6000 }, { thing: sam, share: 4000 }]);
+		const t = w.addTerm({ arrangement: ids.insurance, type: "commitment-schedule", name: "Premium", fields: premium(w, 8400) });
+		w.changeTermFrom(t.id, "2027-03-01", premium(w, 9000));
+		termId.premium = t.id;
+		return sam;
+	});
+	const answer = (await host!.call("subjects", "arrangements", { ids: [String(ids.insurance)] })) as any;
+	expect(answer.ok).toBe(true);
+	const [insurance] = answer.data.arrangements;
+	const [insurer, insured] = withWorld((w) => w.roles(w.arrangement(ids.insurance)!).map((r) => String(r.id)));
+	expect(insurance).toMatchObject({ id: String(ids.insurance), name: "Car insurance", label: "Car insurance", kindLabel: "Insurance", renews: "2027-03-01", ended: false, screen: ARRANGEMENTS });
+	expect(insurance.roles.map((r: any) => [r.name, r.participation, r.shares, r.owns, r.things])).toEqual([
+		["Insurer", "participant", false, false, [String(ids.insurer)]],
+		["Insured", "subject", false, false, [String(ids.car)]],
+		["Policyholder", "participant", false, false, []],
+	]);
+	expect(insurance.terms).toEqual([
+		{
+			id: String(termId.premium),
+			type: "commitment-schedule",
+			typeLabel: "Commitment schedule",
+			name: "Premium",
+			notes: "",
+			reads: "Insured pays Insurer €84 monthly from Mar 1, 2026; €90 from Mar 1, 2027",
+			timeline: [
+				{ from: "", until: "2027-03-01", fields: { debtor: { role: insured, roleLabel: "Insured", things: [String(ids.car)] }, creditor: { role: insurer, roleLabel: "Insurer", things: [String(ids.insurer)] }, variable: false, amount: 8400, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-03-01" } },
+				{ from: "2027-03-01", until: "", fields: expect.objectContaining({ amount: 9000 }) },
+			],
+		},
+	]);
+	// Every arrangement, ended too, in the screen's order of kinds, when no ids are given.
+	const all = ((await host!.call("subjects", "arrangements", {})) as any).data.arrangements;
+	expect(all.map((a: any) => [a.kindLabel, a.ended])).toEqual([
+		["Ownership", false],
+		["Insurance", false],
+		["Lease", true],
+	]);
+	const owner = all[0].roles[0];
+	expect(owner).toMatchObject({ name: "Owner", shares: true, owns: true, things: [String(ids.me), String(sam)] });
+	// Sam joined when the share was set: from that day.
+	expect(owner.assignments.map((s: any) => [s.thingLabel, s.from, s.to, s.share])).toEqual([
+		["Me", "", "", 6000],
+		["Sam", expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), "", 4000],
+	]);
+	expect(all[0].roles[1].assignments[0].share).toBeNull();
+	// Only some types of term: only arrangements with one.
+	const priced = ((await host!.call("subjects", "arrangements", { termTypes: ["commitment-schedule"] })) as any).data.arrangements;
+	expect(priced.map((a: any) => a.id)).toEqual([String(ids.insurance)]);
+	expect(((await host!.call("subjects", "arrangements", { termTypes: ["salary"] })) as any).data.arrangements).toEqual([]);
+	// Unknown ids are left out; malformed params are refused.
+	expect(((await host!.call("subjects", "arrangements", { ids: [String(ids.car), "99999"] })) as any).data.arrangements).toEqual([]);
+	for (const params of [{ ids: [7] }, { termTypes: "commitment-schedule" }, { termTypes: [1] }]) {
+		const bad = (await host!.call("subjects", "arrangements", params)) as any;
+		expect(bad.ok).toBe(false);
+		expect(bad.error.code).toBe("invalid");
+	}
+	// get still answers as it did.
+	const got = ((await host!.call("subjects", "get", { ids: [String(ids.insurance)] })) as any).data.subjects[0];
+	expect(got.terms).toBeUndefined();
+	expect(got.roles).toBeUndefined();
+});
+
+test("a term added, changed or deleted, or a share changed, tells subjects' consumers the arrangement's id", async () => {
+	await start({}, SIGNALS);
+	const lease = String(ids.insurance);
+	await host!.event(A, "add-term", { rowId: lease });
+	await host!.event(A, "field", { form: "term-head", field: "name", value: "Premium" });
+	await host!.event(A, "field", { form: "term-fields", field: "amount", value: "84" });
+	expect((await host!.event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	expect(notified()).toEqual([{ service: "subjects", ids: [lease] }]);
+	const term = String(withWorld((w) => w.termsOf(ids.insurance)[0].id));
+	await host!.event(A, "change-term", { rowId: lease, item: term });
+	await host!.event(A, "field", { form: "term-head", field: "from", value: "2027-03-01" });
+	await host!.event(A, "field", { form: "term-fields", field: "amount", value: "90" });
+	expect((await host!.event(A, "save-term-change", { dialog: "term-change" })).error).toBeUndefined();
+	expect(notified()[1]).toEqual({ service: "subjects", ids: [lease] });
+	await host!.event(A, "delete-term", { rowId: lease, item: term });
+	expect(notified()[2]).toEqual({ service: "subjects", ids: [lease] });
+	// A share: the ownership's id.
+	const own = withWorld((w) => w.arrangementsOf(ids.car).find((a) => w.arrangementKindOf(a).name === "Ownership")!.id);
+	await host!.event(A, "field", { form: "arrangement", field: "share1", value: [{ key: String(ids.me), value: "100" }], rowId: String(own) });
+	expect(notified()[3]).toEqual({ service: "subjects", ids: [String(own)] });
+	expect(notified()).toHaveLength(4);
 });

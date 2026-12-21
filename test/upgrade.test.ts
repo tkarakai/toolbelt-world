@@ -19,12 +19,12 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const open = () => new World(new Store(file), () => Date.parse("2026-12-19T12:00:00"));
 
-test("schema 1 can't be read until it's upgraded; then it is schema 2", () => {
-	expect(() => new Store(file)).toThrow("world.sqlite has data schema 1; this version reads 2");
+test("schema 1 can't be read until it's upgraded; then it is schema 3", () => {
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 1; this version reads 3");
 	expect(upgrade(file)).toBe(1);
 	expect(upgrade(file)).toBe(SCHEMA);
 	const w = open();
-	expect(w.store.meta("schema")).toBe("2");
+	expect(w.store.meta("schema")).toBe("3");
 	w.store.close();
 });
 
@@ -104,5 +104,92 @@ test("a failed upgrade leaves the database as it was", () => {
 	expect(() => new Store(file)).toThrow("data schema 1");
 	const db = new Database(file);
 	expect((db.query("select count(*) as n from record where type = 'kind'").get() as { n: number }).n).toBe(0);
+	db.close();
+});
+
+// ── schema 2 → 3: World 0.4.0's data (test/fixtures/world-0.4.0.sqlite, made by World 0.4.0's own code) ──
+
+const from040 = () => {
+	copyFileSync(join(import.meta.dir, "fixtures", "world-0.4.0.sqlite"), file);
+};
+
+test("schema 2 can't be read until it's upgraded; then it is schema 3", () => {
+	from040();
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 2; this version reads 3");
+	expect(upgrade(file, Date.parse("2026-12-21T08:00:00"))).toBe(2);
+	expect(upgrade(file)).toBe(SCHEMA);
+	const w = open();
+	expect(w.store.meta("schema")).toBe("3");
+	w.store.close();
+});
+
+test("every role says whether it shares and owns; Ownership's Owner does, from the upgrade on", () => {
+	from040();
+	const at = Date.parse("2026-12-21T08:00:00");
+	upgrade(file, at);
+	const w = open();
+	try {
+		const ownership = w.arrangementKindNamed("Ownership")!;
+		expect(ownership.roles.map((r) => [r.name, r.shares, r.owns])).toEqual([
+			["Owner", true, true],
+			["Owned", false, false],
+		]);
+		// Its first revision is as it was, in the new shape; the second, recorded at the upgrade, turns them on.
+		const revs = w.store.revisions<any>(ownership.id);
+		expect(revs.map((r) => [r.recordedAt === at, r.validFrom, r.state.roles.map((x: any) => [x.shares, x.owns])])).toEqual([
+			[false, null, [[false, false], [false, false]]],
+			[true, null, [[true, true], [false, false]]],
+		]);
+		// Every other kind's roles, in every revision, are off.
+		for (const k of w.arrangementKinds().filter((x) => x.id !== ownership.id)) {
+			for (const r of w.store.revisions<any>(k.id)) expect(r.state.roles.every((x: any) => x.shares === false && x.owns === false)).toBe(true);
+			expect(w.store.revisions(k.id)).toHaveLength(1);
+		}
+		expect(w.arrangementKindNamed("Fostering")!.roles.map((r) => r.name)).toEqual(["Party", "Subject"]);
+		// Arrangements are as they were: who is in each role and since when, with no shares recorded.
+		const own = w.arrangements().find((a) => w.title(a) === "Alex and Sam own Elm Street house")!;
+		expect(own.assignments.map((s) => [w.thing(s.thing)!.name, s.from, "share" in s])).toEqual([
+			["Alex", "", false],
+			["Elm Street house", "", false],
+			["Sam", "2026-12-12", false],
+		]);
+		expect(w.arrangements().map((a) => w.title(a))).toEqual(["Alex and Sam own Elm Street house", "Alex owns Red wagon", "Elm Street lease", "Car insurance", "Alex fosters Red wagon"]);
+		expect(w.terms()).toEqual([]);
+		// Shares can be recorded now.
+		const owner = w.roles(own)[0].id;
+		w.setRole(own.id, owner, [{ thing: w.selfId(), share: 5000 }, { thing: w.things().find((t) => t.name === "Sam")!.id, share: 5000 }]);
+		expect(w.arrangement(own.id)!.assignments.filter((s) => s.role === owner).map((s) => s.share)).toEqual([5000, 5000]);
+	} finally {
+		w.store.close();
+	}
+});
+
+test("a kind no longer named Ownership isn't given shares", () => {
+	from040();
+	const db = new Database(file);
+	db.run("update revision set state = json_set(state, '$.name', 'Owning') where record = (select id from record where type = 'arrangement-kind' order by id limit 1)");
+	db.close();
+	upgrade(file);
+	const w = open();
+	try {
+		expect(w.arrangementKindNamed("Owning")!.roles.every((r) => !r.shares && !r.owns)).toBe(true);
+		expect(w.store.revisions(w.arrangementKindNamed("Owning")!.id)).toHaveLength(1);
+	} finally {
+		w.store.close();
+	}
+});
+
+test("a failed upgrade from schema 2 leaves the database as it was", () => {
+	from040();
+	const db0 = new Database(file);
+	db0.run("insert into record(type, created) values ('arrangement-kind', 1)");
+	const id = (db0.query("select max(id) as id from record").get() as { id: number }).id;
+	db0.run("insert into revision(record, rev, state, valid_from, recorded_at) values (?, 1, 'not json', null, 1)", [id]);
+	db0.close();
+	expect(() => upgrade(file)).toThrow();
+	expect(() => new Store(file)).toThrow("data schema 2");
+	const db = new Database(file);
+	const states = db.query<{ state: string }, []>("select v.state from revision v join record r on r.id = v.record where r.type = 'arrangement-kind' and v.state != 'not json'").all();
+	expect(states.every((s) => !s.state.includes('"shares"'))).toBe(true);
 	db.close();
 });

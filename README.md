@@ -39,6 +39,15 @@ there, and an arrangement's people and things take you back.
   and renaming, adding, reordering or removing one changes them all (removing one that has people in
   it asks first, naming them). Changing an arrangement's kind moves each person or thing to the
   role of the same name; anyone the new kind has no place for is named first, and you choose.
+- **Shares.** A role can hold shares ("Me 60%, Sam 40%"), and can mean owning what the arrangement
+  is about: both are switches on the role in the kind's dialog, on for Ownership's Owner. The
+  drawer's pills show each share; click one's value to change it. A change keeps the old share in
+  Dates & history (Me 100% until 2022, then 50%). Shares in a role add up to at most 100% at any
+  time; the rest can stay unsaid.
+- **Terms** are what an arrangement says in numbers and dates. A commitment schedule says who pays
+  whom, how much and how often: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1; €2,100 from
+  Mar 1, 2027". Add term in the drawer's Terms card; **Change from a date** records a change in the
+  world (the rent goes up), keeping what held before, and **Edit** corrects a mistake.
 
 **Happenings** are what happened and when: an oil change, a vaccination, a purchase, a claim, with
 the people, things and arrangements it involved (pick the kind first, then which ones) and notes
@@ -78,6 +87,14 @@ ToolBelt:
 ```ts
 const { subjects } = await ctx.services.call("subjects", "list", { query: "car", types: ["thing", "arrangement"] });
 await ctx.services.call("subjects", "recordHappening", { title: "Oil change", subjects: [subjects[0].id] });
+```
+
+Since API 1.4, `arrangements` answers arrangements in detail: each role's people and things with
+their dates and shares (basis points), whether a role holds shares or owns the subject, and each
+term's timeline, its roles resolved to the things in them:
+
+```ts
+const { arrangements } = await ctx.services.call("subjects", "arrangements", { termTypes: ["commitment-schedule"] });
 ```
 
 Each subject says which World screen shows it (`screen`, API 1.2): with `navigate.plugins`,

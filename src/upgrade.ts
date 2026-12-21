@@ -3,10 +3,14 @@
 // of arrangement become records the person edits (the defaults, plus "Other" when something was
 // one); a thing's `kind` and an arrangement's `kind` hold their ids, and an arrangement's two
 // parties (`a`, `b`) go into its kind's roles (named by id), one thing in each; a
-// happening's `things` become its `involved`, which can also name arrangements. Every
-// revision is rewritten into the new shape: what was true and when stays as it was.
+// happening's `things` become its `involved`, which can also name arrangements. Schema 2 (World
+// 0.2.0–0.4.0) → 3: every role of a kind of arrangement says whether its assignments carry shares
+// and whether it owns the subject (both off); then the kind of arrangement named Ownership, as
+// World seeded it, gets a revision turning both on for its Owner role, as a new World has them.
+// Terms are a new type of record: there are none to upgrade. Every revision is rewritten into the
+// new shape: what was true and when stays as it was.
 import { Database } from "bun:sqlite";
-import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, DEFAULT_ARRANGEMENT_KINDS, DEFAULT_KINDS, KIND, localDate, THING, type ArrangementKindState, type ArrangementState, type KindState, type RoleTemplate } from "./model";
+import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, DEFAULT_ARRANGEMENT_KINDS, DEFAULT_KINDS, KIND, localDate, THING, type ArrangementState, type KindState, type RoleTemplate } from "./model";
 import { SCHEMA, stable } from "./store";
 
 /** Schema 1's kinds, by value: the default they became. */
@@ -27,6 +31,8 @@ const OLD_TYPES: Record<string, { kind: string; a: string; b: string }> = {
 };
 
 type Revision = { record: number; rev: number; state: string; created: number };
+/** A schema 2 role: no shares yet. */
+type Role2 = Omit<RoleTemplate, "shares" | "owns">;
 
 /** Upgrades the database at `file`; returns the schema it had. */
 export function upgrade(file: string, now = Date.now()): number {
@@ -34,8 +40,11 @@ export function upgrade(file: string, now = Date.now()): number {
 	try {
 		const schema = Number(db.query<{ value: string }, []>("select value from meta where key = 'schema'").get()?.value ?? SCHEMA);
 		if (schema === SCHEMA) return schema;
-		if (schema !== 1) throw new Error(`world.sqlite has data schema ${schema}; this version upgrades 1 to ${SCHEMA}`);
-		db.transaction(() => upgrade1to2(db, now))();
+		if (schema !== 1 && schema !== 2) throw new Error(`world.sqlite has data schema ${schema}; this version upgrades 1 and 2 to ${SCHEMA}`);
+		db.transaction(() => {
+			if (schema === 1) upgrade1to2(db, now);
+			upgrade2to3(db, now);
+		})();
 		return schema;
 	} finally {
 		db.close();
@@ -73,7 +82,7 @@ function upgrade1to2(db: Database, now: number) {
 		...DEFAULT_ARRANGEMENT_KINDS,
 		...(usedTypes.has("other") ? [{ name: "Other", verb: "", color: "stone" as const, icon: "link", roles: [{ name: "First party", participation: "participant" as const }, { name: "Second party", participation: "participant" as const }] }] : []),
 	];
-	const rolesOf = new Map<string, RoleTemplate[]>(typeRows.map((k) => [k.name, k.roles.map((r, j) => ({ id: j + 1, name: r.name, participation: r.participation, kinds: ("kinds" in r ? (r.kinds ?? []) : []).map((n) => kinds.get(n)!) }))]));
+	const rolesOf = new Map<string, Role2[]>(typeRows.map((k) => [k.name, k.roles.map((r, j) => ({ id: j + 1, name: r.name, participation: r.participation, kinds: ("kinds" in r ? (r.kinds ?? []) : []).map((n) => kinds.get(n)!) }))]));
 	const kindOfThing = new Map<number, number>();
 	for (const r of revisions(THING)) kindOfThing.set(r.record, JSON.parse(r.state).kind);
 	const planned = arrangements.map((r) => {
@@ -91,7 +100,7 @@ function upgrade1to2(db: Database, now: number) {
 	});
 	const kindIds = new Map<string, number>();
 	typeRows.forEach((k, i) => {
-		const state: ArrangementKindState = { name: k.name, verb: k.verb, color: k.color, icon: k.icon, order: i + 1, roles: rolesOf.get(k.name)! };
+		const state = { name: k.name, verb: k.verb, color: k.color, icon: k.icon, order: i + 1, roles: rolesOf.get(k.name)! };
 		kindIds.set(k.name, add(ARRANGEMENT_KIND, state));
 	});
 	for (const { r, rest, name, parties } of planned) {
@@ -106,5 +115,28 @@ function upgrade1to2(db: Database, now: number) {
 		rewrite(r, { ...rest, involved: things ?? [] });
 	}
 	db.run("insert into meta(key, value) values ('seeded', '1') on conflict(key) do update set value = excluded.value");
+	db.run("update meta set value = '2' where key = 'schema'");
+}
+
+function upgrade2to3(db: Database, now: number) {
+	const revisions = db
+		.query<{ record: number; rev: number; state: string }, []>("select v.record, v.rev, v.state from revision v join record r on r.id = v.record where r.type = 'arrangement-kind' order by v.record, v.rev")
+		.all();
+	// Every revision of every kind of arrangement: its roles say whether they share and own (off).
+	const latest = new Map<number, { rev: number; state: { name: string; roles: RoleTemplate[] } }>();
+	for (const r of revisions) {
+		const s = JSON.parse(r.state);
+		const state = { ...s, roles: (s.roles as Role2[]).map((x) => ({ ...x, shares: false, owns: false })) };
+		db.run("update revision set state = ? where record = ? and rev = ?", [stable(state), r.record, r.rev]);
+		latest.set(r.record, { rev: r.rev, state });
+	}
+	// Ownership's Owner shares and owns, as World seeds them: a new revision, recorded now.
+	for (const [record, { rev, state }] of latest) {
+		if (state.name.toLowerCase() !== "ownership") continue;
+		const owner = state.roles.find((x) => x.name.toLowerCase() === "owner" && x.participation === "participant");
+		if (!owner) continue;
+		const roles = state.roles.map((x) => (x === owner ? { ...x, shares: true, owns: true } : x));
+		db.run("insert into revision(record, rev, state, valid_from, recorded_at) values (?, ?, ?, null, ?)", [record, rev + 1, stable({ ...state, roles }), now]);
+	}
 	db.run("update meta set value = ? where key = 'schema'", [String(SCHEMA)]);
 }

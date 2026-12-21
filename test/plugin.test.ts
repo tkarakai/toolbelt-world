@@ -17,7 +17,7 @@ const kindId = (w: World, name: string) => w.kindNamed(name)!.id;
 const akindId = (w: World, name: string) => w.arrangementKindNamed(name)!.id;
 
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.options-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "ui.cell-suffix"];
+const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.options-field", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "ui.cell-suffix"];
 const AGENT = "agent-1";
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
@@ -302,19 +302,22 @@ test("New arrangement starts empty, its name first; its kind brings its roles; S
 	]);
 	expect((await event(A, "save-arrangement", { dialog: "arrangement-new" })).error).toContain("Choose its kind.");
 	await event(A, "field", { form: "arrangement-draft", field: "kind", value: "Ownership" });
-	expect(fields().filter((f: any) => f.id.startsWith("role")).map((f: any) => [f.label, f.value])).toEqual([
-		["Owner", []],
-		["Owned", []],
+	// Owner carries shares: its pills are the share slot's.
+	expect(fields().filter((f: any) => /^(role|share)\d$/.test(f.id)).map((f: any) => [f.id, f.label, f.value])).toEqual([
+		["share1", "Owner", []],
+		["role2", "Owned", []],
 	]);
 	const refused = await event(A, "save-arrangement", { dialog: "arrangement-new" });
 	expect(refused.error).toContain("Choose who or what is in it: its Owner or Owned.");
-	await event(A, "field", { form: "arrangement-draft", field: "role1", value: [{ key: me }, { key: sam }] });
+	await event(A, "field", { form: "arrangement-draft", field: "share1", value: [{ key: me, value: "60%" }, { key: sam }] });
 	await event(A, "field", { form: "arrangement-draft", field: "role2", value: [{ key: pepper }] });
 	await event(A, "field", { form: "arrangement-draft", field: "starts", value: "2024-06-01" });
 	const result = await event(A, "save-arrangement", { dialog: "arrangement-new" });
 	expect(result.error).toBeUndefined();
 	expect(titles(A)).toEqual(["Me and Sam own Pepper"]);
 	expect(row(A, "Me and Sam own Pepper").pane[0].fields.find((f: any) => f.id === "starts").value).toBe("2024-06-01");
+	// Me's share is kept; Sam's isn't known.
+	expect(row(A, "Me and Sam own Pepper").pane[0].fields.find((f: any) => f.id === "share1").value).toEqual([{ key: me, value: "60%" }, { key: sam }]);
 	expect(tree(A).dialog).toBeUndefined();
 });
 
@@ -583,13 +586,16 @@ test("Edit opens a kind of arrangement with its roles: renamed, added, moved and
 		{ key: "r3", text: "Policyholder", color: "blue", count: 0 },
 	]);
 	expect(roles().fields.slice(1).map((f: any) => [f.id, f.label, f.value])).toEqual([
-		["place1", "Insurer", "participant"],
-		["takes1", "Insurer takes", [{ key: String(withWorld((w) => kindId(w, "Organization"))) }]],
-		["place2", "Insured", "subject"],
-		["takes2", "Insured takes", []],
-		["place3", "Policyholder", "participant"],
-		["takes3", "Policyholder takes", expect.any(Array)],
-	]);
+			["place1", "Insurer", "participant"],
+			["takes1", "Insurer takes", [{ key: String(withWorld((w) => kindId(w, "Organization"))) }]],
+			["shares1", "Insurer holds shares", false],
+			["place2", "Insured", "subject"],
+			["takes2", "Insured takes", []],
+			["shares2", "Insured holds shares", false],
+			["place3", "Policyholder", "participant"],
+			["takes3", "Policyholder takes", expect.any(Array)],
+			["shares3", "Policyholder holds shares", false],
+		]);
 	// Rename Insured, add Beneficiary (a person) and move it second.
 	await event(AK, "field", { form: "arrangement-kind-roles", field: "roles", value: [{ key: "r1", text: "Insurer" }, { text: "Beneficiary" }, { key: "r2", text: "Covered" }, { key: "r3", text: "Policyholder" }] });
 	expect(roles().fields[0].value.map((o: any) => o.text)).toEqual(["Insurer", "Beneficiary", "Covered", "Policyholder"]);
@@ -1036,4 +1042,219 @@ test("events that aren't World's, or write nothing, are not handled", async () =
 	expect((await event(T, "save", { dialog: "thing-new" })).handled).toBe(false);
 	expect((await event(A, "save-arrangement", { dialog: "arrangement-new" })).handled).toBe(false);
 	expect((await event(T, "field", { form: "thing-draft", field: "name", value: "x" })).handled).toBe(false);
+});
+
+// ── Terms and shares ──
+
+/** A lease of a home: Me the landlord, two tenants. */
+function leased(w: World) {
+	const robin = w.addThing({ name: "Robin", kind: kindId(w, "Person") }).id;
+	const jo = w.addThing({ name: "Jo", kind: kindId(w, "Person") }).id;
+	const flat = w.addThing({ name: "Oak flat", kind: kindId(w, "Home") }).id;
+	w.addArrangement({ kind: akindId(w, "Lease"), parties: [[w.selfId()], [robin, jo], [flat]], name: "Oak lease", starts: "2027-01-01" });
+}
+/** The dialog's forms' fields, by id: [label, value]. */
+const dialogFields = (s: string = A) =>
+	Object.fromEntries(tree(s).dialog.children.filter((n: any) => n.type === "form").flatMap((f: any) => f.fields.map((x: any) => [x.id, [x.label, x.value]])));
+const termItems = () => nodeIn(row(A, "Oak lease").pane, "card", "Terms").children[0].items;
+/** The Terms card's readings, in full, below its list. */
+const termTexts = (title = "Oak lease") => nodeIn(row(A, title).pane, "card", "Terms").children.slice(1).map((n: any) => n.text);
+
+test("Add term: a commitment schedule's fields name the arrangement's roles; Save adds it, reading in words", async () => {
+	await start(leased);
+	const lease = row(A, "Oak lease");
+	const terms = nodeIn(lease.pane, "card", "Terms");
+	expect(terms.actions.map((a: any) => a.id)).toEqual(["add-term"]);
+	expect(terms.children[0]).toMatchObject({ type: "text", tone: "muted" });
+	await event(A, "add-term", { rowId: lease.id });
+	const dialog = tree(A).dialog;
+	expect(dialog.id).toBe("term-new");
+	expect(dialog.facts).toEqual({ mode: "new", termType: "commitment-schedule", roles: "3" });
+	// Tenant pays Landlord, monthly, from the arrangement's start, in the default currency.
+	expect(dialogFields()).toEqual({
+		type: ["Type", "commitment-schedule"],
+		name: ["Name", ""],
+		notes: ["Notes", ""],
+		debtor3: ["Pays", "2"],
+		creditor3: ["Receives", "1"],
+		variable: ["Variable amount", false],
+		amount: ["Amount", ""],
+		currency: ["Currency", "EUR"],
+		recurrence: ["Repeats", { freq: "monthly", interval: 1 }],
+		due: ["First due", "2027-01-01"],
+	});
+	const pays = dialog.children.find((n: any) => n.type === "form" && n.fields.some((f: any) => f.id === "debtor3")).fields[0];
+	expect(pays.options).toEqual([
+		{ value: "1", label: "Landlord" },
+		{ value: "2", label: "Tenant" },
+		{ value: "3", label: "Leased" },
+	]);
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toContain("Give the amount, or mark it variable.");
+	await event(A, "field", { form: "term-head", field: "name", value: "Rent" });
+	await event(A, "field", { form: "term-fields", field: "amount", value: "2,000" });
+	// How it reads shows as it's filled in.
+	expect(tree(A).dialog.children.at(-1)).toMatchObject({ type: "text", text: "Reads: Tenants pay Landlord €2,000 monthly from Jan 1, 2027." });
+	const saved = await event(A, "save-term", { dialog: "term-new" });
+	expect(saved.error).toBeUndefined();
+	expect(saved.records).toEqual([{ row: lease.id, field: "Terms", to: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2027" }]);
+	expect(tree(A).dialog).toBeUndefined();
+	expect(termItems().map((i: any) => [i.title, i.subtitle, i.actions.map((a: any) => a.id)])).toEqual([["Rent", "€2,000 monthly", ["edit-term", "change-term", "delete-term"]]]);
+	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2027"]);
+	// A variable one hides Amount and shows Estimate.
+	await event(A, "add-term", { rowId: lease.id });
+	await event(A, "field", { form: "term-fields", field: "variable", value: true });
+	expect(tree(A).dialog.facts.variable).toBe(true);
+	expect(Object.keys(dialogFields())).toEqual(["type", "name", "notes", "debtor3", "creditor3", "variable", "estimate", "currency", "recurrence", "due"]);
+	await event(A, "field", { form: "term-fields", field: "recurrence", value: null });
+	await event(A, "field", { form: "term-head", field: "name", value: "Repairs" });
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	expect(termItems().map((i: any) => i.subtitle)).toEqual(["€2,000 monthly", "Variable, once"]);
+	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2027", "Repairs: Tenants pay Landlord a variable amount once on Jan 1, 2027"]);
+});
+
+test("a term's Edit corrects the period in effect on a day; Change from a date adds one; Delete removes it", async () => {
+	await start((w) => {
+		leased(w);
+		const a = w.arrangements()[0];
+		const [landlord, tenant] = w.roles(a);
+		const fields = (amount: number) => ({ debtor: tenant.id, creditor: landlord.id, variable: false, amount, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-01-01" });
+		const t = w.addTerm({ arrangement: a.id, type: "commitment-schedule", name: "Rent", fields: fields(200_000) });
+		w.changeTermFrom(t.id, "2027-03-01", fields(210_000));
+	});
+	const lease = row(A, "Oak lease");
+	const item = termItems()[0];
+	// The list says what holds today; the reading below, the whole timeline.
+	expect(item.subtitle).toBe("€2,000 monthly");
+	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,100 from Mar 1, 2027"]);
+	// Edit opens on the period in effect today (Dec 19, 2026): the first.
+	await event(A, "edit-term", { rowId: lease.id, item: item.id });
+	expect(tree(A).dialog).toMatchObject({ id: "term-edit", title: "Edit Rent", facts: { mode: "edit" } });
+	expect(dialogFields()).toMatchObject({ name: ["Name", "Rent"], at: ["Period on", ""], from: ["From", ""], amount: ["Amount", "2000"] });
+	expect(tree(A).dialog.children[0].text).toContain("Correcting the period from its start until Mar 1, 2027 (1 of 2)");
+	// Another day picks the other period.
+	await event(A, "field", { form: "term-head", field: "at", value: "2027-06-01" });
+	expect(dialogFields()).toMatchObject({ from: ["From", "2027-03-01"], amount: ["Amount", "2100"] });
+	await event(A, "field", { form: "term-fields", field: "amount", value: "2,150" });
+	expect(tree(A).dialog.children.at(-1).text).toBe("Reads: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,150 from Mar 1, 2027.");
+	const edited = await event(A, "save-term-edit", { dialog: "term-edit" });
+	expect(edited.error).toBeUndefined();
+	expect(edited.records).toEqual([{ row: lease.id, field: "Terms", from: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,100 from Mar 1, 2027", to: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,150 from Mar 1, 2027" }]);
+	// Change from a date: the fields in effect that day, until one is changed.
+	await event(A, "change-term", { rowId: lease.id, item: item.id });
+	expect(tree(A).dialog).toMatchObject({ id: "term-change", title: "Change Rent from a date", facts: { mode: "change" } });
+	expect(Object.keys(dialogFields())).toEqual(["from", "debtor3", "creditor3", "variable", "amount", "currency", "recurrence", "due"]);
+	expect((await event(A, "save-term-change", { dialog: "term-change" })).error).toContain("Say from when it changes.");
+	await event(A, "field", { form: "term-head", field: "from", value: "2028-03-01" });
+	expect(dialogFields().amount).toEqual(["Amount", "2150"]);
+	await event(A, "field", { form: "term-fields", field: "amount", value: "2200" });
+	expect(tree(A).dialog.children.at(-1).text).toBe("Reads: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,150 from Mar 1, 2027; €2,200 from Mar 1, 2028.");
+	expect((await event(A, "save-term-change", { dialog: "term-change" })).error).toBeUndefined();
+	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,150 from Mar 1, 2027; €2,200 from Mar 1, 2028"]);
+	// An agent's dialog is its own.
+	await host!.open(A, AGENT);
+	await agentEvent(A, "add-term", { rowId: lease.id });
+	expect(tree(A, AGENT).dialog.id).toBe("term-new");
+	expect(tree(A).dialog).toBeUndefined();
+	const deleted = await event(A, "delete-term", { rowId: lease.id, item: item.id });
+	expect(deleted.records).toEqual([{ row: lease.id, field: "Terms", from: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,150 from Mar 1, 2027; €2,200 from Mar 1, 2028", to: "—" }]);
+	expect(nodeIn(row(A, "Oak lease").pane, "card", "Terms").children[0].type).toBe("text");
+	expect((await event(A, "edit-term", { rowId: lease.id, item: item.id })).error).toContain("That term is no longer here.");
+});
+
+test("a role that carries shares shows each one's share on its pills; changing one keeps the old share in Dates & history", async () => {
+	await start((w) => {
+		const sam = w.addThing({ name: "Sam", kind: kindId(w, "Person") }).id;
+		const house = w.addThing({ name: "Oak house", kind: kindId(w, "Home") }).id;
+		w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[{ thing: w.selfId(), share: 5000 }, sam], [house]] });
+	});
+	const own = () => row(A, "Me and Sam own Oak house");
+	expect(own().facts).toMatchObject({ role1: true, role2: true, shares1: true });
+	const form = () => nodeIn(own().pane, "form");
+	const me = String(withWorld((w) => w.selfId()));
+	const sam = String(withWorld((w) => w.things().find((t) => t.name === "Sam")!.id));
+	expect(form().fields.filter((f: any) => /^(role|share)\d$/.test(f.id)).map((f: any) => [f.id, f.label, f.value])).toEqual([
+		["share1", "Owner", [{ key: me, value: "50%" }, { key: sam }]],
+		["role2", "Owned", [{ key: String(withWorld((w) => w.things().find((t) => t.name === "Oak house")!.id)) }]],
+	]);
+	expect(form().fields.find((f: any) => f.id === "share1").keys[0]).toMatchObject({ freeform: true });
+	// Too much is refused.
+	expect((await event(A, "field", { form: "arrangement", field: "share1", value: [{ key: me, value: "60%" }, { key: sam, value: "50" }], rowId: own().id })).error).toContain("add up to 110%");
+	expect((await event(A, "field", { form: "arrangement", field: "share1", value: [{ key: me, value: "lots" }], rowId: own().id })).error).toContain("A share is a percentage");
+	// The arrangement is new today: a change is a correction, made in place.
+	clock += 3 * 86_400_000;
+	expect((await event(A, "field", { form: "arrangement", field: "share1", value: [{ key: me, value: "60%" }, { key: sam, value: "40" }], rowId: own().id })).error).toBeUndefined();
+	const dates = nodeIn(own().pane, "card", "Dates & history").children[0].items;
+	expect(dates.map((i: any) => [i.title, i.subtitle, i.meta ?? ""])).toEqual([
+		["Sam", "Owner · 40%", ""],
+		["Me", "Owner · 60%", "Since Dec 22, 2026"],
+		["Oak house", "Owned", ""],
+		["Me", "Owner · 50%", "Until Dec 21, 2026"],
+	]);
+	// Edit dates and share corrects one.
+	const samItem = dates.find((i: any) => i.title === "Sam");
+	await event(A, "edit-assignment", { rowId: own().id, item: samItem.id });
+	expect(tree(A).dialog).toMatchObject({ id: "assignment-edit", title: "Edit dates and share", facts: { shares: true } });
+	expect(dialogFields()).toEqual({ from: ["From", ""], to: ["Until", ""], share: ["Share", "40%"] });
+	await event(A, "field", { form: "assignment-draft", field: "share", value: "35" });
+	const saved = await event(A, "save-assignment", { dialog: "assignment-edit" });
+	expect(saved.records).toEqual([{ row: own().id, field: "Sam", to: "start – still, 35%" }]);
+	// A thing's drawer says its share too.
+	expect(nodeIn(row(T, "Sam").pane, "card", "Arrangements").children[0].items[0].subtitle).toBe("Owner 35%");
+	// A role without shares has no share field in Edit dates.
+	const house = dates.find((i: any) => i.title === "Oak house");
+	await event(A, "edit-assignment", { rowId: own().id, item: house.id });
+	expect(tree(A).dialog).toMatchObject({ title: "Edit dates", facts: {} });
+	expect(Object.keys(dialogFields())).toEqual(["from", "to"]);
+});
+
+test("Settings: a role holds shares and owns the subject, each a switch of its own", async () => {
+	await start((w) => void w.addArrangement({ kind: akindId(w, "Lease"), parties: [[w.selfId()], [w.addThing({ name: "Robin", kind: kindId(w, "Person") }).id]] }));
+	await host!.open(S);
+	const lease = row(AK, "Lease");
+	expect(lease.cells.roles.tags.map((t: any) => t.tooltip)).toEqual(["Participant · takes any kind", "Participant · takes any kind", "Subject, what it's about · takes any kind"]);
+	expect(row(AK, "Ownership").cells.roles.tags[0].tooltip).toBe("Participant · takes any kind · holds shares, owning the subject");
+	await event(AK, "edit-arrangement-kind", { rowId: lease.id });
+	const roles = () => tree(S).dialog.children.find((n: any) => n.type === "form" && n.id === "arrangement-kind-roles");
+	const ids = () => roles().fields.map((f: any) => f.id);
+	expect(ids()).toEqual(["roles", "place1", "takes1", "shares1", "place2", "takes2", "shares2", "place3", "takes3", "shares3"]);
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "shares1", value: true });
+	expect(tree(S).dialog.facts).toMatchObject({ shares1: true, subject3: true });
+	expect(ids()).toContain("owns1");
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "owns1", value: true });
+	// The subject can hold shares, but can't own itself.
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "shares3", value: true });
+	expect(ids()).not.toContain("owns3");
+	const saved = await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" });
+	expect(saved.error).toBeUndefined();
+	expect(saved.records).toEqual([{ row: lease.id, field: "Roles", from: "Landlord, Tenant, Leased (subject)", to: "Landlord (shares, owns), Tenant, Leased (subject) (shares)" }]);
+	expect(withWorld((w) => w.arrangementKindNamed("Lease")!.roles.map((r) => [r.shares, r.owns]))).toEqual([
+		[true, true],
+		[false, false],
+		[true, false],
+	]);
+	// Turning shares off turns owning off too.
+	await event(AK, "edit-arrangement-kind", { rowId: lease.id });
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "shares1", value: false });
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBeUndefined();
+	expect(withWorld((w) => w.arrangementKindNamed("Lease")!.roles[0])).toMatchObject({ shares: false, owns: false });
+});
+
+test("the sandbox's sample shares and terms", async () => {
+	await start(() => {}, { sandbox: true });
+	const lease = row(A, "Harbor View lease");
+	expect(nodeIn(lease.pane, "card", "Terms").children[0].items.map((i: any) => `${i.title}: ${i.subtitle}`)).toEqual(["Rent: €2,000 monthly", "Deposit: €4,000 once", "Utilities: About €150 monthly"]);
+	expect(termTexts("Harbor View lease")).toEqual([
+		"Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2026; €2,100 from Mar 1, 2027",
+		"Deposit: Tenants pay Landlord €4,000 once on Jan 1, 2026",
+		"Utilities: Tenants pay Landlord a variable amount (about €150) monthly from Jan 15, 2026",
+	]);
+	expect(termTexts("Car insurance")).toEqual(["Premium: Policyholder pays Insurer €84 monthly from Mar 1, 2026"]);
+	const house = row(A, "Me and Sam Rivera own Maple Street house");
+	expect(nodeIn(house.pane, "form").fields.find((f: any) => f.id === "share1").value.map((t: any) => t.value)).toEqual(["50%", "50%"]);
+	expect(nodeIn(house.pane, "card", "Dates & history").children[0].items.map((i: any) => `${i.title} ${i.subtitle} ${i.meta ?? ""}`.trim())).toEqual([
+		"Me Owner · 50% Since Jan 1, 2023",
+		"Sam Rivera Owner · 50% Since Jan 1, 2023",
+		"Maple Street house Owned",
+		"Me Owner · 100% Until Dec 31, 2022",
+	]);
 });
