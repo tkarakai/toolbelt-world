@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.6.0 — 2026-12-21
 - **Dates read shorter on screen.** A date within half a year of today drops its year ("Dec 28", "28 Dec" in Germany), and what's due shows its weekday ("Due Mon, Jan 4"): payments, tasks, a reminder's next task, documents' expiry, readings, arrangements' Renews and Ends, Money's lines and the Events table (whose months already say the year). Further dates keep their year. What World tells OnTrack and agents, term readings and card headers keep the full date.
 - **"Today" follows the time zone you picked in Settings → Language & Region,** not the Mac's: overdue payments, reminders, a term's period in effect and new events count from it.
 - **Segmented controls** for short choices in a term's dialog: a schedule's amount is Fixed or Variable (it was a Variable amount switch), and days, weeks or months, a rate's Fixed or Variable, APR or Nominal and how it compounds, and a loan's term and repayment are side by side instead of in a dropdown; a role's place in a kind of arrangement is Participant or Subject. Arrow keys move the pick. Older ToolBelts show dropdowns.
