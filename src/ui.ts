@@ -606,7 +606,7 @@ function termsCard(w: World, a: Arrangement, c: CoordinationView = NO_COORDINATI
 								{
 									type: "list" as const,
 									id: "occurrences",
-									items: occurrences.map(({ o, state }) => ({ id: o.id, title: o.label, subtitle: occurrenceWords(o, state), icon: occurrenceIcon(state, today, o.date), ...(state.facets.progress?.text && state.status.state === "open" && { meta: state.facets.progress.text }) })),
+									items: occurrences.map(({ o, state }) => ({ id: o.id, title: o.label, subtitle: occurrenceWords(o, state), icon: occurrenceIcon(state, today, o.date), ...(state.facets.progress?.text && state.facets.progress.value > 0 && state.status.state === "open" && { meta: state.facets.progress.text }) })),
 									...(ctx?.capabilities.has("ui.list-open") && ctx.capabilities.has("navigate.plugins") && { open: ui.action("open-occurrence") }),
 								},
 							]

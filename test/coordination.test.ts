@@ -307,8 +307,13 @@ test("a service interval's due point succeeds when a matching event is logged, a
 	const told = host!.serviceNotifies.slice(before).flatMap((n) => n.ids ?? []);
 	expect(told).toEqual(expect.arrayContaining([due, id(ids.service, "2027-12-19")]));
 	expect((await subjects("list", { types: ["occurrence"], query: "car service" })).map((s) => s.name)).toEqual(["Car service 2027"]);
-	// The drawer opens the event that completed it.
+	// The drawer shows it done, and the next due point a year after the event.
 	await host!.open(A);
+	expect(list(card(row(A, "Me owns Blue hatchback"), "Terms"), "occurrences").items.map((i: any) => [i.id, i.subtitle])).toEqual([
+		[due, "Done · Logged on Dec 19, 2026"],
+		[id(ids.service, "2027-12-19"), "Due Dec 19, 2027"],
+	]);
+	// It opens the event that completed it.
 	const opened = await host!.event(A, "open-occurrence", { rowId: String(ids.own), item: due });
 	expect(opened.navigations).toEqual([{ screen: "events", select: String(event) }]);
 	// Deleted: open again; the next due point is gone.
@@ -334,6 +339,8 @@ test("the arrangement drawer shows each occurrence's status, and opens a payment
 		["Rent, Jan 2027", "Due in 13 days", "circle-dashed"],
 	]);
 	expect(items[1].meta).toBe("$500 of $2,000 paid");
+	// Nothing paid yet: no "$0 of" beside it.
+	expect(items[2].meta).toBeUndefined();
 	expect(list(terms, "occurrences").open).toBeDefined();
 	const opened = await host!.event(A, "open-occurrence", { rowId: String(ids.lease), item: id(ids.rent, "2026-12-01") });
 	expect(opened.error).toBeUndefined();

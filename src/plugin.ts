@@ -155,7 +155,7 @@ export function world(options: Options = {}): PluginDefinition {
 			if (live && model) void runner.run(live);
 		}, 0);
 	}
-	/** The occurrences a term's drawer shows: the two before today and the next (a service interval's open one, and the last done). */
+	/** The occurrences a term's drawer shows: a schedule's two before today and the next; a service interval's last done and its open one. */
 	function shownOccurrences(): Occurrence[] {
 		const world = w();
 		const today = world.today();
@@ -164,7 +164,7 @@ export function world(options: Options = {}): PluginDefinition {
 			const all = termOccurrences(world, t, shiftDate(today, -400, "days"), shiftDate(today, 400, "days"), true);
 			const past = all.filter((o) => o.date < today);
 			const next = all.filter((o) => o.date >= today);
-			return t.type === SCHEDULE ? [...past.slice(-2), ...next.slice(0, 1)] : [...past.slice(-2).filter((o) => o.done || !next.length), ...next.slice(0, 1)];
+			return t.type === SCHEDULE ? [...past.slice(-2), ...next.slice(0, 1)] : [...all.filter((o) => o.done).slice(-1), ...all.filter((o) => !o.done).slice(0, 1)];
 		});
 	}
 	/** What the drawers show of occurrences and reminders. */
