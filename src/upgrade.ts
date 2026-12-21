@@ -3,14 +3,16 @@
 // of arrangement become records the person edits (the defaults, plus "Other" when something was
 // one); a thing's `kind` and an arrangement's `kind` hold their ids, and an arrangement's two
 // parties (`a`, `b`) go into its kind's roles (named by id), one thing in each; a
-// happening's `things` become its `involved`, which can also name arrangements. Schema 2 (World
+// happening's (an event's) `things` become its `involved`, which can also name arrangements. Schema 2 (World
 // 0.2.0–0.4.0) → 3: every role of a kind of arrangement says whether its assignments carry shares
 // and whether it owns the subject (both off); then the kind of arrangement named Ownership, as
 // World seeded it, gets a revision turning both on for its Owner role, as a new World has them.
-// Terms are a new type of record: there are none to upgrade. Every revision is rewritten into the
-// new shape: what was true and when stays as it was.
+// Terms are a new type of record: there are none to upgrade. Schema 3 → 4: the records schemas 1–3
+// called happenings are events (`type` "event"); their revisions keep their states, which have
+// the same fields. Every revision is rewritten into the new shape: what was true and when stays as
+// it was.
 import { Database } from "bun:sqlite";
-import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, DEFAULT_ARRANGEMENT_KINDS, DEFAULT_KINDS, KIND, localDate, THING, type ArrangementState, type KindState, type RoleTemplate } from "./model";
+import { ARRANGEMENT, ARRANGEMENT_KIND, DEFAULT_ARRANGEMENT_KINDS, EVENT, DEFAULT_KINDS, KIND, localDate, THING, type ArrangementState, type KindState, type RoleTemplate } from "./model";
 import { SCHEMA, stable } from "./store";
 
 /** Schema 1's kinds, by value: the default they became. */
@@ -34,16 +36,20 @@ type Revision = { record: number; rev: number; state: string; created: number };
 /** A schema 2 role: no shares yet. */
 type Role2 = Omit<RoleTemplate, "shares" | "owns">;
 
+/** The type schemas 1–3 kept events as. */
+const OLD_EVENT = "happening";
+
 /** Upgrades the database at `file`; returns the schema it had. */
 export function upgrade(file: string, now = Date.now()): number {
 	const db = new Database(file, { strict: true });
 	try {
 		const schema = Number(db.query<{ value: string }, []>("select value from meta where key = 'schema'").get()?.value ?? SCHEMA);
 		if (schema === SCHEMA) return schema;
-		if (schema !== 1 && schema !== 2) throw new Error(`world.sqlite has data schema ${schema}; this version upgrades 1 and 2 to ${SCHEMA}`);
+		if (schema !== 1 && schema !== 2 && schema !== 3) throw new Error(`world.sqlite has data schema ${schema}; this version upgrades 1, 2 and 3 to ${SCHEMA}`);
 		db.transaction(() => {
 			if (schema === 1) upgrade1to2(db, now);
-			upgrade2to3(db, now);
+			if (schema <= 2) upgrade2to3(db, now);
+			upgrade3to4(db);
 		})();
 		return schema;
 	} finally {
@@ -109,8 +115,8 @@ function upgrade1to2(db: Database, now: number) {
 		const state: ArrangementState = { ...rest, kind: kindIds.get(name)!, replaces: null, parent: null, assignments };
 		rewrite(r, state);
 	}
-	// Happenings: `things` becomes `involved`, which also takes arrangements.
-	for (const r of revisions(HAPPENING)) {
+	// Happenings (events): `things` becomes `involved`, which also takes arrangements.
+	for (const r of revisions(OLD_EVENT)) {
 		const { things, ...rest } = JSON.parse(r.state);
 		rewrite(r, { ...rest, involved: things ?? [] });
 	}
@@ -138,5 +144,11 @@ function upgrade2to3(db: Database, now: number) {
 		const roles = state.roles.map((x) => (x === owner ? { ...x, shares: true, owns: true } : x));
 		db.run("insert into revision(record, rev, state, valid_from, recorded_at) values (?, ?, ?, null, ?)", [record, rev + 1, stable({ ...state, roles }), now]);
 	}
+	db.run("update meta set value = '3' where key = 'schema'");
+}
+
+function upgrade3to4(db: Database) {
+	// Happenings are events: the same records, ids and revisions, under their new type.
+	db.run("update record set type = ? where type = ?", [EVENT, OLD_EVENT]);
 	db.run("update meta set value = ? where key = 'schema'", [String(SCHEMA)]);
 }

@@ -1,15 +1,15 @@
 // How World's screens look, all drawn from the declaration (declared.ts) so they can't drift from
 // what agents are told: People & things (a thing's drawer lists its arrangements and what happened
-// to it), Arrangements (each with its kind's roles and who is in them), Happenings, and Settings
+// to it), Arrangements (each with its kind's roles and who is in them), Events, and Settings
 // (the kinds of people and things, and of arrangement), each with its dialogs.
 import type { Context, Facts, Field, Hue, Node, Row, TagCatalog, TagKey, View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
 
-import { ARCHIVED, arrangementFacts, ARRANGEMENTS, HAPPENINGS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, THINGS, thingFacts, ui } from "./declared";
+import { ARCHIVED, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, THINGS, thingFacts, ui } from "./declared";
 import { moneyWords, NO_MONEY, type As, type MoneyView } from "./money";
 import type { Task } from "./services";
-import { dateWords, fileName, ICONS, listWords, MAX_ROLES, measured, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Happening, type HappeningState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Thing, World } from "./model";
-import { numberWords } from "./currency";
+import { dateWords, fileName, ICONS, listWords, MAX_ROLES, measured, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Thing, World } from "./model";
+import { numberWords } from "./amounts";
 import { formId, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, TERM_FACT_CHOICES, termType, type RawFields } from "./terms";
 
 /** A New dialog's draft, per instance, until Save or Cancel. */
@@ -18,7 +18,7 @@ export type ThingDraft = { dialog: "thing-new"; name: string; kind: string; note
 export type DraftParty = { thing: number; share: number | null };
 /** New arrangement's draft: its kind's id (0: none chosen yet) or a new kind's name, and the things in each of its kind's roles, by position. */
 export type ArrangementDraft = { dialog: "arrangement-new"; kind: number; newKind: string; roles: DraftParty[][]; name: string; starts: string; renews: string; ends: string; replaces: string; parent: string; notes: string; error?: string };
-export type HappeningDraft = { dialog: "happening-new"; error?: string } & HappeningState;
+export type EventDraft = { dialog: "event-new"; error?: string } & EventState;
 export type MeasurementDraft = { dialog: "measurement-new"; thing: number; quantity: string; value: string; unit: string; date: string; notes: string; error?: string };
 /** Add document's draft, or Edit document's (with the document's id). */
 export type DocumentDraft = { dialog: "document-new" | "document-edit"; thing: number; doc?: number; path: string; title: string; expires: string; notes: string; error?: string };
@@ -43,7 +43,7 @@ export type RoleDraft = { key: string; id?: number; name: string; participation:
 export type ArrangementKindDraft = { dialog: "arrangement-kind"; id?: number; name: string; verb: string; color: Hue; icon: string; roles: RoleDraft[]; error?: string };
 /** Deleting a kind (or kind of arrangement) something is of: where those go. */
 export type MoveDraft = { dialog: "kind-delete" | "arrangement-kind-delete"; id: number; to: string; error?: string };
-export type Draft = ThingDraft | ArrangementDraft | HappeningDraft | MeasurementDraft | DocumentDraft | TaskDraft | KindChangeDraft | AssignmentDraft | TermDraft | KindDraft | ArrangementKindDraft | MoveDraft;
+export type Draft = ThingDraft | ArrangementDraft | EventDraft | MeasurementDraft | DocumentDraft | TaskDraft | KindChangeDraft | AssignmentDraft | TermDraft | KindDraft | ArrangementKindDraft | MoveDraft;
 
 /** What a screen knows of OnTrack's tasks: whether they can be used, why not, and the last answer. */
 export type TasksView = { available: boolean; reason?: string; answer?: { tasks: Task[] } | { error: string } };
@@ -58,7 +58,7 @@ export const arrangementDraft = (): ArrangementDraft => ({ dialog: "arrangement-
 export const thingDraftIn = (w: World, groups: readonly unknown[], fallback: string): ThingDraft => thingDraft(w.kind(Number(groups[0]))?.name ?? fallback);
 export const arrangementDraftIn = (w: World, groups: readonly unknown[]): ArrangementDraft => ({ ...arrangementDraft(), kind: w.arrangementKind(Number(groups[0]))?.id ?? 0 });
 
-export const happeningDraft = (today: string, involved: number[] = []): HappeningDraft => ({ dialog: "happening-new", title: "", date: today, involved, notes: "" });
+export const eventDraft = (today: string, involved: number[] = []): EventDraft => ({ dialog: "event-new", title: "", date: today, involved, notes: "" });
 
 export const measurementDraft = (thing: number, today: string): MeasurementDraft => ({ dialog: "measurement-new", thing, quantity: "", value: "", unit: "", date: today, notes: "" });
 export const documentDraft = (thing: number, d?: Document, shown = ""): DocumentDraft =>
@@ -70,7 +70,7 @@ export const taskDraft = (about: number[], title = "", due = ""): TaskDraft => (
 export const MEASUREMENTS_SHOWN = 20;
 export const STATS_SHOWN = 4;
 
-/** How many happenings a thing's drawer lists; the rest are on Happenings. */
+/** How many events a thing's drawer lists; the rest are on Events. */
 export const HAPPENED_SHOWN = 10;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -87,7 +87,7 @@ const iconCatalog = (ctx: Context) => (ctx.capabilities.has("ui.rich-tag-picker"
 /** A tags field's value for things. */
 const tagsOf = (things: number[]) => things.map((id) => ({ key: String(id) }));
 
-/** Labels of things, arrangements and happenings by type (`World.subjectLabels`). */
+/** Labels of things, arrangements and events by type (`World.subjectLabels`). */
 type SubjectLabels = Record<SubjectType, Map<number, string>>;
 /** The tags a field over subject types holds for these ids: each under its type, by its label. */
 export function subjectTags(ids: number[], labels: SubjectLabels) {
@@ -97,7 +97,7 @@ export function subjectTags(ids: number[], labels: SubjectLabels) {
 	});
 }
 /**
- * The keys of a field over subject types (Involved: things and arrangements; About: happenings
+ * The keys of a field over subject types (Involved: things and arrangements; About: events
  * too): a key per type holding several, by label, drawn from the page's catalogs with
  * `ui.rich-tag-picker`.
  */
@@ -105,7 +105,7 @@ export function subjectKeys(types: SubjectType[], labels: SubjectLabels, ctx: Co
 	const rich = ctx.capabilities.has("ui.rich-tag-picker");
 	return types.map((type) => ({ key: type, label: SUBJECT_TYPES[type], values: [...labels[type].values()], multiple: true, ...(rich && { catalog: `${type}s` }) }));
 }
-/** The page's catalogs of things, arrangements and happenings, for the rich picker. */
+/** The page's catalogs of things, arrangements and events, for the rich picker. */
 function subjectCatalogs(w: World, labels: SubjectLabels, ctx: Context): Record<string, TagCatalog> {
 	if (!ctx.capabilities.has("ui.rich-tag-picker")) return {};
 	const things = Object.fromEntries(
@@ -114,8 +114,8 @@ function subjectCatalogs(w: World, labels: SubjectLabels, ctx: Context): Record<
 	const arrangements = Object.fromEntries(
 		w.arrangements().flatMap((a) => (labels.arrangement.has(a.id) ? [[labels.arrangement.get(a.id)!, { title: labels.arrangement.get(a.id)!, icon: w.arrangementKindOf(a).icon, sub: w.arrangementKindOf(a).name, ...(w.ended(a) && { meta: "Ended" }) }]] : [])),
 	);
-	const happenings = Object.fromEntries(w.happenings().flatMap((h) => (labels.happening.has(h.id) ? [[labels.happening.get(h.id)!, { title: h.title, icon: "history", meta: dateWords(h.date) }]] : [])));
-	return { things: { details: things }, arrangements: { details: arrangements }, happenings: { details: happenings } };
+	const events = Object.fromEntries(w.events().flatMap((h) => (labels.event.has(h.id) ? [[labels.event.get(h.id)!, { title: h.title, icon: "history", meta: dateWords(h.date) }]] : [])));
+	return { things: { details: things }, arrangements: { details: arrangements }, events: { details: events } };
 }
 /** A page's tag catalogs: the icons' and the subjects'. */
 function catalogs(w: World, ctx: Context, labels?: SubjectLabels): { tagCatalogs?: Record<string, TagCatalog> } {
@@ -179,9 +179,9 @@ function arrangementsCard(w: World, t: Thing, labels: Map<number, string>, ctx: 
 	];
 }
 
-/** What happened to a thing or an arrangement, newest first, with Log a happening. */
+/** What happened to a thing or an arrangement, newest first, with Log an event. */
 function happenedCard(w: World, id: number, subjects: SubjectLabels, ctx: Context): Node {
-	const all = w.happeningsOf(id);
+	const all = w.eventsOf(id);
 	const shown = all.slice(0, HAPPENED_SHOWN);
 	const items = shown.map((h) => {
 		const others = w.involvedLabels({ involved: h.involved.filter((x) => x !== id) }, subjects.thing, subjects.arrangement);
@@ -190,12 +190,12 @@ function happenedCard(w: World, id: number, subjects: SubjectLabels, ctx: Contex
 	return {
 		type: "card",
 		title: "What happened",
-		actions: [ui.action("log-happening")],
+		actions: [ui.action("log-event")],
 		children: !all.length
 			? [{ type: "text", text: "Nothing yet: an oil change, a checkup or a purchase goes here.", tone: "muted" }]
 			: [
-					{ type: "list", id: "happened", items, ...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-happening") }) },
-					...(all.length > shown.length ? [{ type: "text" as const, text: `${plural(all.length - shown.length, "earlier one")} on Happenings.`, tone: "muted" as const }] : []),
+					{ type: "list", id: "happened", items, ...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-event") }) },
+					...(all.length > shown.length ? [{ type: "text" as const, text: `${plural(all.length - shown.length, "earlier one")} on Events.`, tone: "muted" as const }] : []),
 				],
 	};
 }
@@ -391,7 +391,7 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 			},
 		],
 		...(draft?.dialog === "thing-new" && { dialog: thingDialog(draft) }),
-		...(draft?.dialog === "happening-new" && { dialog: happeningDialog(draft, subjects, ctx) }),
+		...(draft?.dialog === "event-new" && { dialog: eventDialog(draft, subjects, ctx) }),
 		...(draft?.dialog === "measurement-new" && { dialog: measurementDialog(draft) }),
 		...((draft?.dialog === "document-new" || draft?.dialog === "document-edit") && { dialog: documentDialog(draft) }),
 		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
@@ -406,7 +406,7 @@ function taskDialog(d: TaskDraft, subjects: SubjectLabels, ctx: Context) {
 			...errorText(d.error),
 			ui.form("task-draft", {
 				values: { title: d.title, due: d.due, about: subjectTags(d.about, subjects), notes: d.notes },
-				fields: { title: { placeholder: "Renew the car insurance", autofocus: true }, about: { keys: subjectKeys(["thing", "arrangement", "happening"], subjects, ctx) }, notes: { markdown: true } },
+				fields: { title: { placeholder: "Renew the car insurance", autofocus: true }, about: { keys: subjectKeys(["thing", "arrangement", "event"], subjects, ctx) }, notes: { markdown: true } },
 			}),
 		],
 	});
@@ -780,20 +780,20 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 		...(draft?.dialog === "kind-change" && { dialog: kindChangeDialog(w, draft) }),
 		...(draft?.dialog === "assignment-edit" && { dialog: assignmentDialog(w, draft) }),
 		...((draft?.dialog === "term-new" || draft?.dialog === "term-edit" || draft?.dialog === "term-change") && { dialog: termDialog(w, draft) }),
-		...(draft?.dialog === "happening-new" && { dialog: happeningDialog(draft, subjects, ctx) }),
+		...(draft?.dialog === "event-new" && { dialog: eventDialog(draft, subjects, ctx) }),
 		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
 		...catalogs(w, ctx, subjects),
 	};
 }
 
-// ── Happenings ──────────────────────────────────────────────────────────
+// ── Events ──────────────────────────────────────────────────────────
 
-function happeningDialog(d: HappeningDraft, subjects: SubjectLabels, ctx: Context) {
-	return ui.dialog("happening-new", {
+function eventDialog(d: EventDraft, subjects: SubjectLabels, ctx: Context) {
+	return ui.dialog("event-new", {
 		submit: { label: "Save" },
 		children: [
 			...errorText(d.error),
-			ui.form("happening-draft", {
+			ui.form("event-draft", {
 				values: { title: d.title, date: d.date, involved: subjectTags(d.involved, subjects), notes: d.notes },
 				fields: { title: { placeholder: "Oil change, checkup, bought…", autofocus: true }, involved: { keys: subjectKeys(["thing", "arrangement"], subjects, ctx) }, notes: { markdown: true } },
 			}),
@@ -801,7 +801,7 @@ function happeningDialog(d: HappeningDraft, subjects: SubjectLabels, ctx: Contex
 	});
 }
 
-function happeningRow(w: World, h: Happening, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView): Row {
+function eventRow(w: World, h: Event, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView): Row {
 	const facts: Facts = tasks.available ? { tasks: true } : {};
 	const involved = h.involved.flatMap((id) => {
 		const t = w.thing(id);
@@ -810,7 +810,7 @@ function happeningRow(w: World, h: Happening, subjects: SubjectLabels, ctx: Cont
 		if (a) return [{ id: String(id), title: subjects.arrangement.get(id)!, subtitle: w.arrangementKindOf(a).name, icon: w.arrangementKindOf(a).icon }];
 		return [];
 	});
-	return ui.row("happenings", {
+	return ui.row("events", {
 		id: String(h.id),
 		group: [{ id: h.date.slice(0, 7), label: monthWords(h.date), icon: "calendar" }],
 		facts,
@@ -820,7 +820,7 @@ function happeningRow(w: World, h: Happening, subjects: SubjectLabels, ctx: Cont
 			date: dateWords(h.date),
 		},
 		pane: [
-			ui.form("happening", {
+			ui.form("event", {
 				appearance: "inline",
 				values: { title: h.title, date: h.date, involved: subjectTags(h.involved, subjects), notes: h.notes },
 				fields: { title: { heading: true, placeholder: "What happened" }, involved: { keys: subjectKeys(["thing", "arrangement"], subjects, ctx) }, notes: { markdown: true, placeholder: "Mileage, cost, who did it, what to remember" } },
@@ -833,37 +833,37 @@ function happeningRow(w: World, h: Happening, subjects: SubjectLabels, ctx: Cont
 	});
 }
 
-/** Whether a happening matches the search: every word in what happened, who and what it involved, or its notes. */
-const happeningMatches = (w: World, h: Happening, subjects: SubjectLabels, search: string) => {
+/** Whether an event matches the search: every word in what happened, who and what it involved, or its notes. */
+const eventMatches = (w: World, h: Event, subjects: SubjectLabels, search: string) => {
 	const text = `${h.title}\n${w.involvedLabels(h, subjects.thing, subjects.arrangement).join("\n")}\n${h.notes}`.toLowerCase();
 	return words(search).every((x) => text.includes(x));
 };
 
-export function happeningsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS, money: MoneyView = NO_MONEY): Node {
+export function eventsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS, money: MoneyView = NO_MONEY): Node {
 	const subjects = w.subjectLabels();
-	const shown = w.happenings().filter((h) => happeningMatches(w, h, subjects, view.search));
+	const shown = w.events().filter((h) => eventMatches(w, h, subjects, view.search));
 	return {
 		type: "page",
-		search: { placeholder: "Search happenings" },
-		actions: ui.toolbar(HAPPENINGS),
-		summary: plural(shown.length, "happening"),
+		search: { placeholder: "Search events" },
+		actions: ui.toolbar(EVENTS),
+		summary: plural(shown.length, "event"),
 		children: [
 			{
 				type: "table",
-				id: "happenings",
+				id: "events",
 				columns: [
 					{ key: "title", title: "What happened", grow: true },
 					{ key: "involved", title: "Involved", width: 220, optional: true },
 					{ key: "date", title: "When", width: 120 },
 				],
-				actions: ui.rowActions("happenings"),
-				rows: shown.map((h) => happeningRow(w, h, subjects, ctx, tasks, money)),
+				actions: ui.rowActions("events"),
+				rows: shown.map((h) => eventRow(w, h, subjects, ctx, tasks, money)),
 				empty: view.search.trim()
 					? { title: "Nothing matches", description: "Try other words.", icon: "search" }
 					: { title: "Nothing has happened yet", description: "What happened and when: an oil change, a vaccination, a purchase.", icon: "history" },
 			},
 		],
-		...(draft?.dialog === "happening-new" && { dialog: happeningDialog(draft, subjects, ctx) }),
+		...(draft?.dialog === "event-new" && { dialog: eventDialog(draft, subjects, ctx) }),
 		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
 		...catalogs(w, ctx, subjects),
 	};

@@ -1,5 +1,5 @@
 // What World keeps, over the store's records: things (with Me, the person, always there),
-// arrangements between them, happenings (what happened, to whom), and a thing's measurements and
+// arrangements between them, events (what happened, to whom), and a thing's measurements and
 // documents (links to the person's files, never copies). Checks throw `Invalid` with words for the person.
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -218,18 +218,18 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** Words for a local date: "Mar 3, 2027". */
 /** The three kinds of record other plugins and fields can name. */
-export type SubjectType = "thing" | "arrangement" | "happening";
+export type SubjectType = "thing" | "arrangement" | "event";
 
 export const dateWords = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
-// ── happenings ──────────────────────────────────────────────────────────
+// ── events ──────────────────────────────────────────────────────────
 
 /** Something that happened, on a day, to the things it involved: a past fact, never a plan. */
 /** `involved`: the ids of the things and arrangements it involved (ids are unique across types). */
-export type HappeningState = { title: string; date: string; involved: number[]; notes: string };
-export type Happening = Current<HappeningState>;
-export const HAPPENING = "happening";
-/** The most things one happening involves. */
+export type EventState = { title: string; date: string; involved: number[]; notes: string };
+export type Event = Current<EventState>;
+export const EVENT = "event";
+/** The most things one event involves. */
 export const MAX_INVOLVED = 50;
 
 /** "December 2026" for a local date. */
@@ -713,9 +713,9 @@ export class World {
 
 	/**
 	 * Deletes a thing for good with its measurements and document links (never the files);
-	 * arrangements and happenings it was part of lose it (a revision each). Returns those too.
+	 * arrangements and events it was part of lose it (a revision each). Returns those too.
 	 */
-	deleteThing(id: number): { thing: Thing; arrangements: Arrangement[]; happenings: Happening[] } | undefined {
+	deleteThing(id: number): { thing: Thing; arrangements: Arrangement[]; events: Event[] } | undefined {
 		if (id === this.selfId()) throw new Invalid("Me can't be deleted.");
 		return this.store.transaction(() => {
 			const thing = this.store.delete<ThingState>(THING, id);
@@ -723,8 +723,8 @@ export class World {
 			const touched = this.arrangementsOf(id).map((a) => this.store.change<ArrangementState>(ARRANGEMENT, a.id, { assignments: a.assignments.filter((s) => s.thing !== id) }, this.now())!.after);
 			for (const m of this.measurementsOf(id)) this.store.delete(MEASUREMENT, m.id);
 			for (const d of this.documentsOf(id)) this.store.delete(DOCUMENT, d.id);
-			const happenings = this.uninvolve(id);
-			return { thing, arrangements: touched, happenings };
+			const events = this.uninvolve(id);
+			return { thing, arrangements: touched, events };
 		});
 	}
 
@@ -1013,16 +1013,16 @@ export class World {
 	}
 
 	/** Deletes an arrangement; those that replaced it or were part of it stop saying so (a revision each). */
-	deleteArrangement(id: number): { arrangement: Arrangement; touched: Arrangement[]; happenings: Happening[] } | undefined {
+	deleteArrangement(id: number): { arrangement: Arrangement; touched: Arrangement[]; events: Event[] } | undefined {
 		return this.store.transaction(() => {
 			const arrangement = this.store.delete<ArrangementState>(ARRANGEMENT, id);
 			if (!arrangement) return undefined;
 			for (const t of this.termsOf(id)) this.store.delete(TERM, t.id);
-			const happenings = this.uninvolve(id);
+			const events = this.uninvolve(id);
 			const touched = this.arrangements()
 				.filter((a) => a.replaces === id || a.parent === id)
 				.map((a) => this.store.change<ArrangementState>(ARRANGEMENT, a.id, { ...(a.replaces === id && { replaces: null }), ...(a.parent === id && { parent: null }) }, this.now())!.after);
-			return { arrangement, touched, happenings };
+			return { arrangement, touched, events };
 		});
 	}
 
@@ -1179,10 +1179,10 @@ export class World {
 			count: (role) => this.inRole(a, role).length,
 			today: this.today(),
 			renews: a.renews,
-			lastHappening: (what) => {
+			lastEvent: (what) => {
 				const words = what.trim().toLowerCase();
 				if (!words) return undefined;
-				return this.happenings().find((h) => h.title.toLowerCase().includes(words) && h.involved.some((id) => id === a.id || subject.includes(id)))?.date;
+				return this.events().find((h) => h.title.toLowerCase().includes(words) && h.involved.some((id) => id === a.id || subject.includes(id)))?.date;
 			},
 			reading: (quantity, on) => {
 				const q = quantity.trim().toLowerCase();
@@ -1208,85 +1208,85 @@ export class World {
 		return `${t.name}: ${this.timelineWords(t)}`;
 	}
 
-	// ── happenings ──
+	// ── events ──
 
-	/** Every happening, newest first. */
-	happenings(): Happening[] {
-		return this.store.all<HappeningState>(HAPPENING).sort((x, y) => y.date.localeCompare(x.date) || y.id - x.id);
+	/** Every event, newest first. */
+	events(): Event[] {
+		return this.store.all<EventState>(EVENT).sort((x, y) => y.date.localeCompare(x.date) || y.id - x.id);
 	}
 
-	happening(id: number): Happening | undefined {
-		return this.store.get<HappeningState>(HAPPENING, id);
+	event(id: number): Event | undefined {
+		return this.store.get<EventState>(EVENT, id);
 	}
 
-	/** The happenings a thing or an arrangement was part of, newest first. */
-	happeningsOf(id: number): Happening[] {
-		return this.happenings().filter((h) => h.involved.includes(id));
+	/** The events a thing or an arrangement was part of, newest first. */
+	eventsOf(id: number): Event[] {
+		return this.events().filter((h) => h.involved.includes(id));
 	}
 
-	/** Takes a thing or an arrangement out of its happenings (a revision each); returns them. */
-	private uninvolve(id: number): Happening[] {
-		return this.happeningsOf(id).map((h) => this.store.change<HappeningState>(HAPPENING, h.id, { involved: h.involved.filter((t) => t !== id) }, this.now())!.after);
+	/** Takes a thing or an arrangement out of its events (a revision each); returns them. */
+	private uninvolve(id: number): Event[] {
+		return this.eventsOf(id).map((h) => this.store.change<EventState>(EVENT, h.id, { involved: h.involved.filter((t) => t !== id) }, this.now())!.after);
 	}
 
-	private checkHappening(fields: Partial<HappeningState>): Partial<HappeningState> {
+	private checkEvent(fields: Partial<EventState>): Partial<EventState> {
 		const out = { ...fields };
 		if (out.title !== undefined) out.title = tidyName(out.title, "What happened");
 		if (out.date !== undefined) {
 			out.date = checkDate(out.date, "When");
 			if (!out.date) throw new Invalid("Say when it happened.");
-			if (out.date > localDate(this.now())) throw new Invalid("A happening is something that happened: its date can't be after today. Something to do later is a task in OnTrack.");
+			if (out.date > localDate(this.now())) throw new Invalid("An event is something that happened: its date can't be after today. Something to do later is a task in OnTrack.");
 		}
 		if (out.involved !== undefined) {
 			out.involved = [...new Set(out.involved)];
-			if (out.involved.length > MAX_INVOLVED) throw new Invalid(`A happening involves at most ${MAX_INVOLVED} people, things and arrangements.`);
+			if (out.involved.length > MAX_INVOLVED) throw new Invalid(`An event involves at most ${MAX_INVOLVED} people, things and arrangements.`);
 			if (out.involved.some((id) => !this.thing(id) && !this.arrangement(id))) throw new Invalid("That person, thing or arrangement is no longer in World.");
 		}
 		if (out.notes !== undefined) checkNotes(out.notes);
 		return out;
 	}
 
-	/** Adds a happening; its first revision holds from the day it happened. */
-	addHappening(fields: Pick<HappeningState, "title"> & Partial<HappeningState>): Happening {
-		const f = this.checkHappening({ date: localDate(this.now()), involved: [], notes: "", ...fields }) as HappeningState;
-		return this.store.add<HappeningState>(HAPPENING, f, this.now(), f.date);
+	/** Adds an event; its first revision holds from the day it happened. */
+	addEvent(fields: Pick<EventState, "title"> & Partial<EventState>): Event {
+		const f = this.checkEvent({ date: localDate(this.now()), involved: [], notes: "", ...fields }) as EventState;
+		return this.store.add<EventState>(EVENT, f, this.now(), f.date);
 	}
 
-	/** Changes a happening: a correction, true from when it's recorded. */
-	changeHappening(id: number, patch: Partial<HappeningState>) {
-		return this.store.change<HappeningState>(HAPPENING, id, this.checkHappening(patch), this.now());
+	/** Changes an event: a correction, true from when it's recorded. */
+	changeEvent(id: number, patch: Partial<EventState>) {
+		return this.store.change<EventState>(EVENT, id, this.checkEvent(patch), this.now());
 	}
 
-	deleteHappening(id: number) {
-		return this.store.delete<HappeningState>(HAPPENING, id);
+	deleteEvent(id: number) {
+		return this.store.delete<EventState>(EVENT, id);
 	}
 
-	/** Who and what a happening involved, by label, in the order given: things, then arrangements. */
-	involvedLabels(h: Pick<HappeningState, "involved">, labels = this.labels(), arrangements = this.arrangementLabels(undefined, labels)): string[] {
+	/** Who and what an event involved, by label, in the order given: things, then arrangements. */
+	involvedLabels(h: Pick<EventState, "involved">, labels = this.labels(), arrangements = this.arrangementLabels(undefined, labels)): string[] {
 		return h.involved.flatMap((id) => (labels.has(id) ? [labels.get(id)!] : arrangements.has(id) ? [arrangements.get(id)!] : []));
 	}
 
-	/** Each happening's label as choices show it, unique: what happened and its date, or with its id too. */
-	happeningLabels(all = this.happenings()): Map<number, string> {
+	/** Each event's label as choices show it, unique: what happened and its date, or with its id too. */
+	eventLabels(all = this.events()): Map<number, string> {
 		const titles = new Map(all.map((h) => [h.id, `${h.title}, ${dateWords(h.date)}`]));
 		const count = new Map<string, number>();
 		for (const t of titles.values()) count.set(t.toLowerCase(), (count.get(t.toLowerCase()) ?? 0) + 1);
 		return new Map([...titles].map(([id, t]) => [id, count.get(t.toLowerCase())! === 1 ? t : `${t} (${id})`]));
 	}
 
-	/** Every thing's, arrangement's and happening's label, by type. */
+	/** Every thing's, arrangement's and event's label, by type. */
 	subjectLabels(): Record<SubjectType, Map<number, string>> {
 		const thing = this.labels();
-		return { thing, arrangement: this.arrangementLabels(undefined, thing), happening: this.happeningLabels() };
+		return { thing, arrangement: this.arrangementLabels(undefined, thing), event: this.eventLabels() };
 	}
 
-	/** What a record is, of the three a task or a happening can name; undefined when it's none. */
+	/** What a record is, of the three a task or an event can name; undefined when it's none. */
 	typeOf(id: number): SubjectType | undefined {
-		return this.thing(id) ? "thing" : this.arrangement(id) ? "arrangement" : this.happening(id) ? "happening" : undefined;
+		return this.thing(id) ? "thing" : this.arrangement(id) ? "arrangement" : this.event(id) ? "event" : undefined;
 	}
 
-	/** A happening's things and its arrangements, apart. */
-	involvedOf(h: Pick<HappeningState, "involved">): { things: number[]; arrangements: number[] } {
+	/** An event's things and its arrangements, apart. */
+	involvedOf(h: Pick<EventState, "involved">): { things: number[]; arrangements: number[] } {
 		return { things: h.involved.filter((id) => this.thing(id)), arrangements: h.involved.filter((id) => this.arrangement(id)) };
 	}
 

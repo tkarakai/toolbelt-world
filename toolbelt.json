@@ -46,7 +46,7 @@
     ]
   },
   "data": {
-    "schema": 3
+    "schema": 4
   },
   "migration": {
     "entry": "migrate.js"
@@ -55,7 +55,7 @@
     "provides": [
       {
         "id": "subjects",
-        "api": "1.5.0",
+        "api": "1.6.0",
         "title": "People, things & arrangements",
         "description": "The people, things and places in your life, their arrangements (with who holds what share, and terms such as rent or a premium) and what happened, so other plugins can say what something is about, record what happened to them, and plan payments from an arrangement's terms."
       }
@@ -86,8 +86,8 @@
       "role": "content"
     },
     {
-      "id": "happenings",
-      "title": "Happenings",
+      "id": "events",
+      "title": "Events",
       "role": "content"
     },
     {

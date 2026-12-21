@@ -1,8 +1,8 @@
 // What Money's books say about World's subjects, through Money's `attributions` service (optional:
 // docs/architecture.md "Services"): what was spent on and earned from each thing (as what money was
-// for) and each arrangement and happening (as what it was part of) this year, with the latest
+// for) and each arrangement and event (as what it was part of) this year, with the latest
 // lines. Asked when a screen draws, kept until Money says they changed, never in the way.
-import { moneyWords as formatMoney } from "./currency";
+import { moneyWords as formatMoney } from "./amounts";
 import { ServiceCallError, type Context } from "@toolbelt/sdk";
 import { localDate } from "./model";
 
@@ -16,7 +16,7 @@ export const MONEY_WAIT_MS = 1500;
 /** How long an answer is fresh without Money's change signals: renders within it don't ask again. */
 export const MONEY_FRESH_MS = 30_000;
 
-/** Things count as what money was for; arrangements and happenings as what it was part of. */
+/** Things count as what money was for; arrangements and events as what it was part of. */
 export type As = "subject" | "context";
 /** A line as `attributions.about` answers it: money in (+) or out (−), and where Money shows its entry. */
 export type MoneyLine = { entry: number; date: string; amount: number; counterparty: string; account: string; chart: string; screen: string; select: string };

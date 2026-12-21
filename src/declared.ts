@@ -2,16 +2,16 @@
 // `agent.declared-map`): ToolBelt computes World's map for agents from this alone and refuses a
 // screen that isn't what it says, and ui.ts draws the screens from it. Opening a dialog is `view`;
 // its Save is the change. A record's fields are set in its drawer, which saves as it changes.
-// Things, arrangements and happenings each have a screen; Settings holds the kinds of both.
+// Things, arrangements and events each have a screen; Settings holds the kinds of both.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
 import { MAX_ROLES, PARTICIPATIONS, type Arrangement, type Thing } from "./model";
-import { CURRENCIES } from "./currency";
+import { CURRENCIES } from "./amounts";
 import { formId, roleFieldId, TERM_TYPES, type TermField, type TermType } from "./terms";
 
 /** The screens, by manifest id, and their surfaces. */
 export const THINGS = "things";
 export const ARRANGEMENTS = "arrangements";
-export const HAPPENINGS = "happenings";
+export const EVENTS = "events";
 /** Settings: the kinds of people and things, and of arrangement, each a table of its own. */
 export const SETTINGS = "settings";
 export const surface = (screen: string) => `screen:${screen}`;
@@ -62,7 +62,7 @@ const ROLE_FACTS = Object.fromEntries(
 const HAPPENED = "What happened, in a few words (Oil change, Rabies vaccination, Bought a new laptop). Only something that happened: something to do later is a task in OnTrack.";
 const INVOLVED = "The people, things and arrangements it happened to or involved, as tags: key thing for a person or thing, key arrangement for an arrangement, each by its name in Vocabulary; the person themselves is Me. A value replaces the whole list.";
 /** What a task's About is, for agents. */
-const ABOUT = "What the task is about, as tags: key thing for a person or thing, arrangement for an arrangement, happening for something that happened, each by its name in Vocabulary; the person is Me. OnTrack shows them on the task.";
+const ABOUT = "What the task is about, as tags: key thing for a person or thing, arrangement for an arrangement, event for something that happened, each by its name in Vocabulary; the person is Me. OnTrack shows them on the task.";
 
 /** What the vocabularies read from the running plugin's data (plugin.ts binds them when it starts). */
 export type Lists = {
@@ -70,12 +70,12 @@ export type Lists = {
 	kinds: () => VocabularyEntry[];
 	arrangementKinds: () => VocabularyEntry[];
 	arrangements: () => VocabularyEntry[];
-	happenings: () => VocabularyEntry[];
+	events: () => VocabularyEntry[];
 	quantities: () => string[];
 };
-let lists: Lists = { things: () => [], kinds: () => [], arrangementKinds: () => [], arrangements: () => [], happenings: () => [], quantities: () => [] };
-/** The keys of a field that takes things and arrangements (and happenings, for About): a key per type, each by its labels. */
-export const SUBJECT_TYPES = { thing: "Person or thing", arrangement: "Arrangement", happening: "Happening" } as const;
+let lists: Lists = { things: () => [], kinds: () => [], arrangementKinds: () => [], arrangements: () => [], events: () => [], quantities: () => [] };
+/** The keys of a field that takes things and arrangements (and events, for About): a key per type, each by its labels. */
+export const SUBJECT_TYPES = { thing: "Person or thing", arrangement: "Arrangement", event: "Event" } as const;
 const typeEntry = (type: keyof typeof SUBJECT_TYPES, entries: VocabularyEntry[]): VocabularyEntry => ({ id: type, label: SUBJECT_TYPES[type], values: entries.map((e) => e.label) });
 export const bindLists = (read: Lists) => void (lists = read);
 /** The icons' tag entry. */
@@ -111,7 +111,7 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 				},
 			]);
 		case "currency":
-			return [[id, { ...base, type: "select", options: CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} · ${c.label}` })), when }]];
+			return [[id, { ...base, type: "select", options: CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} · ${c.name}` })), when }]];
 		case "choice":
 			return [[id, { ...base, type: "select", options: f.options, when }]];
 		case "switch":
@@ -204,10 +204,10 @@ export const ui = declarePlugin({
 				},
 			},
 		},
-		[surface(HAPPENINGS)]: {
-			purpose: "Happenings: what happened and when (an oil change, a vaccination, a purchase), newest first, grouped by month, with who and what it involved.",
+		[surface(EVENTS)]: {
+			purpose: "Events: what happened and when (an oil change, a vaccination, a purchase), newest first, grouped by month, with who and what it involved.",
 			tables: {
-				happenings: { row: "Something that happened, titled by what happened.", facts: { tasks: { describe: TASKS_FACT } }, forms: ["happening"] },
+				events: { row: "Something that happened, titled by what happened.", facts: { tasks: { describe: TASKS_FACT } }, forms: ["event"] },
 			},
 		},
 		[surface(SETTINGS)]: {
@@ -233,7 +233,7 @@ export const ui = declarePlugin({
 		"new-thing": { effect: "view", label: "New", on: `toolbar:${THINGS}`, opens: "thing-new", icon: "plus", primary: true, key: "n", describe: "Adds a person, thing or place. It opens the New dialog, whose Save adds it." },
 		archive: { effect: "write", label: "Archive", on: "rows:things", when: { archived: false, self: false }, icon: "archive", key: "a", revertible: true, describe: "Keeps it, out of the way: it shows only under the Archive filter." },
 		unarchive: { effect: "write", label: "Unarchive", on: "rows:things", when: { archived: true }, icon: "archive-restore", key: "a", revertible: true },
-		delete: { effect: "destructive", label: "Delete", on: "rows:things", when: { self: false }, confirm: "Delete it for good, with its notes, measurements, document links and history? The files stay where they are. Arrangements and happenings it is part of lose it.", icon: "trash-2", tone: "destructive", describe: "Deletes it for good with every revision World kept of it, its measurements and its document links (the files stay); arrangements and happenings it is part of lose it. Archive keeps it instead." },
+		delete: { effect: "destructive", label: "Delete", on: "rows:things", when: { self: false }, confirm: "Delete it for good, with its notes, measurements, document links and history? The files stay where they are. Arrangements and events it is part of lose it.", icon: "trash-2", tone: "destructive", describe: "Deletes it for good with every revision World kept of it, its measurements and its document links (the files stay); arrangements and events it is part of lose it. Archive keeps it instead." },
 		save: { effect: "write", describe: "The New dialog's Save: adds the person, thing or place." },
 		// Following an arrangement in a thing's drawer: the person's way around their screens.
 		"open-arrangement": { effect: "view", agent: false, label: "Open", on: "details:things", icon: "arrow-up-right" },
@@ -247,7 +247,7 @@ export const ui = declarePlugin({
 		"edit-document": { effect: "view", label: "Edit", on: "items:documents", opens: "document-edit", icon: "pencil", describe: "Changes the link's path, title, expiry or notes. It opens the Edit document dialog, whose Save changes it." },
 		"save-document-edit": { effect: "write", describe: "The Edit document dialog's Save: changes the link." },
 		"remove-document": { effect: "destructive", label: "Remove", on: "items:documents", confirm: "Remove this link? The file stays where it is.", icon: "unlink", tone: "destructive", describe: "Removes the link; the file stays where it is." },
-		"make-task": { effect: "view", label: "Make a task", on: ["details:things", "details:arrangements", "details:happenings"], when: { tasks: true }, opens: "task-new", icon: "list-plus", describe: "Makes a task about it in OnTrack (World keeps no tasks of its own). It opens the Make a task dialog, whose Save makes it." },
+		"make-task": { effect: "view", label: "Make a task", on: ["details:things", "details:arrangements", "details:events"], when: { tasks: true }, opens: "task-new", icon: "list-plus", describe: "Makes a task about it in OnTrack (World keeps no tasks of its own). It opens the Make a task dialog, whose Save makes it." },
 		"save-task": { effect: "external", describe: "The Make a task dialog's Save: makes the task in OnTrack, about what is in About." },
 		// ── Arrangements ──
 		// A kind group's + on the header: New with that kind. Agents fill New's fields themselves.
@@ -270,15 +270,15 @@ export const ui = declarePlugin({
 		"save-term-change": { effect: "write", describe: "The Change from a date dialog's Save: records the change." },
 		"delete-term": { effect: "destructive", label: "Delete", on: "items:terms", confirm: "Delete this term for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes the term for good." },
 		"make-renewal-task": { effect: "view", label: "Make a renewal task", on: "details:arrangements", when: { tasks: true, dated: true }, opens: "task-new", icon: "list-plus", describe: "Makes a task in OnTrack to renew it, due when it renews (or ends), about the arrangement. It opens the Make a task dialog, filled in, whose Save makes it." },
-		// ── Happenings ──
-		"new-happening": { effect: "view", label: "New happening", on: `toolbar:${HAPPENINGS}`, opens: "happening-new", icon: "plus", primary: true, key: "n", describe: "Records something that happened. It opens the New happening dialog, whose Save adds it." },
-		"log-happening": { effect: "view", label: "Log a happening", on: ["details:things", "details:arrangements"], opens: "happening-new", icon: "plus", describe: "Records something that happened to this person, thing or arrangement (an oil change, a checkup, a claim). It opens the New happening dialog with it in Involved, whose Save adds it. A value for Involved replaces that list, so name this one there too." },
-		"delete-happening": { effect: "destructive", label: "Delete", on: "rows:happenings", confirm: "Delete this happening for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes it for good." },
-		"save-happening": { effect: "write", describe: "The New happening dialog's Save: adds the happening." },
-		"open-happening": { effect: "view", agent: false, label: "Open", on: ["details:things", "details:arrangements"], icon: "arrow-up-right" },
-		"open-involved": { effect: "view", agent: false, label: "Open", on: "details:happenings", icon: "arrow-up-right" },
-		"open-task": { effect: "view", agent: false, label: "Open in OnTrack", on: ["details:things", "details:arrangements", "details:happenings"], icon: "arrow-up-right" },
-		"open-money-line": { effect: "view", agent: false, label: "Open in Money", on: ["details:things", "details:arrangements", "details:happenings"], icon: "arrow-up-right" },
+		// ── Events ──
+		"new-event": { effect: "view", label: "New event", on: `toolbar:${EVENTS}`, opens: "event-new", icon: "plus", primary: true, key: "n", describe: "Records something that happened. It opens the New event dialog, whose Save adds it." },
+		"log-event": { effect: "view", label: "Log an event", on: ["details:things", "details:arrangements"], opens: "event-new", icon: "plus", describe: "Records something that happened to this person, thing or arrangement (an oil change, a checkup, a claim). It opens the New event dialog with it in Involved, whose Save adds it. A value for Involved replaces that list, so name this one there too." },
+		"delete-event": { effect: "destructive", label: "Delete", on: "rows:events", confirm: "Delete this event for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes it for good." },
+		"save-event": { effect: "write", describe: "The New event dialog's Save: adds the event." },
+		"open-event": { effect: "view", agent: false, label: "Open", on: ["details:things", "details:arrangements"], icon: "arrow-up-right" },
+		"open-involved": { effect: "view", agent: false, label: "Open", on: "details:events", icon: "arrow-up-right" },
+		"open-task": { effect: "view", agent: false, label: "Open in OnTrack", on: ["details:things", "details:arrangements", "details:events"], icon: "arrow-up-right" },
+		"open-money-line": { effect: "view", agent: false, label: "Open in Money", on: ["details:things", "details:arrangements", "details:events"], icon: "arrow-up-right" },
 		// ── Settings ──
 		"new-kind": { effect: "view", label: "New kind", on: `page:${SETTINGS}`, opens: "kind", icon: "plus", primary: true, describe: "Adds a kind of person, thing or place. It opens the kind's dialog, whose Save adds it." },
 		"edit-kind": { effect: "view", label: "Edit", on: "rows:kinds", opens: "kind", icon: "pencil", key: "e", inline: true, describe: "Changes a kind: its name, group, color and icon." },
@@ -302,7 +302,7 @@ export const ui = declarePlugin({
 		"thing-new": { title: "New", forms: ["thing-draft"], submit: ["save"] },
 		"arrangement-new": { title: "New arrangement", forms: ["arrangement-draft"], submit: ["save-arrangement"], facts: ROLE_FACTS },
 		"kind-change": { title: "Change to {kind}?", forms: [], submit: ["confirm-kind-change"] },
-		"happening-new": { title: "New happening", forms: ["happening-draft"], submit: ["save-happening"] },
+		"event-new": { title: "New event", forms: ["event-draft"], submit: ["save-event"] },
 		"measurement-new": { title: "Add measurement", forms: ["measurement-draft"], submit: ["save-measurement"] },
 		"document-new": { title: "Add document", forms: ["document-draft"], submit: ["save-document"] },
 		"document-edit": { title: "Edit document", forms: ["document-draft"], submit: ["save-document-edit"] },
@@ -398,7 +398,7 @@ export const ui = declarePlugin({
 					},
 				},
 				"term-fields": { effect: "view", fields: TERM_FIELDS as Record<string, never> },
-		happening: {
+		event: {
 			effect: "write",
 			fields: {
 				title: { label: "What happened", type: "text", describe: HAPPENED },
@@ -407,7 +407,7 @@ export const ui = declarePlugin({
 				notes: { label: "Notes", type: "textarea" },
 			},
 		},
-		"happening-draft": {
+		"event-draft": {
 			effect: "view",
 			fields: {
 				title: { label: "What happened", type: "text", describe: HAPPENED },
@@ -457,8 +457,8 @@ export const ui = declarePlugin({
 		"shared-involved": { describe: "The people, things and places a role that carries shares can hold, by name, each with its share as a percentage (60%); Me is the person", entries: () => lists.things().map((e) => ({ ...e, freeform: true })) },
 		quantities: { describe: "The quantities World has readings of (Odometer, Weight), by their spelling: a service interval's reading", entries: () => lists.quantities().map((q) => ({ id: q, label: q })) },
 		"term-types": { describe: "The types of term an arrangement can have", entries: () => TERM_TYPES.map((t) => ({ id: t.id, label: t.label, describe: t.describe })) },
-		"involve-tag": { describe: "What a happening can involve: key thing (the people, things and places, by name; Me is the person) and key arrangement (the arrangements, by name)", entries: () => [typeEntry("thing", lists.things()), typeEntry("arrangement", lists.arrangements())] },
-		"about-tag": { describe: "What a task can be about: key thing, key arrangement and key happening (by what happened and its date), each by name", entries: () => [typeEntry("thing", lists.things()), typeEntry("arrangement", lists.arrangements()), typeEntry("happening", lists.happenings())] },
+		"involve-tag": { describe: "What an event can involve: key thing (the people, things and places, by name; Me is the person) and key arrangement (the arrangements, by name)", entries: () => [typeEntry("thing", lists.things()), typeEntry("arrangement", lists.arrangements())] },
+		"about-tag": { describe: "What a task can be about: key thing, key arrangement and key event (by what happened and its date), each by name", entries: () => [typeEntry("thing", lists.things()), typeEntry("arrangement", lists.arrangements()), typeEntry("event", lists.events())] },
 		kinds: { describe: "The person's kinds of people, things and places, in their order", entries: () => lists.kinds() },
 		"kind-names": { describe: "A thing's kind, by name: one of the person's kinds, or a new name, which adds that kind", entries: () => lists.kinds().map((k) => ({ id: k.label, label: k.label })) },
 		"kind-flags": { describe: "The kinds a role takes", entries: () => lists.kinds().map((k) => ({ ...k, flag: true })) },

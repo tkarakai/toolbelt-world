@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PERSON, ServiceCallError, type PluginMessage } from "@toolbelt/sdk";
 import { fakeHost, type FakeService } from "@toolbelt/sdk/testing";
-import { ARRANGEMENTS, HAPPENINGS, SETTINGS, surface, THINGS } from "../src/declared";
+import { ARRANGEMENTS, EVENTS, SETTINGS, surface, THINGS } from "../src/declared";
 import { World } from "../src/model";
 import { world } from "../src/plugin";
 import type { Task } from "../src/services";
@@ -20,7 +20,7 @@ const akindId = (w: World, name: string) => w.arrangementKindNamed(name)!.id;
 const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "navigate", "ui.list-open", "ui.cell-suffix", "services"];
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
-const H = surface(HAPPENINGS);
+const H = surface(EVENTS);
 
 let dir: string;
 let file: string;
@@ -52,7 +52,7 @@ function seed(w: World) {
 	ids.insurance = w.addArrangement({ kind: akindId(w, "Insurance"), parties: [[ids.insurer], [ids.car]], name: "Car insurance", renews: "2027-03-01" }).id;
 	w.addArrangement({ kind: akindId(w, "Lease"), parties: [[ids.insurer], [ids.me]], ends: "2025-01-31" });
 	w.addDocument({ thing: ids.car, path: "/tmp/World test/policy.pdf", title: "Policy", expires: "2027-02-01" });
-	ids.claim = w.addHappening({ title: "Windshield claim", date: "2026-11-02", involved: [ids.car, ids.insurance] }).id;
+	ids.claim = w.addEvent({ title: "Windshield claim", date: "2026-11-02", involved: [ids.car, ids.insurance] }).id;
 }
 
 async function start(services: Record<string, FakeService> = {}, caps = CAPS) {
@@ -113,19 +113,19 @@ test("subjects.list answers the people and things in the screen's order, searche
 	expect(await host!.call("subjects", "list", "everything")).toMatchObject({ ok: false, error: { code: "invalid" } });
 });
 
-test("subjects 1.1 lists arrangements and happenings too, by type, when asked", async () => {
+test("subjects 1.1 lists arrangements and events too, by type, when asked", async () => {
 	await start();
-	const answer = ((await host!.call("subjects", "list", { types: ["arrangement", "happening"] })) as any).data;
+	const answer = ((await host!.call("subjects", "list", { types: ["arrangement", "event"] })) as any).data;
 	// Ended ones are left out unless archived is asked for, as archived things are.
 	expect(answer.subjects.map((s: any) => [s.type, s.name, s.kindLabel])).toEqual([
 		["arrangement", "Me owns Blue hatchback", "Ownership"],
 		["arrangement", "Car insurance", "Insurance"],
-		["happening", "Windshield claim", "Happening"],
+		["event", "Windshield claim", "Event"],
 	]);
 	expect(answer.subjects[1]).toMatchObject({ id: String(ids.insurance), typeLabel: "Arrangement", label: "Car insurance", archived: false, self: false });
 	// 1.2: each says which World screen shows it, where its id selects it.
-	expect(answer.subjects.map((s: any) => s.screen)).toEqual(["arrangements", "arrangements", "happenings"]);
-	expect(answer.subjects[2]).toMatchObject({ typeLabel: "Happening", kind: "", date: "2026-11-02", label: "Windshield claim, Nov 2, 2026" });
+	expect(answer.subjects.map((s: any) => s.screen)).toEqual(["arrangements", "arrangements", "events"]);
+	expect(answer.subjects[2]).toMatchObject({ typeLabel: "Event", kind: "", date: "2026-11-02", label: "Windshield claim, Nov 2, 2026" });
 	const all = ((await host!.call("subjects", "list", { types: ["thing", "arrangement"], archived: true, query: "harbor" })) as any).data;
 	expect(all.subjects.map((s: any) => s.name)).toEqual(["Harbor Mutual", "Car insurance", "Harbor Mutual rents to Me"]);
 	expect(await host!.call("subjects", "list", { types: ["task"] })).toMatchObject({ ok: false, error: { code: "invalid" } });
@@ -134,8 +134,32 @@ test("subjects 1.1 lists arrangements and happenings too, by type, when asked", 
 	const got = ((await host!.call("subjects", "get", { ids: [String(ids.insurance), String(ids.claim)] })) as any).data.subjects;
 	expect(got.map((s: any) => [s.type, s.name, s.dates])).toEqual([
 		["arrangement", "Car insurance", [{ what: "Car insurance renews", date: "2027-03-01" }]],
-		["happening", "Windshield claim", []],
+		["event", "Windshield claim", []],
 	]);
+});
+
+test("callers written before 1.6 still ask for happenings: they get the events, typed event", async () => {
+	await start();
+	// OnTrack 0.45 and 0.46 ask with the types 1.1–1.5 named.
+	const old = ((await host!.call("subjects", "list", { limit: 500, types: ["thing", "arrangement", "happening"] })) as any).data;
+	const now = ((await host!.call("subjects", "list", { limit: 500, types: ["thing", "arrangement", "event"] })) as any).data;
+	expect(old).toEqual(now);
+	expect(old.subjects.filter((s: any) => s.type === "event").map((s: any) => [s.id, s.typeLabel, s.screen])).toEqual([[String(ids.claim), "Event", "events"]]);
+	expect(((await host!.call("subjects", "list", { types: ["happening"] })) as any).data.subjects.map((s: any) => s.type)).toEqual(["event"]);
+});
+
+test("recordHappening, recordEvent's name before 1.6, still records; events among its subjects are left out", async () => {
+	await start();
+	// An old OnTrack sees World's events typed `event`, a type it doesn't leave out, so it may send them.
+	const made = (await host!.call("subjects", "recordHappening", { title: "Glass replaced", subjects: [String(ids.car), String(ids.claim)], notes: "From OnTrack #7." })) as any;
+	expect(made.ok).toBe(true);
+	const w = new World(new Store(file), () => clock);
+	expect(w.event(Number(made.data.id))).toMatchObject({ title: "Glass replaced", involved: [ids.car], notes: "From OnTrack #7." });
+	w.store.close();
+	expect(await host!.call("subjects", "recordHappening", { title: "Only an event", subjects: [String(ids.claim)] })).toMatchObject({ ok: false, error: { code: "invalid", message: expect.stringContaining("events only") } });
+	expect(await host!.call("subjects", "recordHappening", { title: "Later", date: "2027-01-01" })).toMatchObject({ ok: false, error: { code: "invalid", message: expect.stringContaining("can't be after today") } });
+	// recordEvent refuses an event among its subjects, as New event does.
+	expect(await host!.call("subjects", "recordEvent", { title: "Glass replaced", subjects: [String(ids.car), String(ids.claim)] })).toMatchObject({ ok: false, error: { code: "invalid" } });
 });
 
 test("subjects.get answers each id it knows, with what's coming up about it", async () => {
@@ -152,19 +176,19 @@ test("subjects.get answers each id it knows, with what's coming up about it", as
 	expect(await host!.call("subjects", "get", { ids: [12] })).toMatchObject({ ok: false, error: { code: "invalid" } });
 });
 
-test("subjects.recordHappening records what happened, refusing what World would refuse", async () => {
+test("subjects.recordEvent records what happened, refusing what World would refuse", async () => {
 	await start();
-	const made = (await host!.call("subjects", "recordHappening", { title: "Car insurance renewed", date: "2026-12-18", subjects: [String(ids.car), String(ids.insurer)], notes: "From OnTrack #42." })) as any;
+	const made = (await host!.call("subjects", "recordEvent", { title: "Car insurance renewed", date: "2026-12-18", subjects: [String(ids.car), String(ids.insurer)], notes: "From OnTrack #42." })) as any;
 	expect(made.ok).toBe(true);
 	// 1.1: it can involve arrangements too.
-	const claim = (await host!.call("subjects", "recordHappening", { title: "Claim paid", subjects: [String(ids.insurance)] })) as any;
+	const claim = (await host!.call("subjects", "recordEvent", { title: "Claim paid", subjects: [String(ids.insurance)] })) as any;
 	const w = new World(new Store(file), () => clock);
-	expect(w.happening(Number(made.data.id))).toMatchObject({ title: "Car insurance renewed", date: "2026-12-18", involved: [ids.car, ids.insurer] });
-	expect(w.happening(Number(claim.data.id))!.involved).toEqual([ids.insurance]);
+	expect(w.event(Number(made.data.id))).toMatchObject({ title: "Car insurance renewed", date: "2026-12-18", involved: [ids.car, ids.insurer] });
+	expect(w.event(Number(claim.data.id))!.involved).toEqual([ids.insurance]);
 	w.store.close();
-	expect(await host!.call("subjects", "recordHappening", { title: "Twice", subjects: [String(ids.claim)] })).toMatchObject({ ok: false, error: { code: "invalid" } });
-	expect(await host!.call("subjects", "recordHappening", { title: "Later", date: "2027-01-01" })).toMatchObject({ ok: false, error: { code: "invalid", message: expect.stringContaining("can't be after today") } });
-	expect(await host!.call("subjects", "recordHappening", { subjects: [] })).toMatchObject({ ok: false, error: { code: "invalid" } });
+	expect(await host!.call("subjects", "recordEvent", { title: "Twice", subjects: [String(ids.claim)] })).toMatchObject({ ok: false, error: { code: "invalid" } });
+	expect(await host!.call("subjects", "recordEvent", { title: "Later", date: "2027-01-01" })).toMatchObject({ ok: false, error: { code: "invalid", message: expect.stringContaining("can't be after today") } });
+	expect(await host!.call("subjects", "recordEvent", { subjects: [] })).toMatchObject({ ok: false, error: { code: "invalid" } });
 	expect(await host!.forget("subjects")).toEqual({ ok: true });
 });
 
@@ -209,7 +233,7 @@ test("a thing's drawer lists OnTrack's tasks about it, and Make a task makes one
 	expect(dialog.id).toBe("task-new");
 	const about = dialog.children.at(-1).fields.find((f: any) => f.id === "about");
 	expect(about.value).toEqual([{ key: "thing", value: "Blue hatchback" }]);
-	expect(about.keys.map((k: any) => k.key)).toEqual(["thing", "arrangement", "happening"]);
+	expect(about.keys.map((k: any) => k.key)).toEqual(["thing", "arrangement", "event"]);
 	expect((await host!.event(T, "save-task", { dialog: "task-new" })).error).toContain("Say what the task is.");
 	await host!.event(T, "field", { form: "task-draft", field: "title", value: "Wash the car" });
 	await host!.event(T, "field", { form: "task-draft", field: "due", value: "2026-12-24" });
@@ -262,7 +286,7 @@ test("an arrangement's tasks are those about it; Make a renewal task is due when
 	expect(made[0]).toEqual({ title: "Renew Car insurance", subjects: [String(ids.insurance)], due: "2027-03-01" });
 });
 
-test("a happening's drawer lists the tasks about it, with Make a task", async () => {
+test("an event's drawer lists the tasks about it, with Make a task", async () => {
 	const made: any[] = [];
 	await start({ tasks: ontrack(made) });
 	const claim = row(H, "Windshield claim");
@@ -270,9 +294,9 @@ test("a happening's drawer lists the tasks about it, with Make a task", async ()
 	const tasks = card(claim, "Tasks");
 	expect(tasks.children[0].items.map((i: any) => i.title)).toEqual(["#9 Send the repair receipt"]);
 	await host!.event(H, "make-task", { rowId: claim.id });
-	expect(tree(H).dialog.children.at(-1).fields.find((f: any) => f.id === "about").value).toEqual([{ key: "happening", value: "Windshield claim, Nov 2, 2026" }]);
+	expect(tree(H).dialog.children.at(-1).fields.find((f: any) => f.id === "about").value).toEqual([{ key: "event", value: "Windshield claim, Nov 2, 2026" }]);
 	await host!.event(H, "field", { form: "task-draft", field: "title", value: "Ask about the excess" });
-	await host!.event(H, "field", { form: "task-draft", field: "about", value: [{ key: "happening", value: "Windshield claim, Nov 2, 2026" }, { key: "arrangement", value: "Car insurance" }] });
+	await host!.event(H, "field", { form: "task-draft", field: "about", value: [{ key: "event", value: "Windshield claim, Nov 2, 2026" }, { key: "arrangement", value: "Car insurance" }] });
 	expect((await host!.event(H, "save-task", { dialog: "task-new" })).error).toBeUndefined();
 	expect(made[0].subjects).toEqual([String(ids.claim), String(ids.insurance)]);
 });
@@ -392,7 +416,7 @@ const S = surface(SETTINGS);
 const notified = () => host!.serviceNotifies.map(({ service, ids, answering }) => ({ service, ...(ids && { ids: [...ids].sort() }), ...(answering && { answering: answering.plugin }) }));
 const sorted = (...xs: number[]) => xs.map(String).sort();
 
-test("a change to a thing, an arrangement or a happening tells subjects' consumers its id, once it's written", async () => {
+test("a change to a thing, an arrangement or an event tells subjects' consumers its id, once it's written", async () => {
 	await start({}, SIGNALS);
 	expect(notified()).toEqual([]);
 	await host!.event(T, "field", { form: "thing", field: "notes", value: "Oil every 10,000 km.", rowId: String(ids.car) });
@@ -405,10 +429,10 @@ test("a change to a thing, an arrangement or a happening tells subjects' consume
 	await host!.event(A, "field", { form: "arrangement", field: "renews", value: "2027-04-01", rowId: String(ids.insurance) });
 	// The insurer's and the car's dates are the insurance's renewal too.
 	expect(notified()[2]).toEqual({ service: "subjects", ids: sorted(ids.car, ids.insurer, ids.insurance) });
-	await host!.event(H, "field", { form: "happening", field: "title", value: "Windshield replaced", rowId: String(ids.claim) });
+	await host!.event(H, "field", { form: "event", field: "title", value: "Windshield replaced", rowId: String(ids.claim) });
 	expect(notified()[3]).toEqual({ service: "subjects", ids: [String(ids.claim)] });
 	// An edit that changes nothing writes nothing and says nothing.
-	await host!.event(H, "field", { form: "happening", field: "title", value: "Windshield replaced", rowId: String(ids.claim) });
+	await host!.event(H, "field", { form: "event", field: "title", value: "Windshield replaced", rowId: String(ids.claim) });
 	// A measurement isn't in a subject's answer.
 	await host!.event(T, "add-measurement", { rowId: String(ids.car) });
 	await host!.event(T, "field", { form: "measurement-draft", field: "quantity", value: "Odometer" });
@@ -428,9 +452,9 @@ test("a change to a kind says anything may have changed", async () => {
 	expect(notified()).toEqual([{ service: "subjects" }]);
 });
 
-test("a happening recorded answering a consumer's call reaches that consumer as its own", async () => {
+test("an event recorded answering a consumer's call reaches that consumer as its own", async () => {
 	await start({}, SIGNALS);
-	const answer = await host!.call("subjects", "recordHappening", { title: "Oil change", subjects: [String(ids.car)] }, { caller: { plugin: "ontrack" } });
+	const answer = await host!.call("subjects", "recordEvent", { title: "Oil change", subjects: [String(ids.car)] }, { caller: { plugin: "ontrack" } });
 	expect(answer.ok).toBe(true);
 	await host!.idle();
 	expect(notified()).toEqual([{ service: "subjects", ids: [(answer as any).data.id], answering: "ontrack" }]);
@@ -442,7 +466,7 @@ test("a happening recorded answering a consumer's call reaches that consumer as 
 test("without services.changes World sends no signals and works as before", async () => {
 	await start({}, [...CAPS, "in-view"]);
 	await host!.event(T, "field", { form: "thing", field: "name", value: "Blue Civic", rowId: String(ids.car) });
-	expect((await host!.call("subjects", "recordHappening", { title: "Oil change" })).ok).toBe(true);
+	expect((await host!.call("subjects", "recordEvent", { title: "Oil change" })).ok).toBe(true);
 	await host!.idle();
 	expect(host!.serviceNotifies).toEqual([]);
 	expect(host!.invalid).toEqual([]);
@@ -690,7 +714,7 @@ function money(books: { subject: Books; context: Books }, calls: any[] = []): Fa
 const fuel = { date: "2026-12-04", amount: -6_000, counterparty: "Northside Garage", account: "Transport: Fuel", entry: 31 };
 const repair = { date: "2026-11-02", amount: -118_000, counterparty: "", account: "Transport: Car upkeep", entry: 12 };
 
-test("Money's card: spent and earned this year for a thing (as subject), an arrangement and a happening (as context); lines open in Money", async () => {
+test("Money's card: spent and earned this year for a thing (as subject), an arrangement and an event (as context); lines open in Money", async () => {
 	const calls: any[] = [];
 	const books = { subject: {} as Books, context: {} as Books };
 	await start({ attributions: money(books, calls) }, [...CAPS, "navigate.plugins", "services.changes"]);
