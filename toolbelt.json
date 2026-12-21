@@ -12,7 +12,7 @@
   "entry": "index.js",
   "repo": "tkarakai/toolbelt-world",
   "requires": {
-    "host": ">=0.41.0",
+    "host": ">=0.49.0",
     "bun": ">=1.3.0",
     "platforms": [
       "portable"
@@ -28,7 +28,8 @@
       "agent.lists",
       "ui.tag-multiple",
       "ui.options-field",
-      "ui.recurrence-field"
+      "ui.recurrence-field",
+      "ui.typed-values"
     ],
     "optional": [
       "event.unchanged",
@@ -42,7 +43,10 @@
       "ui.rich-tag-picker",
       "navigate.plugins",
       "services.changes",
-      "ui.group-add"
+      "ui.group-add",
+      "preferences",
+      "ui.collapsible-cards",
+      "ui.card-segments"
     ]
   },
   "data": {

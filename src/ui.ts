@@ -2,14 +2,14 @@
 // what agents are told: People & things (a thing's drawer lists its arrangements and what happened
 // to it), Arrangements (each with its kind's roles and who is in them), Events, and Settings
 // (the kinds of people and things, and of arrangement), each with its dialogs.
-import type { Context, Facts, Field, Hue, Node, Row, TagCatalog, TagKey, View } from "@toolbelt/sdk";
+import { typed, type Context, type Facts, type Field, type Hue, type Node, type Row, type Segment, type Tag, type TagCatalog, type TagKey, type TextValue, type View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
 
 import { ARCHIVED, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, THINGS, thingFacts, ui } from "./declared";
-import { moneyWords, NO_MONEY, type As, type MoneyView } from "./money";
+import { NO_MONEY, type As, type MoneyView } from "./money";
 import type { Task } from "./services";
-import { dateWords, fileName, ICONS, listWords, MAX_ROLES, measured, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Thing, World } from "./model";
-import { numberWords } from "./amounts";
+import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
+import { currencyChoices, decimalsOf, numberWords, preferences, suggestedUnits } from "./format";
 import { formId, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, TERM_FACT_CHOICES, termType, type RawFields } from "./terms";
 import { renewalDates, type OccurrenceState } from "./facets";
 import { OCCURRENCE_TERMS, SERVICE, type Occurrence } from "./occurrences";
@@ -23,7 +23,8 @@ export type DraftParty = { thing: number; share: number | null };
 /** New arrangement's draft: its kind's id (0: none chosen yet) or a new kind's name, and the things in each of its kind's roles, by position. */
 export type ArrangementDraft = { dialog: "arrangement-new"; kind: number; newKind: string; roles: DraftParty[][]; name: string; starts: string; renews: string; ends: string; replaces: string; parent: string; notes: string; error?: string };
 export type EventDraft = { dialog: "event-new"; error?: string } & EventState;
-export type MeasurementDraft = { dialog: "measurement-new"; thing: number; quantity: string; value: string; unit: string; date: string; notes: string; error?: string };
+/** `value` as the number field sends it (an agent's may be text). */
+export type MeasurementDraft = { dialog: "measurement-new"; thing: number; quantity: string; value: number | string | null; unit: string; date: string; notes: string; error?: string };
 /** Add document's draft, or Edit document's (with the document's id). */
 export type DocumentDraft = { dialog: "document-new" | "document-edit"; thing: number; doc?: number; path: string; title: string; expires: string; notes: string; error?: string };
 /** Make a task's draft, until Save makes it in OnTrack. */
@@ -31,8 +32,8 @@ export type TaskDraft = { dialog: "task-new"; title: string; due: string; about:
 /** Change kind: an arrangement moving to a kind where some of its people and things have no role. */
 /** Change kind's draft: the kind an arrangement is changing to, or the name of a new one (`kind` 0), made on confirm. */
 export type KindChangeDraft = { dialog: "kind-change"; arrangement: number; kind: number; newKind: string; error?: string };
-/** Edit dates' draft: when a thing was in a role, and its share (text, as typed) where the role carries shares. */
-export type AssignmentDraft = { dialog: "assignment-edit"; arrangement: number; assignment: number; from: string; to: string; share: string; error?: string };
+/** Edit dates' draft: when a thing was in a role, and its share where the role carries shares (a percentage as the number field sends it; null: not known). */
+export type AssignmentDraft = { dialog: "assignment-edit"; arrangement: number; assignment: number; from: string; to: string; share: number | string | null; error?: string };
 /**
  * A term's dialogs' draft: Add term (`term-new`), Edit (`term-edit`: corrects the segment `segment`,
  * the one in effect on `at`) and Change from a date (`term-change`: new fields from `from`). `raw`
@@ -48,7 +49,7 @@ export type ArrangementKindDraft = { dialog: "arrangement-kind"; id?: number; na
 /** Deleting a kind (or kind of arrangement) something is of: where those go. */
 export type MoveDraft = { dialog: "kind-delete" | "arrangement-kind-delete"; id: number; to: string; error?: string };
 /** Remind me's draft: the reminder's target and kind, on or off, and its days before as typed. */
-export type ReminderDraft = { dialog: "reminder"; target: number; for: ReminderFor; title: string; active: boolean; days: string; error?: string };
+export type ReminderDraft = { dialog: "reminder"; target: number; for: ReminderFor; title: string; active: boolean; days: number | string | null; error?: string };
 export type Draft = ThingDraft | ArrangementDraft | EventDraft | MeasurementDraft | DocumentDraft | TaskDraft | KindChangeDraft | AssignmentDraft | TermDraft | KindDraft | ArrangementKindDraft | MoveDraft | ReminderDraft;
 
 /**
@@ -73,11 +74,53 @@ export function occurrenceWords(o: Occurrence, s: OccurrenceState): string {
 	return s.facets.summary ?? "Open";
 }
 const occurrenceIcon = (s: OccurrenceState, today: string, date: string) =>
-	s.status.state === "succeeded" ? "circle-check" : s.status.state === "canceled" ? "circle-slash" : s.status.state === "failed" ? "circle-x" : date < today ? "circle-alert" : "circle-dashed";
+	s.status.state === "succeeded" ? "circle-check" : s.status.state === "canceled" ? "circle-slash" : s.status.state === "failed" ? "circle-x" : date < today ? (s.unconfirmed ? "circle-help" : "circle-alert") : "circle-dashed";
+
+/** Whole days from `from` to `to` (local dates). */
+const daysFrom = (from: string, to: string) => Math.round((Date.UTC(+to.slice(0, 4), +to.slice(5, 7) - 1, +to.slice(8, 10)) - Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8, 10))) / 86_400_000);
+
+/** An occurrence's status as a pill, readable at a glance: Settled, Done, Overdue, Due today, Due in 5 days, Upcoming. */
+export function occurrencePill(o: Occurrence, s: OccurrenceState, today: string): Tag {
+	const state = s.status.state;
+	if (state === "succeeded") return { text: o.type === SERVICE ? "Done" : "Settled", color: "success", icon: "check" };
+	if (state === "canceled") return { text: "Canceled", color: "muted" };
+	if (state === "failed") return { text: "Failed", color: "danger" };
+	const n = daysFrom(today, o.date);
+	// Without Money nothing says whether a past one was paid: it's unconfirmed, not overdue.
+	if (n < 0 && s.unconfirmed) return { text: "Not confirmed", color: "muted", tooltip: `${s.unconfirmed}, so World can't tell whether it was paid` };
+	if (n < 0) return { text: "Overdue", color: "danger" };
+	if (n === 0) return { text: "Due today", color: "warning" };
+	if (n === 1) return { text: "Due tomorrow", color: "warning" };
+	if (n <= 7) return { text: `Due in ${n} days`, color: "warning" };
+	if (n <= 30) return { text: `Due in ${n} days`, color: "info" };
+	return { text: "Upcoming", color: "muted" };
+}
+
+/** What an occurrence's line says under its name: when it was due, and what Money or the events said ("Paid on Dec 5, 2026", "$500 of $2,000 paid"). */
+function occurrenceLine(o: Occurrence, s: OccurrenceState): TextValue {
+	const state = s.status.state;
+	// Settled or done: when (Money's or the event's words); otherwise when it's due, and how much is paid.
+	if (state === "succeeded") return s.facets.summary ?? s.status.reason ?? typed.text`Was due ${typed.date(o.date)}`;
+	const why = state === "open" ? (s.facets.progress && s.facets.progress.value > 0 ? s.facets.progress.text : undefined) : s.status.reason;
+	return why ? typed.text`Due ${typed.date(o.date)} · ${why}` : typed.text`Due ${typed.date(o.date)}`;
+}
+
+/** What a schedule's occurrence asks for: the amount (or estimate) of the period it falls in, in its currency. */
+function occurrenceAmount(w: World, o: Occurrence): TextValue | undefined {
+	const t = w.term(o.term);
+	if (!t || o.type === SERVICE) return undefined;
+	const seg = t.timeline[w.segmentOn(t.timeline, o.date)];
+	const f = seg?.fields;
+	const minor = typeof f?.amount === "number" ? f.amount : typeof f?.estimate === "number" ? f.estimate : undefined;
+	if (minor === undefined || typeof f?.currency !== "string") return undefined;
+	const amount = typed.money(minor, f.currency);
+	return f.variable ? typed.text`≈ ${amount}` : amount;
+}
 
 /** One reminder's line: off, or how long before, then the next deadline and its task ("next: Rent, Feb 2027 → OnTrack #142"). */
-function reminderLine(w: World, r: Reminder | undefined, service: boolean): string {
-	if (!r || !r.active) return "Off";
+function reminderLine(w: World, r: Reminder | undefined, service: boolean, pill: boolean): string {
+	// With a pill saying On or Off, an off one's line says what Remind me would do.
+	if (!r || !r.active) return pill ? "No reminder" : "Off";
 	const next = nextDeadline(w, r);
 	const when = reminderWords(r, service);
 	if (!next) return when;
@@ -85,6 +128,9 @@ function reminderLine(w: World, r: Reminder | undefined, service: boolean): stri
 	const then = task?.number ? ` → OnTrack #${task.number}` : task?.pending ? " → asking OnTrack…" : `, task on ${dateWords(shiftDate(deadline.due, -r.days, "days") < w.today() ? w.today() : shiftDate(deadline.due, -r.days, "days"))}`;
 	return `${when} · next: ${deadline.label}${then}`;
 }
+
+/** Whether a reminder is on, as a pill after its name. */
+const reminderPill = (on: boolean): Tag => (on ? { text: "On", color: "success", icon: "bell-ring" } : { text: "Off", color: "muted" });
 
 /** What the Reminders card says about OnTrack: nothing when its tasks take link policies. */
 function reminderNotes(c: CoordinationView): Node[] {
@@ -95,52 +141,65 @@ function reminderNotes(c: CoordinationView): Node[] {
 	return notes;
 }
 
+type ReminderItem = { id: string; title: string; date?: string; subtitle: string; on: boolean };
+
+/** A reminder as a list item: its name, On or Off as a pill (with `ui.cell-suffix`), what it does, and its date on the right. */
+function reminderItem({ id, title, date, subtitle, on }: ReminderItem, pill: boolean, list: string) {
+	return {
+		id,
+		title: pill || !date ? title : `${title} (${dateWords(date)})`,
+		subtitle,
+		icon: on ? "bell-ring" : "bell-off",
+		...(pill && { suffix: reminderPill(on), ...(date && { meta: typed.date(date) }) }),
+		actions: ui.itemActions(list),
+	};
+}
+
 /** An arrangement's reminders: one per schedule or interval term, its last day to cancel and its end. */
-function remindersCard(w: World, a: Arrangement, c: CoordinationView): Node[] {
+function remindersCard(w: World, a: Arrangement, c: CoordinationView, ctx?: Context): Node[] {
+	const pill = !!ctx?.capabilities.has("ui.cell-suffix");
 	const mine = (target: number, kind: ReminderFor) => c.reminders.find((r) => r.target === target && r.for === kind);
-	const items = [
+	const items: ReminderItem[] = [
 		...w
 			.termsOf(a.id)
 			.filter((t) => (OCCURRENCE_TERMS as readonly string[]).includes(t.type))
-			.map((t) => ({ id: `term:${t.id}`, title: t.name, subtitle: reminderLine(w, mine(t.id, "occurrences"), t.type === SERVICE), on: !!mine(t.id, "occurrences")?.active })),
+			.map((t) => ({ id: `term:${t.id}`, title: t.name, subtitle: reminderLine(w, mine(t.id, "occurrences"), t.type === SERVICE, pill), on: !!mine(t.id, "occurrences")?.active })),
 		...(() => {
 			const { cancelBy } = renewalDates(w, a);
-			return cancelBy ? [{ id: "cancel-by", title: `Last day to cancel (${dateWords(cancelBy)})`, subtitle: reminderLine(w, mine(a.id, "cancel-by"), false), on: !!mine(a.id, "cancel-by")?.active }] : [];
+			return cancelBy ? [{ id: "cancel-by", title: pill ? "Cancel by" : "Last day to cancel", date: cancelBy, subtitle: reminderLine(w, mine(a.id, "cancel-by"), false, pill), on: !!mine(a.id, "cancel-by")?.active }] : [];
 		})(),
-		...(a.ends && a.ends >= w.today() ? [{ id: "ends", title: `Ends (${dateWords(a.ends)})`, subtitle: reminderLine(w, mine(a.id, "ends"), false), on: !!mine(a.id, "ends")?.active }] : []),
+		...(a.ends && a.ends >= w.today() ? [{ id: "ends", title: "Ends", date: a.ends, subtitle: reminderLine(w, mine(a.id, "ends"), false, pill), on: !!mine(a.id, "ends")?.active }] : []),
 	];
 	if (!items.length) return [];
+	const on = items.filter((i) => i.on).length;
 	return [
 		{
 			type: "card",
 			id: "reminders",
 			title: "Reminders",
-			children: [...reminderNotes(c), { type: "list", id: "reminders", of: "reminders", items: items.map(({ on, ...i }) => ({ ...i, icon: on ? "bell-ring" : "bell-off", actions: ui.itemActions("reminders") })) }],
+			description: on ? `${on} of ${items.length} on` : "All off",
+			children: [...reminderNotes(c), { type: "list", id: "reminders", of: "reminders", items: items.map((i) => reminderItem(i, pill, "reminders")) }],
 		},
 	];
 }
 
 /** A thing's expiry reminders: one per document with an expiry date. */
-function expiryRemindersCard(w: World, t: Thing, c: CoordinationView): Node[] {
+function expiryRemindersCard(w: World, t: Thing, c: CoordinationView, ctx?: Context): Node[] {
+	const pill = !!ctx?.capabilities.has("ui.cell-suffix");
 	const docs = w.documentsOf(t.id).filter((d) => d.expires && d.expires >= w.today());
 	if (!docs.length) return [];
+	const items = docs.map((d): ReminderItem => {
+		const r = c.reminders.find((x) => x.target === d.id && x.for === "expires");
+		return { id: `expires:${d.id}`, title: `${d.title} expires`, date: d.expires, subtitle: reminderLine(w, r, false, pill), on: !!r?.active };
+	});
+	const on = items.filter((i) => i.on).length;
 	return [
 		{
 			type: "card",
 			id: "expiry-reminders",
 			title: "Reminders",
-			children: [
-				...reminderNotes(c),
-				{
-					type: "list",
-					id: "expiry-reminders",
-					of: "expiry-reminders",
-					items: docs.map((d) => {
-						const r = c.reminders.find((x) => x.target === d.id && x.for === "expires");
-						return { id: `expires:${d.id}`, title: `${d.title} expires (${dateWords(d.expires)})`, subtitle: reminderLine(w, r, false), icon: r?.active ? "bell-ring" : "bell-off", actions: ui.itemActions("expiry-reminders") };
-					}),
-				},
-			],
+			description: on ? `${on} of ${items.length} on` : "All off",
+			children: [...reminderNotes(c), { type: "list", id: "expiry-reminders", of: "expiry-reminders", items: items.map((i) => reminderItem(i, pill, "expiry-reminders")) }],
 		},
 	];
 }
@@ -155,8 +214,8 @@ export function reminderDialog(d: ReminderDraft) {
 			...errorText(d.error),
 			ui.form("reminder-draft", {
 				facts: { ...(d.active && { active: true }) },
-				values: { active: d.active, days: d.days },
-				fields: { days: { placeholder: "5", description: d.for === "occurrences" ? "0 makes the task on the day it's due." : "0 makes the task on the day itself." } },
+				values: { active: d.active, days: typeof d.days === "number" ? d.days : null },
+				fields: { days: { placeholder: "5", decimals: 0, min: 0, max: 366, unit: "days", description: d.for === "occurrences" ? "0 makes the task on the day it's due." : "0 makes the task on the day itself." } },
 			}),
 		],
 	});
@@ -177,7 +236,7 @@ export const arrangementDraftIn = (w: World, groups: readonly unknown[]): Arrang
 
 export const eventDraft = (today: string, involved: number[] = []): EventDraft => ({ dialog: "event-new", title: "", date: today, involved, notes: "" });
 
-export const measurementDraft = (thing: number, today: string): MeasurementDraft => ({ dialog: "measurement-new", thing, quantity: "", value: "", unit: "", date: today, notes: "" });
+export const measurementDraft = (thing: number, today: string, last?: { quantity: string; unit: string }): MeasurementDraft => ({ dialog: "measurement-new", thing, quantity: last?.quantity ?? "", value: null, unit: last?.unit ?? "", date: today, notes: "" });
 export const documentDraft = (thing: number, d?: Document, shown = ""): DocumentDraft =>
 	d ? { dialog: "document-edit", thing, doc: d.id, path: shown, title: d.title, expires: d.expires, notes: d.notes } : { dialog: "document-new", thing, path: "", title: "", expires: "", notes: "" };
 
@@ -265,6 +324,9 @@ export function assignmentDates(s: Pick<Assignment, "from" | "to">): string {
 	if (s.to) return `Until ${dateWords(s.to)}`;
 	return "";
 }
+/** The same as a typed value, for a list's meta: dates ToolBelt writes by the person's region. */
+const assignmentSpan = (s: Pick<Assignment, "from" | "to">): TextValue =>
+	s.from && s.to ? typed.text`${typed.date(s.from)} – ${typed.date(s.to)}` : s.from ? typed.text`Since ${typed.date(s.from)}` : typed.text`Until ${typed.date(s.to)}`;
 /** The same mid-sentence: "since Mar 3, 2021". */
 const assignmentDatesInline = (s: Pick<Assignment, "from" | "to">) => assignmentDates(s).replace(/^(Since|Until) /, (m) => m.toLowerCase());
 
@@ -282,7 +344,7 @@ function arrangementsCard(w: World, t: Thing, labels: Map<number, string>, ctx: 
 					id: "arrangements",
 					items: mine.map((a) => {
 						const kind = w.arrangementKindOf(a);
-						const next = w.ended(a) ? `Ended ${dateWords(a.ends)}` : a.renews ? `Renews ${dateWords(a.renews)}` : a.ends ? `Ends ${dateWords(a.ends)}` : undefined;
+						const next = w.ended(a) ? typed.text`Ended ${typed.date(a.ends)}` : a.renews ? typed.text`Renews ${typed.date(a.renews)}` : a.ends ? typed.text`Ends ${typed.date(a.ends)}` : undefined;
 						const roles = w.rolesOf(a, t.id).map((r) => {
 							const held = r.role.shares && r.assignment.share !== undefined ? ` ${shareWords(r.assignment.share)}` : "";
 							return r.current ? `${r.role.name}${held}` : `${r.role.name}${held}, ${assignmentDatesInline(r.assignment) || "before"}`;
@@ -302,7 +364,7 @@ function happenedCard(w: World, id: number, subjects: SubjectLabels, ctx: Contex
 	const shown = all.slice(0, HAPPENED_SHOWN);
 	const items = shown.map((h) => {
 		const others = w.involvedLabels({ involved: h.involved.filter((x) => x !== id) }, subjects.thing, subjects.arrangement);
-		return { id: String(h.id), title: h.title, icon: "history", meta: dateWords(h.date), ...(others.length && { subtitle: others.join(", ") }) };
+		return { id: String(h.id), title: h.title, icon: "history", meta: typed.date(h.date), ...(others.length && { subtitle: others.join(", ") }) };
 	});
 	return {
 		type: "card",
@@ -318,8 +380,9 @@ function happenedCard(w: World, id: number, subjects: SubjectLabels, ctx: Contex
 }
 
 /** A thing's documents: links to files where they are, each with whether it's there and its expiry. */
-function documentsCard(w: World, t: Thing): Node {
+function documentsCard(w: World, t: Thing, ctx: Context): Node {
 	const docs = w.documentsOf(t.id);
+	const suffix = ctx.capabilities.has("ui.cell-suffix");
 	return {
 		type: "card",
 		title: "Documents",
@@ -334,8 +397,13 @@ function documentsCard(w: World, t: Thing): Node {
 						items: docs.map((d) => {
 							const file = w.filePath(d);
 							const there = existsSync(file);
-							const meta = !there ? "File missing" : w.expired(d) ? `Expired ${dateWords(d.expires)}` : d.expires ? `Expires ${dateWords(d.expires)}` : undefined;
-							return { id: String(d.id), title: d.title, subtitle: w.shownPath(d), icon: there ? `file:${file}` : "file-x", ...(meta && { meta }), actions: ui.itemActions("documents") };
+							// Its state at a glance: a missing file, expired, or expiring within a month, as a pill after the title.
+							const soon = !!d.expires && !w.expired(d) && d.expires <= shiftDate(w.today(), 30, "days");
+							const pill: Tag | undefined = !there ? { text: "File missing", color: "danger" } : w.expired(d) ? { text: "Expired", color: "danger" } : soon ? { text: "Expires soon", color: "warning" } : undefined;
+							// Below the title, when it expires and the file's name: the title keeps the width.
+							const name = fileName(w.shownPath(d));
+							const subtitle = w.expired(d) ? typed.text`Expired ${typed.date(d.expires)} · ${name}` : d.expires ? typed.text`Expires ${typed.date(d.expires)} · ${name}` : name;
+							return { id: String(d.id), title: d.title, subtitle, icon: there ? `file:${file}` : "file-x", ...(pill && (suffix ? { suffix: pill } : !there && { meta: "File missing" })), actions: ui.itemActions("documents") };
 						}),
 					},
 				],
@@ -358,7 +426,8 @@ function measurementsCard(w: World, t: Thing): Node {
 						type: "list",
 						id: "measurements",
 						of: "measurements",
-						items: shown.map((m) => ({ id: String(m.id), title: measured(m), subtitle: m.notes ? `${m.quantity} · ${m.notes}` : m.quantity, meta: dateWords(m.date), icon: "ruler", actions: ui.itemActions("measurements") })),
+						// What was read and when on the left, the reading itself on the right, where figures line up.
+							items: shown.map((m) => ({ id: String(m.id), title: m.quantity, subtitle: m.notes ? typed.text`${typed.date(m.date)} · ${m.notes}` : typed.date(m.date), meta: reading(m), icon: "ruler", actions: ui.itemActions("measurements") })),
 					},
 					...(all.length > shown.length ? [{ type: "text" as const, text: `And ${plural(all.length - shown.length, "earlier reading")}.`, tone: "muted" as const }] : []),
 				],
@@ -370,7 +439,10 @@ const latest = (w: World, t: Thing) =>
 	w
 		.quantities(t.id)
 		.slice(0, STATS_SHOWN)
-		.map((q) => ({ label: q.quantity, value: measured(q.latest), hint: dateWords(q.latest.date) }));
+		.map((q) => ({ label: q.quantity, value: reading(q.latest), hint: dateWords(q.latest.date) }));
+
+/** A reading as a typed value, in the unit it was recorded in (`fixed`: an odometer in km reads km), its number by the person's region. */
+const reading = (m: { value: number; unit: string }): TextValue => (m.unit ? typed.quantity(m.value, m.unit, { decimals: decimalsOf(m.value), fixed: true }) : typed.number(m.value, decimalsOf(m.value)));
 
 /**
  * The tasks in OnTrack about some of World's things, with an action to make one. Nothing when
@@ -388,7 +460,7 @@ function tasksCard(view: TasksView, about: number[], actions: ReturnType<typeof 
 						{
 							type: "list",
 							id: "tasks",
-							items: mine.map((t) => ({ id: t.id, title: `#${t.number} ${t.title}`, subtitle: t.stateLabel, icon: t.done ? "circle-check" : "circle", ...(t.due && { meta: `Due ${dateWords(t.due.slice(0, 10))}` }) })),
+							items: mine.map((t) => ({ id: t.id, title: `#${t.number} ${t.title}`, subtitle: t.stateLabel, icon: t.done ? "circle-check" : "circle", ...(t.due && { meta: typed.text`Due ${typed.date(t.due.slice(0, 10))}` }) })),
 							// Clicking one opens it in OnTrack, where the provider says it shows (`tasks` 1.1, `navigate.plugins`).
 							...(ctx.capabilities.has("ui.list-open") && ctx.capabilities.has("navigate.plugins") && mine.some((t) => t.screen) && { open: ui.action("open-task") }),
 						},
@@ -410,16 +482,17 @@ function moneyCard(view: MoneyView, as: As, id: number, ctx: Context): Node[] {
 		: !a.portions
 			? [{ type: "text", text: empty, tone: "muted" }]
 			: [
-					{ type: "text", text: `Spent ${moneyWords(a.spent, a.currency, a.decimals)} · earned ${moneyWords(a.earned, a.currency, a.decimals)} this year` },
+					{ type: "stats", items: [{ label: "Spent this year", value: typed.money(a.spent, a.currency) }, { label: "Earned this year", value: typed.money(a.earned, a.currency) }] },
 					{
 						type: "list",
 						id: "money",
 						items: a.lines.map((l, i) => ({
 							id: `${as}:${i}`,
 							title: l.counterparty || l.account,
-							subtitle: [l.counterparty ? l.account : "", dateWords(l.date)].filter(Boolean).join(" · "),
+							subtitle: l.counterparty && l.account ? typed.text`${l.account} · ${typed.date(l.date)}` : typed.date(l.date),
 							icon: l.amount < 0 ? "arrow-up-right" : "arrow-down-left",
-							meta: `${l.amount > 0 ? "+" : l.amount < 0 ? "−" : ""}${moneyWords(Math.abs(l.amount), a.currency, a.decimals)}`,
+							// Money in with a plus, money out with a minus, as a statement reads.
+							meta: l.amount > 0 ? typed.text`+${typed.money(l.amount, a.currency)}` : typed.money(l.amount, a.currency),
 						})),
 						// Clicking one opens its entry in Money (`navigate.plugins`).
 						...(ctx.capabilities.has("ui.list-open") && ctx.capabilities.has("navigate.plugins") && { open: ui.action("open-money-line") }),
@@ -452,8 +525,8 @@ function thingRow(w: World, t: Thing, subjects: SubjectLabels, ctx: Context, tas
 			...tasksCard(tasks, [t.id], [ui.action("make-task")], "No open tasks about it.", ctx),
 			...moneyCard(money, "subject", t.id, ctx),
 			...arrangementsCard(w, t, labels, ctx),
-			documentsCard(w, t),
-			...expiryRemindersCard(w, t, c),
+			documentsCard(w, t, ctx),
+			...expiryRemindersCard(w, t, c, ctx),
 			measurementsCard(w, t),
 			happenedCard(w, t.id, subjects, ctx),
 			...history(ctx, t.id, t.created),
@@ -498,7 +571,8 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 				id: "things",
 				columns: [
 					{ key: "name", title: "Name", grow: true },
-					{ key: "kind", title: "Kind", width: 130, optional: true },
+					// Rows are grouped by kind: on a narrow screen Kind goes first.
+					{ key: "kind", title: "Kind", width: 130, optional: true, priority: 10 },
 					{ key: "updated", title: "Updated", width: 120, optional: true },
 				],
 				actions: ui.rowActions("things"),
@@ -532,13 +606,16 @@ function taskDialog(d: TaskDraft, subjects: SubjectLabels, ctx: Context) {
 }
 
 function measurementDialog(d: MeasurementDraft) {
+	// The units World suggests follow the person's measurement system (km or mi, kg or lb).
+	const units = suggestedUnits();
 	return ui.dialog("measurement-new", {
 		submit: { label: "Save" },
 		children: [
 			...errorText(d.error),
 			ui.form("measurement-draft", {
-				values: { quantity: d.quantity, value: d.value, unit: d.unit, date: d.date, notes: d.notes },
-				fields: { quantity: { placeholder: "Odometer, Weight…", autofocus: true }, value: { placeholder: "84,900" }, unit: { placeholder: "km, kg…" } },
+				values: { quantity: d.quantity, value: typeof d.value === "number" ? d.value : null, unit: d.unit, date: d.date, notes: d.notes },
+				// With a quantity to start with, the value has the focus.
+				fields: { quantity: { placeholder: "Odometer, Weight…", ...(!d.quantity && { autofocus: true }) }, value: { placeholder: numberWords(84_900), decimals: 6, ...(d.unit && { unit: d.unit }), ...(!!d.quantity && { autofocus: true }) }, unit: { placeholder: `${units.distance}, ${units.weight}…` }, notes: { rows: 2 } },
 			}),
 		],
 	});
@@ -581,40 +658,83 @@ const partiesNow = (w: World, a: Arrangement, role: { id: number }): DraftParty[
 	w.inRole(a, role.id).map((thing) => ({ thing, share: a.assignments.find((s) => s.role === role.id && s.thing === thing && w.current(s))?.share ?? null }));
 
 /** An arrangement's terms: each in words, with Add term, and each item's Edit, Change from a date and Delete. */
-function termsCard(w: World, a: Arrangement, c: CoordinationView = NO_COORDINATION, ctx?: Context): Node {
+function termsCard(w: World, a: Arrangement, c: CoordinationView = NO_COORDINATION, ctx?: Context): Node[] {
 	const terms = w.termsOf(a.id);
-	const today = w.today();
-	// Each schedule's and interval's recent and next occurrences, with whether they're paid or done; one opens in Money, or its event.
-	const occurrences = terms.flatMap((t) => c.occurrences.get(t.id) ?? []);
-	return {
-		type: "card",
-		id: "terms",
-		title: "Terms",
-		actions: [ui.action("add-term")],
-		children: !terms.length
-			? [{ type: "text", text: "What it says in numbers and dates: rent, a premium, a salary.", tone: "muted" }]
-			: [
-					// A list's subtitle is one line, cut short in a drawer: each term in a few words there, and in
-					// full below, where text wraps.
-					{ type: "list", id: "terms", of: "terms", items: terms.map((t) => ({ id: String(t.id), title: t.name, subtitle: w.termBrief(t), icon: "receipt", actions: ui.itemActions("terms") })) },
-					...terms.map((t): Node => {
-						const next = w.termNext(t);
-						return { type: "text", text: next ? `${w.termWords(t)}. ${next}` : w.termWords(t), tone: "muted" };
-					}),
-					...(occurrences.length
-						? [
-								{
-									type: "list" as const,
-									id: "occurrences",
-									items: occurrences.map(({ o, state }) => ({ id: o.id, title: o.label, subtitle: occurrenceWords(o, state), icon: occurrenceIcon(state, today, o.date), ...(state.facets.progress?.text && state.facets.progress.value > 0 && state.status.state === "open" && { meta: state.facets.progress.text }) })),
-									...(ctx?.capabilities.has("ui.list-open") && ctx.capabilities.has("navigate.plugins") && { open: ui.action("open-occurrence") }),
-								},
-							]
-						: []),
-				],
-	};
+	if (!terms.length) return [{ type: "card", id: "terms", title: "Terms", actions: [ui.action("add-term")], children: [{ type: "text", text: "What it says in numbers and dates: rent, a premium, a salary.", tone: "muted" }] }];
+	const collapsible = !!ctx?.capabilities.has("ui.collapsible-cards");
+	return [
+		{
+			type: "card",
+			id: "terms",
+			title: "Terms",
+			actions: [ui.action("add-term")],
+			children: [
+				// Each term in a few words (a list's subtitle is one line); "In words" below has them in full.
+				{ type: "list", id: "terms", of: "terms", items: terms.map((t) => ({ id: String(t.id), title: t.name, subtitle: w.termBrief(t), icon: "receipt", actions: ui.itemActions("terms") })) },
+				// Without collapsible cards the full readings follow in this card.
+				...(collapsible ? [] : termReadings(w, terms)),
+			],
+		},
+		...(collapsible ? [{ type: "card", id: "term-words", title: "In words", collapsible: true, description: "Each term in full, with what's next", children: termReadings(w, terms) } satisfies Node] : []),
+		...dueCard(w, terms, c, ctx),
+	];
 }
 
+/** Each term's reading in full, with what comes next: "Rent: Tenants pay Landlord $2,000.00 monthly from Jan 1, 2026. Next due Jan 1, 2027." */
+function termReadings(w: World, terms: Term[]): Node[] {
+	return terms.map((t): Node => {
+		const next = w.termNext(t);
+		return { type: "text", text: next ? `${w.termWords(t)}. ${next}` : w.termWords(t), tone: "muted" };
+	});
+}
+
+const PILL_SEGMENT: Record<string, Segment> = { success: { color: "green" }, danger: { color: "red" }, warning: { color: "amber" }, info: { color: "blue" }, muted: { hollow: true } };
+
+/**
+ * Due dates: each schedule's and interval's recent and next occurrences, oldest first, with whether
+ * they're paid or done; one opens in Money, or its event. Its header sums them up while it's closed.
+ */
+function dueCard(w: World, terms: Term[], c: CoordinationView, ctx?: Context): Node[] {
+	const today = w.today();
+	const occurrences = terms.flatMap((t) => c.occurrences.get(t.id) ?? []).sort((x, y) => x.o.date.localeCompare(y.o.date) || x.o.termName.localeCompare(y.o.termName));
+	if (!occurrences.length) return [];
+	const suffix = !!ctx?.capabilities.has("ui.cell-suffix");
+	const pills = occurrences.map(({ o, state }) => occurrencePill(o, state, today));
+	const overdue = pills.filter((p) => p.color === "danger").length;
+	const soon = pills.filter((p) => p.color === "warning").length;
+	const next = occurrences.find(({ o, state }) => state.status.state === "open" && o.date >= today);
+	const words = [overdue ? `${overdue} overdue` : "", soon ? `${soon} due this week` : "", next ? `next ${dateWords(next.o.date)}` : ""].filter(Boolean);
+	const services = occurrences.every(({ o }) => o.type === SERVICE);
+	const payments = occurrences.every(({ o }) => o.type !== SERVICE);
+	return [
+		{
+			type: "card",
+			id: "due",
+			title: payments ? "Payments" : services ? "Services" : "Due dates",
+			...(ctx?.capabilities.has("ui.card-segments") && { segments: pills.map((p) => PILL_SEGMENT[String(p.color)] ?? {}) }),
+			description: words.join(" · ") || (pills.every((p) => p.color === "success") ? "All settled" : `${occurrences.length} recent and next`),
+			...(overdue ? { descriptionTone: "danger" as const } : soon ? { descriptionTone: "warning" as const } : {}),
+			children: [
+				{
+					type: "list",
+					id: "occurrences",
+					// The term's name with its status as a pill (with `ui.cell-suffix`), when it's due below, and what it asks for on the right.
+					items: occurrences.map(({ o, state }, i) => {
+						const amount = occurrenceAmount(w, o);
+						return {
+							id: o.id,
+							title: suffix ? o.termName : o.label,
+							...(suffix ? { suffix: pills[i], subtitle: occurrenceLine(o, state) } : { subtitle: occurrenceWords(o, state) }),
+							icon: occurrenceIcon(state, today, o.date),
+							...(amount && { meta: amount }),
+						};
+					}),
+					...(ctx?.capabilities.has("ui.list-open") && ctx.capabilities.has("navigate.plugins") && { open: ui.action("open-occurrence") }),
+				},
+			],
+		},
+	];
+}
 
 /** An assignment's role and dates in a line: "Insurer · from Mar 1, 2026", or the role alone. */
 
@@ -649,8 +769,8 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 		cells: {
 			title: { text: w.title(a, labels), icon: kind.icon, ...(ended && { tone: "muted" as const }) },
 			kind: kind.name,
-			renews: a.renews ? dateWords(a.renews) : null,
-			ends: a.ends ? dateWords(a.ends) : null,
+			renews: a.renews ? typed.date(a.renews) : null,
+			ends: a.ends ? typed.date(a.ends) : null,
 		},
 		pane: [
 			ui.form("arrangement", {
@@ -666,8 +786,8 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 				},
 			}),
 			...tasksCard(tasks, [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task.", ctx),
-			termsCard(w, a, c, ctx),
-			...remindersCard(w, a, c),
+			...termsCard(w, a, c, ctx),
+			...remindersCard(w, a, c, ctx),
 			...moneyCard(money, "context", a.id, ctx),
 			// The role fields say who is in it now; this says since when, and who was before.
 			...(assignments.length
@@ -691,7 +811,7 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 											id: String(s.id),
 											title: labels.get(s.thing) ?? "—",
 											subtitle: role ? `${role.name}${role.shares && s.share !== undefined ? ` · ${shareWords(s.share)}` : ""}` : "—",
-											...(assignmentDates(s) && { meta: assignmentDates(s) }),
+											...((s.from || s.to) && { meta: assignmentSpan(s) }),
 											icon: t ? w.kindOf(t).icon : "user",
 											...(!current && { titleStyle: { color: "muted" as const } }),
 											actions: ui.itemActions("assignments"),
@@ -723,7 +843,7 @@ function arrangementDialog(w: World, d: ArrangementDraft) {
 			ui.form("arrangement-draft", {
 				facts: roleFacts(roles),
 				values: { name: d.name, kind: kind?.name ?? d.newKind, ...slots.values, starts: d.starts, renews: d.renews, ends: d.ends, replaces: d.replaces, parent: d.parent, notes: d.notes },
-				fields: { name: { placeholder: "Optional: Car insurance, policy HM-2231…", autofocus: true }, kind: { placeholder: "Choose a kind…" }, ...slots.fields, replaces: { placeholder: "None" }, parent: { placeholder: "None" }, notes: { markdown: true } },
+				fields: { name: { placeholder: "Optional: Car insurance, policy HM-2231…", autofocus: true }, kind: { placeholder: "Choose a kind…" }, ...slots.fields, replaces: { placeholder: "None" }, parent: { placeholder: "None" }, notes: { markdown: true, rows: 3 } },
 			}),
 		],
 	});
@@ -766,8 +886,8 @@ function assignmentDialog(w: World, d: AssignmentDraft) {
 			{ type: "text", text: `${who}${role ? ` as ${role.name}` : ""}`, tone: "muted" },
 			ui.form("assignment-draft", {
 				facts,
-				values: { from: d.from, to: d.to, ...(role?.shares && { share: d.share }) },
-				fields: { from: { placeholder: "From its start" }, to: { placeholder: "Still" }, ...(role?.shares && { share: { placeholder: "Not known" } }) },
+				values: { from: d.from, to: d.to, ...(role?.shares && { share: typeof d.share === "number" ? d.share : null }) },
+				fields: { from: { placeholder: "From its start" }, to: { placeholder: "Still" }, ...(role?.shares && { share: { placeholder: "Not known", decimals: 2, min: 0, max: 100, unit: "%" } }) },
 			}),
 		],
 	});
@@ -798,10 +918,18 @@ function termDialog(w: World, d: TermDraft) {
 	const deps = type.fields.filter((f) => type.fields.some((x) => x.when?.field === f.id));
 	const choices = Object.fromEntries(TERM_FACT_CHOICES.map((f) => [formId(f), f.options![0].value]));
 	const facts = { mode, termType: type.id, roles: String(count), ...choices, ...Object.fromEntries(deps.flatMap((f) => (f.type === "switch" ? (d.raw[f.id] === true ? [[formId(f), true]] : []) : typeof d.raw[f.id] === "string" && d.raw[f.id] ? [[formId(f), d.raw[f.id]]] : []))) };
-	const shown = type.fields.filter((f) => fieldShown(type, f, d.raw));
+	// The currency isn't a field of its own: each money field carries it, with its picker beside the amount.
+	const shown = type.fields.filter((f) => f.type !== "currency" && fieldShown(type, f, d.raw));
 	const key = (f: (typeof type.fields)[number]) => (f.type === "role" ? roleFieldId(formId(f), count) : formId(f));
-	const values = Object.fromEntries(shown.map((f) => [key(f), d.raw[f.id] ?? (f.type === "switch" ? false : f.type === "recurrence" ? null : "")]));
-	const code = typeof d.raw.currency === "string" ? d.raw.currency : "";
+	const code = typeof d.raw.currency === "string" && d.raw.currency ? d.raw.currency : preferences().currency;
+	/** A field's value as its form field takes it: money as `{ minor, currency }` and numbers as numbers (null when empty or not one), the rest as kept. */
+	const valueOf = (f: (typeof type.fields)[number]) => {
+		const v = d.raw[f.id];
+		if (f.type === "money") return v && typeof v === "object" && "minor" in v ? { ...(v as object), currency: code } : null;
+		if (f.type === "number" || f.type === "decimal") return typeof v === "number" ? v : typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : null;
+		return v ?? (f.type === "switch" ? false : f.type === "recurrence" ? null : "");
+	};
+	const values = Object.fromEntries(shown.map((f) => [key(f), valueOf(f)]));
 	const fields = Object.fromEntries(
 		shown.flatMap((f): [string, Partial<Field> & Record<string, unknown>][] => {
 			if (f.type === "role") return count ? [[key(f), { options: [...(f.none ? [{ value: "0", label: f.none }] : []), ...roles.slice(0, count).map((r, i) => ({ value: String(i + 1), label: r.name }))] }]] : [];
@@ -809,8 +937,15 @@ function termDialog(w: World, d: TermDraft) {
 				const anchor = f.anchor && d.raw[f.anchor];
 				return [[key(f), { presets: REPEAT_PRESETS, ...(typeof anchor === "string" && anchor && { anchor }), placeholder: f.none ?? "Once" }]];
 			}
-			// An amount's placeholder is written the currency's way: 2,000 in USD, 2.000 in EUR.
-			if (f.type === "money" && f.example !== undefined) return [[key(f), { placeholder: code ? numberWords(f.example, code) : String(f.example) }]];
+			// An amount in the term's currency, any other picked beside it; its placeholder an example in the person's way ("2,000").
+			if (f.type === "money") return [[key(f), { currency: code, currencies: currencyChoices(code), ...(f.example !== undefined ? { placeholder: numberWords(f.example) } : f.placeholder ? { placeholder: f.placeholder } : {}) }]];
+			// Numbers read by the person's region; a service's Every shows its reading's unit.
+			if (f.type === "number" || f.type === "decimal") {
+				const unit = f.id === "every" && typeof d.raw.unit === "string" && d.raw.unit ? d.raw.unit : f.unit;
+				return [[key(f), { decimals: f.decimals ?? 0, ...(f.min !== undefined && { min: f.min }), ...(f.max !== undefined && { max: f.max }), ...(unit && { unit }), ...(f.placeholder && { placeholder: f.placeholder }) }]];
+			}
+			// A unit World suggests follows the person's measurement system.
+			if (f.id === "unit" && type.id === "service-interval") return [[key(f), { placeholder: suggestedUnits().distance }]];
 			return f.placeholder ? [[key(f), { placeholder: f.placeholder }]] : [];
 		}),
 	);
@@ -850,14 +985,15 @@ function termDialog(w: World, d: TermDraft) {
 			...(about ? [{ type: "text", text: about, tone: "muted" } satisfies Node] : []),
 			ui.form("term-head", {
 				facts,
-				values: { ...(mode === "new" && { type: d.type }), ...(mode !== "change" && { name: d.name, notes: d.notes }), ...(mode === "edit" && { at: d.at }), ...(mode !== "new" && { from: d.from }) },
+				values: { ...(mode === "new" && { type: d.type }), ...(mode !== "change" && { name: d.name }), ...(mode === "edit" && { at: d.at }), ...(mode !== "new" && { from: d.from }) },
 				fields: {
-					...(mode !== "change" && { name: { placeholder: type.label, ...(mode === "new" && { autofocus: true }) }, notes: { markdown: true } }),
+					...(mode !== "change" && { name: { placeholder: type.label, ...(mode === "new" && { autofocus: true }) } }),
 					...(mode === "edit" && { at: { placeholder: "Today" } }),
 					...(mode !== "new" && { from: { placeholder: mode === "edit" ? "From its start" : "Choose a day", ...(mode === "change" && { autofocus: true }) } }),
 				},
 			}),
 			ui.form("term-fields", { facts, values, fields }),
+			ui.form("term-notes", { facts, values: mode !== "change" ? { notes: d.notes } : {}, fields: mode !== "change" ? { notes: { markdown: true, rows: 2, placeholder: "Anything else it says" } } : {} }),
 			...(count < rolesNeeded(type) ? [{ type: "text", text: `${type.label} names ${rolesNeeded(type) === 1 ? "one" : "two"} of the arrangement's roles: its kind has ${count === 1 ? "one" : "none"}. Add roles to its kind in Settings.`, tone: "warning" } satisfies Node] : []),
 			...(reads ? [{ type: "text", text: `Reads: ${reads}.`, tone: "muted" } satisfies Node] : []),
 		],
@@ -896,7 +1032,8 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 				id: "arrangements",
 				columns: [
 					{ key: "title", title: "Arrangement", grow: true },
-					{ key: "kind", title: "Kind", width: 120, optional: true },
+					// Rows are grouped by kind: on a narrow screen Kind goes first, before the dates.
+					{ key: "kind", title: "Kind", width: 120, optional: true, priority: 10 },
 					{ key: "renews", title: "Renews", width: 120, optional: true },
 					{ key: "ends", title: "Ends", width: 120, optional: true },
 				],
@@ -951,7 +1088,7 @@ function eventRow(w: World, h: Event, subjects: SubjectLabels, ctx: Context, tas
 		cells: {
 			title: { text: h.title, icon: "history" },
 			involved: involved.map((i) => i.title).join(", ") || null,
-			date: dateWords(h.date),
+			date: typed.date(h.date),
 		},
 		pane: [
 			ui.form("event", {

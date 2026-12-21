@@ -47,7 +47,9 @@ export function fromMoneyKey(key: string): string | undefined {
  */
 export type Occurrence = { id: string; term: number; type: OccurrenceTerm; arrangement: number; date: string; label: string; termName: string; done?: { event: number; date: string } };
 
-const shortMonth = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", year: "numeric" });
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Jan 2027": part of an occurrence's name, the same in every region, as Money names it too. */
+const shortMonth = (date: string) => `${MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
 
 /** A commitment schedule's occurrence as Money names it: "Rent, Jan 2027" (the day for weekly and daily, the name alone for once). */
 export function scheduleLabel(name: string, recurrence: Recurrence | null, date: string): string {

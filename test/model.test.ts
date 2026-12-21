@@ -1,3 +1,5 @@
+import { DEFAULT_PREFERENCES } from "@toolbelt/sdk";
+import { setPreferences } from "../src/format";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -132,7 +134,7 @@ test("an arrangement reads by its kind and parties until it has a name of its ow
 	const insurer = w.addThing({ name: "Harbor Mutual", kind: kindId(w, "Organization") });
 	const own = w.addArrangement({ kind: akindId(w, "Ownership"), parties: [[me], [car.id]] });
 	const ins = w.addArrangement({ kind: akindId(w, "Insurance"), parties: [[insurer.id], [car.id]], renews: "2027-03-01T09:00" });
-	expect(w.title(own)).toBe("Me owns Blue hatchback");
+	expect(w.title(own)).toBe("I own Blue hatchback");
 	expect(w.title(ins)).toBe("Harbor Mutual insures Blue hatchback");
 	expect(ins.renews).toBe("2027-03-01");
 	w.changeArrangement(ins.id, { name: "Car insurance" });
@@ -252,7 +254,7 @@ test("a thing's kind and a kind's deletion keep it fitting the roles it is in", 
 	const harbor = w.addThing({ name: "Harbor Mutual", kind: kindId(w, "Organization") }).id;
 	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
 	const ins = w.addArrangement({ kind: akindId(w, "Insurance"), parties: [[harbor], [car]] });
-	expect(() => w.changeThing(harbor, { kind: kindId(w, "Person") })).toThrow(`Harbor Mutual is Insurer in ${w.title(ins)}, which takes organization`);
+	expect(() => w.changeThing(harbor, { kind: kindId(w, "Person") })).toThrow(`Harbor Mutual is Insurer in "${w.title(ins)}", which takes organization`);
 	// Deleting Organization moves its things to Place, and the roles that took it take Place.
 	const place = kindId(w, "Place");
 	w.deleteKind(kindId(w, "Organization"), place);
@@ -346,7 +348,12 @@ test("measurements: numbers as people write them, units kept per quantity, past 
 	expect(parseNumber("-3")).toBe(-3);
 	expect(() => parseNumber("12km")).toThrow("must be a number");
 	expect(() => parseNumber("")).toThrow(Invalid);
-	expect(measured({ value: 84900, unit: "km" })).toBe("84,900 km");
+	expect(measured({ value: 84900, unit: "km" })).toBe("84,900\u00a0km");
+	// A reading keeps the unit it was recorded in, its number by the person's region.
+	setPreferences({ ...DEFAULT_PREFERENCES, region: "HU", measurement: "metric" });
+	expect(parseNumber("1 250,5")).toBe(1250.5);
+	expect(measured({ value: 84900.5, unit: "mi" })).toBe("84\u00a0900,5\u00a0mi");
+	setPreferences(DEFAULT_PREFERENCES);
 	expect(measured({ value: 4.25, unit: "" })).toBe("4.25");
 	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
 	w.addMeasurement({ thing: car, quantity: "Odometer", value: 100, unit: "km", date: "2026-01-01" });

@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { HUES, type Hue } from "@toolbelt/sdk";
 import { Invalid, stable, type Current, type Store } from "./store";
+import { dateWords, quantityWords, readNumber, shareWords } from "./format";
 import { rolesNamed, termType, type NextContext, type ReadContext, type TermFields, type TermRole } from "./terms";
 
 // ── kinds ───────────────────────────────────────────────────────────────
@@ -123,13 +124,19 @@ export type Role = RoleTemplate;
  */
 export type Assignment = { id: number; role: number; thing: number; from: string; to: string; added: string; share?: number };
 
+export { dateWords, monthWords, shareWords } from "./format";
+
 /** A whole: shares are basis points, 10000 the whole of a role. */
 export const WHOLE = 10_000;
-/** A share in words: 6000 → "60%", 3333 → "33.33%". */
-export const shareWords = (bp: number) => `${(bp / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
-/** A share as people write it ("60", "60%", "33.33 %") in basis points; "" is null (not recorded). */
+/** A share as people write it ("60", "60%", "33.33 %", "33,33" where the region writes it so) or as a number field sends it (60), in basis points; "" is null (not recorded). */
 export function parseShare(v: unknown): number | null {
-	const text = String(v ?? "").replace(/[\s%]/g, "").replace(",", ".");
+	if (typeof v === "number") {
+		const bp = Math.round(v * 100);
+		if (!Number.isFinite(v) || v < 0 || Math.abs(v * 100 - bp) > 1e-6) throw new Invalid(`A share is a percentage from 0 to 100, with at most two decimals: ${v}.`);
+		if (bp > WHOLE) throw new Invalid(`A share is at most 100%: ${v}.`);
+		return bp;
+	}
+	const text = String(v ?? "").replace(/[\s\u00a0%]/g, "").replace(",", ".");
 	if (!text) return null;
 	if (!/^\d+(\.\d{0,2})?$/.test(text)) throw new Invalid(`A share is a percentage from 0 to 100, with at most two decimals: "${String(v)}".`);
 	const [whole, part = ""] = text.split(".");
@@ -220,7 +227,6 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** The three kinds of record other plugins and fields can name. */
 export type SubjectType = "thing" | "arrangement" | "event";
 
-export const dateWords = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 // ── events ──────────────────────────────────────────────────────────
 
@@ -232,8 +238,6 @@ export const EVENT = "event";
 /** The most things one event involves. */
 export const MAX_INVOLVED = 50;
 
-/** "December 2026" for a local date. */
-export const monthWords = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
 
 // ── measurements ────────────────────────────────────────────────────────
 
@@ -243,17 +247,15 @@ export type Measurement = Current<MeasurementState>;
 export const MEASUREMENT = "measurement";
 export const MEASURE_LIMITS = { quantity: 80, unit: 20, notes: 2000 };
 
-/** A number as people write it: "84,900", "1 250.5", "-3". */
+/** A number as a number field sends it or as people write it in their region: "84,900", "1 250,5", "-3". */
 export function parseNumber(v: unknown, label = "A value"): number {
-	if (typeof v === "number" && Number.isFinite(v)) return v;
-	const text = String(v ?? "").replace(/[\s,_]/g, "");
-	const n = Number(text);
-	if (!text || !/^[-+]?(\d+\.?\d*|\.\d+)$/.test(text) || !Number.isFinite(n)) throw new Invalid(`${label} must be a number: "${String(v ?? "")}".`);
+	const n = readNumber(v, label);
+	if (n === null) throw new Invalid(`${label} must be a number.`);
 	return n;
 }
 
-/** A value with its unit: "84,900 km". */
-export const measured = (m: Pick<MeasurementState, "value" | "unit">) => `${m.value.toLocaleString("en-US", { maximumFractionDigits: 6 })}${m.unit ? ` ${m.unit}` : ""}`;
+/** A value with its unit as the person reads it: "84,900 km" (in their measurement system where ToolBelt converts the unit). */
+export const measured = (m: Pick<MeasurementState, "value" | "unit">) => quantityWords(m.value, m.unit);
 
 // ── documents ───────────────────────────────────────────────────────────
 
@@ -516,7 +518,7 @@ export class World {
 			const misfit = this.templateUses(kindId, roleId).find((u) => !role.kinds.includes(this.thing(u.assignment.thing)?.kind ?? -1));
 			if (misfit) {
 				const t = this.thing(misfit.assignment.thing)!;
-				throw new Invalid(`${t.name} is ${role.name} in ${this.title(misfit.arrangement)} and is ${this.kindOf(t).name.toLowerCase()}: ${role.name} has to take ${this.kindOf(t).name.toLowerCase()} too, or take ${t.name} out first.`);
+				throw new Invalid(`${t.name} is ${role.name} in "${this.title(misfit.arrangement)}" and is ${this.kindOf(t).name.toLowerCase()}: ${role.name} has to take ${this.kindOf(t).name.toLowerCase()} too, or take ${t.name} out first.`);
 			}
 		}
 		return this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles }, this.now());
@@ -550,7 +552,7 @@ export class World {
 			const misfit = this.templateUses(kindId, role.id).find((u) => !role.kinds.includes(this.thing(u.assignment.thing)?.kind ?? -1));
 			if (misfit) {
 				const t = this.thing(misfit.assignment.thing)!;
-				throw new Invalid(`${t.name} is ${role.name} in ${this.title(misfit.arrangement)} and is ${this.kindOf(t).name.toLowerCase()}: ${role.name} has to take ${this.kindOf(t).name.toLowerCase()} too, or take ${t.name} out first.`);
+				throw new Invalid(`${t.name} is ${role.name} in "${this.title(misfit.arrangement)}" and is ${this.kindOf(t).name.toLowerCase()}: ${role.name} has to take ${this.kindOf(t).name.toLowerCase()} too, or take ${t.name} out first.`);
 			}
 		}
 		const ids = new Set(roles.map((r) => r.id));
@@ -604,7 +606,7 @@ export class World {
 		const first = named[0];
 		const role = roles.find((r) => r.id === first.role)?.name ?? "that role";
 		const more = named.length > 1 ? ` (and ${plural(named.length - 1, "other term")})` : "";
-		return `${first.term.name} on ${this.title(first.arrangement)} names ${role}${more}: change or delete that term first.`;
+		return `${first.term.name} on "${this.title(first.arrangement)}" names ${role}${more}: change or delete that term first.`;
 	}
 
 	/** Moves a role of a kind before another (`before`), or to the end (null). */
@@ -705,7 +707,7 @@ export class World {
 				for (const { role } of this.rolesOf(a, id))
 					if (role.kinds.length && !role.kinds.includes(f.kind)) {
 						const names = role.kinds.map((k) => this.kind(k)?.name.toLowerCase()).filter(Boolean) as string[];
-						throw new Invalid(`${t!.name} is ${role.name} in ${this.title(a)}, which takes ${listWords(names, "or")}: take it out there first, or let ${role.name} take ${this.kind(f.kind)!.name.toLowerCase()} in Settings.`);
+						throw new Invalid(`${t!.name} is ${role.name} in "${this.title(a)}", which takes ${listWords(names, "or")}: take it out there first, or let ${role.name} take ${this.kind(f.kind)!.name.toLowerCase()} in Settings.`);
 					}
 		}
 		return this.store.change<ThingState>(THING, id, f, this.now());
@@ -1405,9 +1407,17 @@ export class World {
 	title(a: Pick<ArrangementState, "name" | "kind" | "assignments">, labels = this.labels()): string {
 		if (a.name) return a.name;
 		const kind = this.arrangementKindOf(a);
-		const names = (role?: Role) => (role ? this.inRole(a, role.id).map((id) => labels.get(id) ?? "—") : []);
-		const [first, second] = [names(kind.roles[0]), names(kind.roles[1])];
-		if (kind.verb && first.length && second.length) return `${listWords(first)} ${first.length > 1 ? pluralVerb(kind.verb) : kind.verb} ${listWords(second)}`;
+		// Me, while it keeps that name, reads as English does: "Sam and I own", "care for me".
+		const self = this.selfId();
+		const plain = labels.get(self) === "Me";
+		const ids = (role?: Role) => (role ? this.inRole(a, role.id) : []);
+		const [first, second] = [ids(kind.roles[0]), ids(kind.roles[1])];
+		if (kind.verb && first.length && second.length) {
+			const me = plain && first.includes(self);
+			const subject = [...first.filter((id) => !me || id !== self).map((id) => labels.get(id) ?? "—"), ...(me ? ["I"] : [])];
+			const object = second.map((id) => (plain && id === self ? "me" : (labels.get(id) ?? "—")));
+			return `${listWords(subject)} ${first.length > 1 || me ? pluralVerb(kind.verb) : kind.verb} ${listWords(object)}`;
+		}
 		const all = this.parties(a).map((id) => labels.get(id) ?? "—");
 		return all.length ? `${kind.name}: ${listWords(all)}` : kind.name;
 	}

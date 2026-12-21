@@ -5,8 +5,8 @@
 // Things, arrangements and events each have a screen; Settings holds the kinds of both.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
 import { MAX_ROLES, PARTICIPATIONS, type Arrangement, type Thing } from "./model";
-import { CURRENCIES } from "./amounts";
 import { formId, roleFieldId, TERM_TYPES, type TermField, type TermType } from "./terms";
+import { shareWords } from "./format";
 
 /** The screens, by manifest id, and their surfaces. */
 export const THINGS = "things";
@@ -76,6 +76,9 @@ export type Lists = {
 	events: () => VocabularyEntry[];
 	quantities: () => string[];
 };
+/** The shares a share pill offers to pick (basis points), in the person's number format; any other is typed. */
+const SHARE_PRESETS = [2500, 3333, 5000, 6667, 7500, 10000];
+
 let lists: Lists = { things: () => [], kinds: () => [], arrangementKinds: () => [], arrangements: () => [], events: () => [], quantities: () => [] };
 /** The keys of a field that takes things and arrangements (and events, for About): a key per type, each by its labels. */
 export const SUBJECT_TYPES = { thing: "Person or thing", arrangement: "Arrangement", event: "Event" } as const;
@@ -114,7 +117,13 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 				},
 			]);
 		case "currency":
-			return [[id, { ...base, type: "select", options: CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} · ${c.name}` })), when }]];
+			// A money field carries its currency: the form has no field of its own for it.
+			return [];
+		case "money":
+			return [[id, { ...base, type: "money", when }]];
+		case "number":
+		case "decimal":
+			return [[id, { ...base, type: "number", when }]];
 		case "choice":
 			return [[id, { ...base, type: "select", options: f.options, when }]];
 		case "switch":
@@ -126,7 +135,7 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 		case "quantity":
 			return [[id, { ...base, type: "combobox", options: { vocabulary: "quantities" }, freeform: true, when }]];
 		default:
-			// Money, numbers, decimals and text are typed.
+			// Text is typed.
 			return [[id, { ...base, type: "text", when }]];
 	}
 }
@@ -317,9 +326,9 @@ export const ui = declarePlugin({
 		"task-new": { title: "Make a task", forms: ["task-draft"], submit: ["save-task"] },
 		reminder: { title: "{title}", forms: ["reminder-draft"], submit: ["save-reminder"], facts: { active: { describe: "The reminder is on: field days shows." } } },
 		"assignment-edit": { title: "{title}", forms: ["assignment-draft"], submit: ["save-assignment"], facts: { shares: { describe: "Its role carries shares: field share shows." } } },
-		"term-new": { title: "Add term", forms: ["term-head", "term-fields"], submit: ["save-term"], facts: TERM_DIALOG_FACTS },
-		"term-edit": { title: "Edit {name}", forms: ["term-head", "term-fields"], submit: ["save-term-edit"], facts: TERM_DIALOG_FACTS },
-		"term-change": { title: "Change {name} from a date", forms: ["term-head", "term-fields"], submit: ["save-term-change"], facts: TERM_DIALOG_FACTS },
+		"term-new": { title: "Add term", forms: ["term-head", "term-fields", "term-notes"], submit: ["save-term"], facts: TERM_DIALOG_FACTS },
+		"term-edit": { title: "Edit {name}", forms: ["term-head", "term-fields", "term-notes"], submit: ["save-term-edit"], facts: TERM_DIALOG_FACTS },
+		"term-change": { title: "Change {name} from a date", forms: ["term-head", "term-fields", "term-notes"], submit: ["save-term-change"], facts: TERM_DIALOG_FACTS },
 		kind: { title: "{title}", forms: ["kind-draft"], submit: ["save-kind"] },
 		"arrangement-kind": {
 			title: "{title}",
@@ -392,7 +401,7 @@ export const ui = declarePlugin({
 			fields: {
 				from: { label: "From", type: "datetime", time: false, describe: "Its first day in the role; empty: from the arrangement's start." },
 						to: { label: "Until", type: "datetime", time: false, describe: "Its last day in the role; empty: still." },
-						share: { label: "Share", type: "text", when: { shares: true }, describe: "Its share of the role as a percentage (60%), or empty when it isn't known. Shares in a role add up to at most 100% at a time." },
+						share: { label: "Share", type: "number", when: { shares: true }, describe: "Its share of the role as a percentage, from 0 to 100 with at most two decimals (60 or 33.33), or empty when it isn't known. Shares in a role add up to at most 100% at a time." },
 					},
 				},
 				// A term's dialogs: its name and notes (and type, when new), then its type's fields.
@@ -403,10 +412,11 @@ export const ui = declarePlugin({
 						name: { label: "Name", type: "text", when: { mode: ["new", "edit"] }, describe: "What the person calls it (Rent, Premium, Deposit); its type's name when empty." },
 						at: { label: "Period on", type: "datetime", time: false, when: { mode: "edit" }, describe: "A day in the period to correct: its fields show (the period in effect today unless set)." },
 						from: { label: "From", type: "datetime", time: false, when: { mode: ["edit", "change"] }, describe: "Change from a date: the first day the new fields hold (required). Edit: the day the period starts; empty for the first period, from the term's start." },
-						notes: { label: "Notes", type: "textarea", when: { mode: ["new", "edit"] } },
 					},
 				},
 				"term-fields": { effect: "view", fields: TERM_FIELDS as Record<string, never> },
+				// Notes last, below what the term says: the dialog reads top down as the term does.
+				"term-notes": { effect: "view", fields: { notes: { label: "Notes", type: "textarea", when: { mode: ["new", "edit"] } } } },
 		event: {
 			effect: "write",
 			fields: {
@@ -428,8 +438,8 @@ export const ui = declarePlugin({
 		"measurement-draft": {
 			effect: "view",
 			fields: {
-				quantity: { label: "What was measured", type: "text", describe: "What the reading is of, in the person's words: Odometer, Weight, Tyre tread, Electricity meter. One it has had before keeps its spelling and unit." },
-				value: { label: "Value", type: "text", describe: "The number read: 84,900 or 4.2." },
+				quantity: { label: "What was measured", type: "combobox", options: { vocabulary: "quantities" }, freeform: true, describe: "What the reading is of, in the person's words: Odometer, Weight, Tyre tread, Electricity meter. One it has had before keeps its spelling and brings its unit; the thing's latest reading's to start with." },
+				value: { label: "Value", type: "number", describe: 'The number read, in plain digits with "." as the decimal mark: 84900 or 4.2.' },
 				unit: { label: "Unit", type: "text", describe: "Its unit (km, kg, mm, kWh); left empty, the unit it had last." },
 				date: { label: "When", type: "datetime", time: false, describe: "The day it was read: today or earlier. Today unless set." },
 				notes: { label: "Notes", type: "textarea" },
@@ -457,7 +467,7 @@ export const ui = declarePlugin({
 			effect: "view",
 			fields: {
 				active: { label: "Remind me", type: "switch", describe: "On: World makes a task in OnTrack for each due date or deadline, the days below before it. Off: no new tasks; those made stay." },
-				days: { label: "Days before", type: "text", when: { active: true }, describe: "How many days before it's due the task comes (0: on the day), 0 to 366." },
+				days: { label: "Days before", type: "number", when: { active: true }, describe: "How many days before it's due the task comes (0: on the day), 0 to 366." },
 			},
 		},
 		// ── Settings ──
@@ -470,8 +480,8 @@ export const ui = declarePlugin({
 	vocabularies: {
 		things: { describe: "The people, things and places in World, by name; Me is the person", entries: () => lists.things() },
 		involved: { describe: "The people, things and places a role can hold, by name; Me is the person", entries: () => lists.things().map((e) => ({ ...e, flag: true })) },
-		"shared-involved": { describe: "The people, things and places a role that carries shares can hold, by name, each with its share as a percentage (60%); Me is the person", entries: () => lists.things().map((e) => ({ ...e, freeform: true })) },
-		quantities: { describe: "The quantities World has readings of (Odometer, Weight), by their spelling: a service interval's reading", entries: () => lists.quantities().map((q) => ({ id: q, label: q })) },
+		"shared-involved": { describe: "The people, things and places a role that carries shares can hold, by name, each with its share as a percentage (60%); Me is the person", entries: () => lists.things().map((e) => ({ ...e, freeform: true, values: SHARE_PRESETS.map(shareWords) })) },
+		quantities: { describe: "The quantities World has readings of (Odometer, Weight), by their spelling: a measurement's or a service interval's reading", entries: () => lists.quantities().map((q) => ({ id: q, label: q })) },
 		"term-types": { describe: "The types of term an arrangement can have", entries: () => TERM_TYPES.map((t) => ({ id: t.id, label: t.label, describe: t.describe })) },
 		"involve-tag": { describe: "What an event can involve: key thing (the people, things and places, by name; Me is the person) and key arrangement (the arrangements, by name)", entries: () => [typeEntry("thing", lists.things()), typeEntry("arrangement", lists.arrangements())] },
 		"about-tag": { describe: "What a task can be about: key thing, key arrangement and key event (by what happened and its date), each by name", entries: () => [typeEntry("thing", lists.things()), typeEntry("arrangement", lists.arrangements()), typeEntry("event", lists.events())] },

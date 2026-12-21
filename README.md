@@ -59,9 +59,11 @@ there, and an arrangement's people and things take you back.
     it's next due from the last time you logged it and the odometer then.
 
   Add term in the drawer's Terms card; **Change from a date** records a change in the world (the
-  rent goes up), keeping what held before, and **Edit** corrects a mistake. Amounts are written each
-  currency's own way ($2,000.50, 2.000,50 €, CHF 2'000.50) and typed the same way; a new term starts
-  in the currency of your last one, else your Mac's region's.
+  rent goes up), keeping what held before, and **Edit** corrects a mistake. Amounts, dates and
+  readings follow ToolBelt's Settings → Language & Region: your region decides how numbers and
+  dates are written ($2,000.50 in the US, 2.000,50 € in Germany), and the currency only gives its
+  symbol and decimals. Amount and number fields read what you type the same way. A new term
+  starts in the currency of your last one, else your default currency.
 
 **Events** are what happened and when: an oil change, a vaccination, a purchase, a claim, with
 the people, things and arrangements it involved (pick the kind first, then which ones) and notes
@@ -88,12 +90,13 @@ changes it.
   needed, never twice. The drawer shows it ("5 days before each due date · next: Rent, Feb 2027 →
   OnTrack #142") and turns it off; tasks already made stay. With OnTrack's tasks 1.3, each task is
   linked to what it's about, so OnTrack settles it when the rent is paid or the service logged.
-- **Is it paid?**: an arrangement's Terms show each payment's and service's state ("Rent, Dec
-  2026: Settled · Jan 2027: Due in 13 days"), from Money for payments and from your events for
-  services; a payment opens in Money.
+- **Is it paid?**: an arrangement's Payments card shows each payment's and service's state as a
+  pill (Settled, Overdue, Due in 5 days), from Money for payments and from your events for
+  services, with how many are overdue and the next date in its header; a payment opens in Money.
+  Without Money, a past payment is Not confirmed rather than overdue.
 - **Money's totals**: with Money installed and World allowed to use its attributions (Settings →
   Plugins → Services), the drawers of things, arrangements and events show what Money's books
-  say was spent on and earned from them this year ("Spent 1.240 € · earned 0 € this year", in that currency's own way) and the
+  say was spent on and earned from them this year (Spent this year, Earned this year) and the
   latest transactions, each opening in Money. A change in Money shows within a moment.
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
   change asks you first.
