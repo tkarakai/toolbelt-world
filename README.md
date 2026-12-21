@@ -63,10 +63,10 @@ there, and an arrangement's people and things take you back.
   currency's own way ($2,000.50, 2.000,50 €, CHF 2'000.50) and typed the same way; a new term starts
   in the currency of your last one, else your Mac's region's.
 
-**Happenings** are what happened and when: an oil change, a vaccination, a purchase, a claim, with
+**Events** are what happened and when: an oil change, a vaccination, a purchase, a claim, with
 the people, things and arrangements it involved (pick the kind first, then which ones) and notes
 (mileage, cost, who did it). Only the past: something to do later is a task in OnTrack. A thing's
-and an arrangement's drawers show what happened to them, newest first, with Log a happening.
+and an arrangement's drawers show what happened to them, newest first, with Log an event.
 
 **Measurements and documents** live in a thing's drawer. A measurement is a reading on a day (the
 car's odometer, the cat's weight): the drawer shows the latest of each and every reading. A
@@ -75,7 +75,7 @@ expires: World opens it or shows it in Finder, says when it's missing, and never
 changes it.
 
 - **OnTrack's tasks**: with OnTrack installed and World allowed to use its tasks (Settings →
-  Plugins → Services), the drawers of things, arrangements and happenings list the open tasks
+  Plugins → Services), the drawers of things, arrangements and events list the open tasks
   about them and offer Make a task, and an arrangement with a renewal or end date offers Make a
   renewal task, due then. With ToolBelt 0.47 and an OnTrack that says when its tasks change, a
   change in OnTrack shows in World at once, and a change in World shows in OnTrack at once;
@@ -83,7 +83,7 @@ changes it.
   tasks and reminds of nothing itself: OnTrack does. OnTrack, allowed to use World's people and
   things, can say what a task is about and record what happened.
 - **Money's totals**: with Money installed and World allowed to use its attributions (Settings →
-  Plugins → Services), the drawers of things, arrangements and happenings show what Money's books
+  Plugins → Services), the drawers of things, arrangements and events show what Money's books
   say was spent on and earned from them this year ("Spent 1.240 € · earned 0 € this year", in that currency's own way) and the
   latest transactions, each opening in Money. A change in Money shows within a moment.
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
@@ -94,18 +94,21 @@ Your data stays on your Mac, in World's data folder. World never touches your fi
 ## For plugin authors
 
 World provides `subjects`, the person's people, things and places (and, since API 1.1, their
-arrangements and happenings), so a plugin can say what something is about and record what
+arrangements and events), so a plugin can say what something is about and record what
 happened. Declare it in `toolbelt.json` and call it through
 ToolBelt:
 
 ```json
-"services": { "uses": [{ "id": "subjects", "api": "1.1", "purpose": "Say which of your people, things and arrangements a task is about." }] }
+"services": { "uses": [{ "id": "subjects", "api": "1.6", "purpose": "Say which of your people, things and arrangements a task is about." }] }
 ```
 
 ```ts
 const { subjects } = await ctx.services.call("subjects", "list", { query: "car", types: ["thing", "arrangement"] });
-await ctx.services.call("subjects", "recordHappening", { title: "Oil change", subjects: [subjects[0].id] });
+await ctx.services.call("subjects", "recordEvent", { title: "Oil change", subjects: [subjects[0].id] });
 ```
+
+API 1.6 names what happened an event: type `event` and `recordEvent`. Plugins written for earlier
+APIs keep working: docs/architecture.md, "Callers written before 1.6", says how.
 
 Since API 1.4, `arrangements` answers arrangements in detail: each role's people and things with
 their dates and shares (basis points), whether a role holds shares or owns the subject, and each
@@ -123,10 +126,10 @@ Each subject says which World screen shows it (`screen`, API 1.2): with `navigat
 
 Since API 1.3, World says when its subjects change (capability `services.changes`, ToolBelt 0.47):
 declare `services.changes` and `onServiceChange("subjects", change, ctx)` hears the ids of the
-things, arrangements and happenings whose answer changed (`change.ids`, the same ids `subjects`
+things, arrangements and events whose answer changed (`change.ids`, the same ids `subjects`
 answers with, including ones a change reached indirectly and ones deleted), or `change.all` after
 a change to a kind or a kind of arrangement, or when more than 100 changed. Ask again with `get` or
-`list`. A happening you record with `recordHappening` comes back as `yours`.
+`list`. An event you record with `recordEvent` comes back as `yours`.
 
 World uses `tasks` (API 1.0), which OnTrack provides; when a task says the screen that shows it
 (`screen`, `tasks` 1.1), World's drawers open it there, and from `tasks` 1.2, which says when its

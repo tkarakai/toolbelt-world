@@ -11,9 +11,10 @@ data, on one Mac: there are no accounts and no sharing.
 | `src/plugin.ts` | The plugin: lifecycle, events, reverts, the dialogs' drafts, opening files. |
 | `src/declared.ts` | Everything the screens offer, declared once (`declarePlugin`): agents' map and the screens' builders. |
 | `src/ui.ts` | How the screens look: tables, drawers, dialogs; search and filters. |
-| `src/model.ts` | What World keeps and its rules: kinds, things, Me, arrangements with their roles and shares, terms and their timelines, happenings, measurements, documents, labels, dates. |
+| `src/model.ts` | What World keeps and its rules: kinds, things, Me, arrangements with their roles and shares, terms and their timelines, events, measurements, documents, labels, dates. |
 | `src/terms.ts` | The types of term (`TERM_TYPES`): each one's fields, checks, how it reads and what it says next. |
-| `src/currency.ts` | The currencies World lists, the locale each is written by (`CURRENCY_LOCALES`, identical in Money), and money parsed and written by them. |
+| `src/currency.ts` | The currencies (`CURRENCIES`: decimals and conventional locale), the region's currency, and amounts and dates written and read by a locale. One file shared with Money, byte for byte. |
+| `src/amounts.ts` | World's money over `currency.ts`: the listed currencies only, amounts in words and in a field, `parseMoney` with World's refusals. |
 | `src/store.ts` | The SQLite database: records and their revisions. |
 | `src/upgrade.ts` | Upgrades an older `world.sqlite` to the schema the code reads. |
 | `src/migrate.ts` | The manifest's migration entry (`migrate.js`): runs `upgrade.ts` on ToolBelt's staged data. |
@@ -30,8 +31,8 @@ event returns, so `prepare` always answers ready.
 
 | Table | Columns |
 | --- | --- |
-| `meta` | `key`, `value`: `schema`, the data schema (3), checked on open; `self`, Me's id; `seeded`, set once the default kinds are made |
-| `record` | `id` (one AUTOINCREMENT sequence: a deleted record's id is never given to another, of any type), `type` (`kind`, `arrangement-kind`, `thing`, `arrangement`, `term`, `happening`, `measurement`, `document`), `created` (epoch ms) |
+| `meta` | `key`, `value`: `schema`, the data schema (4), checked on open; `self`, Me's id; `seeded`, set once the default kinds are made |
+| `record` | `id` (one AUTOINCREMENT sequence: a deleted record's id is never given to another, of any type), `type` (`kind`, `arrangement-kind`, `thing`, `arrangement`, `term`, `event`, `measurement`, `document`), `created` (epoch ms) |
 | `revision` | `record`, `rev` (1, 2, …), `state` (JSON), `valid_from`, `recorded_at` |
 
 **Facts are never overwritten.** Every change adds a revision holding the record's whole state
@@ -57,12 +58,12 @@ stays as it was.
 records (with Other, stone, only when a thing or an arrangement was "other"); each thing's and
 arrangement's `kind` holds the record's id; an arrangement's two parties (`type`, `a`, `b`) take
 their kind's roles of the same name, with the record's creation day as `added`, and a default role
-whose kinds wouldn't take a 0.1.0 party takes any kind; `replaces` and `parent` start empty; a happening's `things`
+whose kinds wouldn't take a 0.1.0 party takes any kind; `replaces` and `parent` start empty; an event's `things`
 become its `involved`. `seeded` is set, so the
 defaults aren't made again. `test/fixtures/world-0.1.0.sqlite`, made by World 0.1.0's own code,
 is what the tests and `verify-package.ts` upgrade.
 
-**Schema 2 → 3** (World 0.4.0 → the next version): every revision of every kind of arrangement
+**Schema 2 → 3** (World 0.4.0 → 0.5.0): every revision of every kind of arrangement
 gives each role `shares: false` and `owns: false`. Then the kind named Ownership (without case),
 if it still has a participant role named Owner, gets one new revision (recorded at the upgrade,
 `valid_from` null) turning that role's `shares` and `owns` on, as a new World has them: a kind the
@@ -70,6 +71,13 @@ person renamed, or whose Owner they renamed or made the subject, is left as they
 assignment gets a share: an unrecorded share is allowed. A database at schema 1 takes both steps in
 the same transaction. `test/fixtures/world-0.4.0.sqlite`, made by World 0.4.0's own code, is what
 the tests and `verify-package.ts` upgrade from schema 2.
+
+**Schema 3 → 4** (unreleased work after World 0.4.0 → 0.5.0; a released 0.4.0 database takes it
+after 2 → 3, in the same transaction): records of type `happening` become type `event`, keeping
+their ids and every revision as it was (an event's state has the same fields: `title`, `date`,
+`involved`, `notes`). `test/fixtures/world-schema-3.sqlite`, made by World's own code at schema 3
+(the 0.4.0 fixture upgraded, with a second event involving a thing and an arrangement, corrected
+once), is what the tests and `verify-package.ts` upgrade from schema 3.
 
 ### Kinds
 
@@ -218,17 +226,26 @@ The form's values go through `parseFields` (a role picker's position to a role i
 200000, a typed repeat rule through `parseRecurrence`, "6,25 %" to "6.25", a hidden field to its
 empty value) and back through `formatFields`.
 
-**Money in a currency's own way** (`src/currency.ts`). Each listed currency is written by its
-conventional locale (`CURRENCY_LOCALES`: USD en-US, EUR de-DE, GBP en-GB, HUF hu-HU, CHF de-CH, JPY
-ja-JP, CAD en-CA, AUD en-AU, …; Arabic-script locales with Latin digits), a currency not listed by
-the Mac's locale (`setMacLocale`, read once from `defaults read -g AppleLocale`): `moneyWords`
-"$2,000", "2.000 €", "CHF 2'000.50", "¥1,200", without cents when there are none. An amount field is
-edited as digits with the currency's decimal mark ("2000,50" in EUR, `moneyText`), and `parseMoney`
-reads typed text by the same conventions: the decimal mark once, then at most the currency's
-decimals; spaces and apostrophes group anywhere; the thousands separator only before groups of three
-digits (two in India's lakhs), so "84.50" in EUR is refused with how to write it ("84,50") rather than
-read as 8,450; a currency sign or code on either side is fine; a number (an agent's) is read as it is.
-Money keeps identical copies of `CURRENCY_LOCALES` and `REGION_CURRENCY`. A new term's currency is
+**Money in a currency's own way** (`src/currency.ts`, over which `src/amounts.ts` holds World's
+choices). Each listed currency is written by its conventional locale (`CURRENCIES`: USD en-US, EUR
+de-DE, GBP en-GB, HUF hu-HU, CHF de-CH, JPY ja-JP, CAD en-CA, AUD en-AU, …; where the region's
+language is written right to left, its English locale, so AED is en-AE), with the narrow symbol, a
+currency not listed by the Mac's locale (`setMacLocale`, read once from `defaults read -g
+AppleLocale`): `moneyWords` "$2,000", "2.000 €", "CHF 2'000.50", "￥1,200", without cents when there
+are none. An amount field is edited as digits with the currency's decimal mark and no grouping
+("2000,50" in EUR, `moneyText`). `parseMoney` reads typed text as Money does (`readAmount`): spaces
+and apostrophes group anywhere; of `.` and `,`, the currency's decimal mark (once) starts the
+fraction and the other only groups before it ("2.000,50" in EUR); without the decimal mark, the other
+groups when it groups digits ("2.000" is 2,000 in EUR) and a single one that can't is the decimal
+mark ("84.50" in EUR is 84.50); more decimals than the currency has are refused with how it writes
+an amount ("1.234,56"); a currency sign or code on either side is fine; a number (an agent's) is
+read as it is. World refuses negative amounts and currencies it doesn't list, and turns
+`currency.ts`'s `AmountError` into `Invalid`.
+
+**One file in two plugins.** `src/currency.ts` is Money's `src/currency.ts` too, byte for byte: it
+imports nothing, and each plugin wraps it. Change both copies in the same change;
+`test/currency-copy.test.ts` in each repo pins the file's SHA-256 and fails, naming the other copy,
+when they drift. A new term's currency is
 the newest term's with a currency, else the Mac's region's (`regionCurrency`: en-GB GBP, de-AT EUR),
 else US dollars (`DEFAULT_CURRENCY`).
 
@@ -281,13 +298,13 @@ The types:
   arrangement's subject ("Odometer", or ""), with `every` (a whole number, needed with a quantity,
   else null) and `unit` (optional, filled from the quantity's last reading when it's chosen in the
   dialog); a repeat, a reading or both; `responsible`, a role. "Car service every 12 months or
-  10,000 mi, by Owner". `next`: the last time is the newest happening that involves the arrangement
+  10,000 mi, by Owner". `next`: the last time is the newest event that involves the arrangement
   or its subject (the things in its subject roles now, else everyone in it now: `subjectThings`)
   whose title contains `what`, without case; from it the next date is the recurrence's next
   occurrence after that day, and the next reading the subject's newest reading of the quantity on
   or before that day plus `every`: "Next due: Aug 11, 2027 or at 94,800 km, whichever comes first
   (last Aug 11, 2026; now 84,200 km)", "Due now: …" once the date or the current reading is
-  reached. Without such a happening it says only the rule.
+  reached. Without such an event it says only the rule.
 
 A term reads as its segments joined: "Rent: Tenants pay Landlord $2,000 monthly from Jan 1, 2026;
 $2,100 from Mar 1, 2027" (`termWords`, `timelineWords`). What it says next (`termNext`, from the
@@ -298,15 +315,15 @@ Candidate types, none built: premium (insurance: payer, insurer, amount, frequen
 covers), coverage (insurer, insured, limit, deductible), and price indexation (how a commitment
 schedule's amount moves with an index).
 
-### Happenings
+### Events
 
 `{ title, date, involved, notes }`: something that happened, on a day, to the things and
 arrangements it involved (an oil change, a vaccination, a purchase, a claim). A past fact, never a
 plan: its date is needed and can't be after today (something to do later is a task in OnTrack).
 `involved` holds thing and arrangement ids (one id sequence covers every type, so an id says which
 it is: `typeOf`), each once, at most 50; a deleted thing or arrangement leaves them (a revision of
-each happening). **Labels** (`happeningLabels`): what happened and its date ("Oil change, Dec 7,
-2026"), with the id too when two match. A new happening's first
+each event). **Labels** (`eventLabels`): what happened and its date ("Oil change, Dec 7,
+2026"), with the id too when two match. A new event's first
 revision holds from its date (`valid_from`); later changes are corrections, recorded when made.
 
 ### Measurements
@@ -359,9 +376,9 @@ archived things are left out; with it, only they show. The Kind filter counts ea
   `kind-names` vocabulary, where a new name adds a kind and empty is refused, Notes in Markdown), then
   **Arrangements**: each arrangement it is in, how it reads, its roles in it (with their dates once
   ended) and its next date (Renews, Ends or Ended), ended ones last. With `ui.list-open`, clicking one shows it on the
-  Arrangements screen (`open-arrangement`). Then **What happened**: its ten newest happenings, each
-  with the date and who else was involved (the rest counted, on Happenings); clicking one shows it
-  there (`open-happening`). The card's Log a happening opens New happening over this screen with
+  Arrangements screen (`open-arrangement`). Then **What happened**: its ten newest events, each
+  with the date and who else was involved (the rest counted, on Events); clicking one shows it
+  there (`open-event`). The card's Log an event opens New event over this screen with
   the thing involved; its Save keeps the person with the thing.
 - **Documents** (the table's list `documents`): each link's title, path, its file's Finder icon
   (`file:<path>`) and Expires, Expired or File missing. Each item offers Open and Show in Finder
@@ -377,7 +394,7 @@ archived things are left out; with it, only they show. The Kind filter counts ea
 Kind, Renews and Ends, grouped by kind in the person's order, ended ones last under Ended. With
 `ui.group-add` a kind header's + (`new-arrangement-in`, on `page:arrangements`) opens New
 arrangement of that kind with its role fields (`arrangementDraftIn`); Ended carries `add: false`.
-Happenings, grouped by month, has no +. Search
+Events, grouped by month, has no +. Search
 matches how it reads (with and without its own name), its kind and its notes; the Kind filter
 counts each kind.
 
@@ -397,7 +414,7 @@ counts each kind.
   Delete removes a mistake, and with `ui.list-open` clicking one opens the thing (`open-party`).
   **Linked arrangements**:
   Replaces, Replaced by, Part of and Includes, each opening the other (`open-linked`). **What
-  happened**: as on a thing, with Log a happening involving the arrangement.
+  happened**: as on a thing, with Log an event involving the arrangement.
 - New arrangement starts empty, Name first and no kind; choosing a kind shows its roles, and a
   Kind typed as a new name shows a new kind's roles and adds the kind on Save.
 - **The term dialogs** (`term-new` "Add term", `term-edit` "Edit Rent", `term-change` "Change Rent
@@ -431,19 +448,19 @@ so each role field is declared once per number of roles (`debtor2`…`debtor6`, 
 `"0"` for a field with `none` ("Either party"), shown while the fact `roles` is that number
 (`roleFieldId`).
 
-**Happenings** (`screen:happenings`): the table `happenings`, What happened, Involved and When,
+**Events** (`screen:events`): the table `events`, What happened, Involved and When,
 newest first, grouped by month. Search matches what happened, who it involved and its notes.
 
 - Row action: Delete, which asks first.
-- The drawer: the `happening` form (What happened as the heading, When, Involved, Notes), then
+- The drawer: the `event` form (What happened as the heading, When, Involved, Notes), then
   **Tasks** (as on a thing) and **Involved**, which with `ui.list-open` opens the thing or the
   arrangement (`open-involved`).
 - **Involved** (and Make a task's About) is a tags field with a key per type of record, picked
   first, then which one by its label: `thing` (Person or thing) and `arrangement`, and for About
-  `happening` too (`subjectKeys`, vocabularies `involve-tag` and `about-tag`). Each key holds
+  `event` too (`subjectKeys`, vocabularies `involve-tag` and `about-tag`). Each key holds
   several (`ui.tag-multiple`, required). With `ui.rich-tag-picker` the values come from the
-  page's `things`, `arrangements` and `happenings` catalogs, with their icons, kinds and dates.
-- New happening starts today.
+  page's `things`, `arrangements` and `events` catalogs, with their icons, kinds and dates.
+- New event starts today.
 
 **Settings** (`screen:settings`, `role: "settings"`: ToolBelt 0.46 shows it in its Settings under
 Plugin settings, with a cog in World's header; older hosts show it as a tab), as OnTrack keeps its labels: a page of two cards, each with its
@@ -481,8 +498,8 @@ changes nothing until Save, which records each field it changed on the row.
 since), `SAMPLE_TERMS` (the Harbor View lease's rent rising on Mar 1, 2027, its variable
 utilities, deposit, notice and renewal; the car insurance's premium; the Maple Street mortgage's
 loan, payment and interest rate, fixed until it went variable on Sep 1, 2023; and the car's service
-every 12 months or 15,000 km, due again from the Car service happening 130 days ago),
-`SAMPLE_HAPPENINGS`, `SAMPLE_MEASUREMENTS` (dated back from today) and `SAMPLE_DOCUMENTS`, fictional,
+every 12 months or 15,000 km, due again from the Car service event 130 days ago),
+`SAMPLE_EVENTS`, `SAMPLE_MEASUREMENTS` (dated back from today) and `SAMPLE_DOCUMENTS`, fictional,
 once. Sample documents with text are written into World's data folder (`Sample documents`); one
 without stays missing, to show that state.
 
@@ -491,33 +508,54 @@ without stays missing, to show that state.
 The contracts are public and versioned: a new major `api` for anything that breaks callers, a new
 minor for additions. Both need capability `services` (optional: without it, World works alone).
 
-### `subjects` (World provides, API 1.5.0)
+### `subjects` (World provides, API 1.6.0)
 
-A subject is one of World's things, arrangements or happenings: `{ id, type, typeLabel, name,
+A subject is one of World's things, arrangements or events: `{ id, type, typeLabel, name,
 label, kind, kindLabel, icon, archived, self, date?, screen }`. `id` is World's id as text and stays when the
-person renames it; `type` is `thing`, `arrangement` or `happening` (1.1; `typeLabel` "Person or
-thing", "Arrangement", "Happening"); `label` is the name as World's choices show it, unique. A
+person renames it; `type` is `thing`, `arrangement` or `event` (1.1, `event` since 1.6: see
+"Callers written before 1.6"; `typeLabel` "Person or thing", "Arrangement", "Event"); `label` is the name as World's choices show it, unique. A
 thing's `kind` is the id of the person's kind, as text (`kindLabel` its name: the person can rename
 it), and `self` marks Me, the person. An arrangement's `name` is how it reads, its `kind` its kind
-of arrangement's, and it is `archived` once it has ended. A happening's `kind` is "" (`kindLabel`
-"Happening") and `date` its day. `icon` is a Lucide icon name: its kind's, the person's choice
-(a happening's `history`), for a picker's rows. `screen` (1.2) is the World screen that shows it
-(`things`, `arrangements` or `happenings`), where `id` selects it: with `navigate.plugins` a
+of arrangement's, and it is `archived` once it has ended. An event's `kind` is "" (`kindLabel`
+"Event") and `date` its day. `icon` is a Lucide icon name: its kind's, the person's choice
+(an event's `history`), for a picker's rows. `screen` (1.2) is the World screen that shows it
+(`things`, `arrangements` or `events`), where `id` selects it: with `navigate.plugins` a
 caller opens it by `ctx.navigate(screen, { plugin: "world", select: id })`. Every caller
 sees the same subjects: they are the person's, not the caller's.
 
 | Method | Params | Answer |
 | --- | --- | --- |
-| `list` | `{ query?, limit?, archived?, types? }`: `types` (1.1) some of `thing`, `arrangement`, `happening` (`thing` alone when left out, as 1.0 answered); `query` matches every word in a name, kind or notes (an arrangement's people and things too); `limit` 1–500 (200); archived things and ended arrangements only with `archived: true` | `{ subjects, total }`: things in People & things' order, then arrangements in Arrangements' order, then happenings newest first; `total` counts all that matched |
-| `get` | `{ ids: [...] }`, at most 500 | `{ subjects }`, each with `dates`: `[{ what, date }]` from today on, soonest first: a thing's arrangements' renewals and ends and its documents' expiries, an arrangement's own, none for a happening; ids World doesn't have are left out |
-| `recordHappening` | `{ title, date?, subjects?, notes? }`: as New happening takes them, `date` today or earlier (today); `subjects` things or (1.1) arrangements | `{ id }` of the happening |
+| `list` | `{ query?, limit?, archived?, types? }`: `types` (1.1) some of `thing`, `arrangement`, `event` (`thing` alone when left out, as 1.0 answered); `query` matches every word in a name, kind or notes (an arrangement's people and things too); `limit` 1–500 (200); archived things and ended arrangements only with `archived: true` | `{ subjects, total }`: things in People & things' order, then arrangements in Arrangements' order, then events newest first; `total` counts all that matched |
+| `get` | `{ ids: [...] }`, at most 500 | `{ subjects }`, each with `dates`: `[{ what, date }]` from today on, soonest first: a thing's arrangements' renewals and ends and its documents' expiries, an arrangement's own, none for an event; ids World doesn't have are left out |
+| `recordEvent` (1.6) | `{ title, date?, subjects?, notes? }`: as New event takes them, `date` today or earlier (today); `subjects` things or (1.1) arrangements | `{ id }` of the event |
+| `recordHappening` | deprecated: `recordEvent`'s name before 1.6, for callers written for 1.0–1.5 (below) | as `recordEvent` |
 | `arrangements` (1.4) | `{ ids?, termTypes? }`: `ids` arrangement ids, at most 500 (every arrangement, ended ones too, in Arrangements' order of kinds when left out); `termTypes` at most 50 type ids: only those terms, and only arrangements with one | `{ arrangements: [ArrangementDetail] }`; ids that aren't arrangements are left out |
 
 Params World would refuse (a bad id, a future date, an empty title) answer `invalid` with words
-people can read. `forget` deletes nothing: a happening a caller recorded is the person's.
+people can read. `forget` deletes nothing: an event a caller recorded is the person's.
+
+**Callers written before 1.6.** 1.6 calls what happened an event: its subjects' `type` is `event`
+(`typeLabel` and `kindLabel` "Event", `screen` `events`) and `recordEvent` records one. Before 1.6
+the same subjects were typed `happening`, on a screen `happenings`, recorded by `recordHappening`.
+Callers written for 1.1–1.5, OnTrack 0.45 and 0.46 among them, keep working, because throughout
+`subjects` 1.x World also:
+
+- reads `happening` in `list`'s `types` as `event` (`OLD_EVENT_TYPE`); the answer says `event`, a type
+  such a caller doesn't know. OnTrack 0.45–0.46 show it under World's own `typeLabel` and `icon`, and
+  ask for nothing by the screen's old name: a subject's `screen` is read from the answer;
+- answers `recordHappening` as `recordEvent`, but leaves events out of its `subjects`: such callers
+  left out what they knew as happenings, and now may send ids they see typed `event`; when every
+  subject given is an event it refuses (`invalid`), as those callers refused a task about nothing
+  but happenings.
+
+Ids didn't change, so a caller's links by id (OnTrack's about-links, whose stored type may still say
+`happening`) name the same subjects. The window closes only with a new major `api`: removing either
+alias breaks callers. A caller written for 1.6 sends `event` and `recordEvent`, and to a provider
+before 1.6, `happening` and `recordHappening` (OnTrack does, by the provider's `api`).
 
 **Arrangements in detail (1.4).** `arrangements` is a method of its own, so `get` and `list` answer
-1.0–1.3 consumers exactly as before. 1.5 adds types of term, nothing else. An `ArrangementDetail` is:
+1.0–1.3 consumers exactly as before. 1.5 adds types of term, nothing else; 1.6 renames happenings
+events, as above. An `ArrangementDetail` is:
 
 ```ts
 {
@@ -568,7 +606,7 @@ others; "Terms" above says what each means and how they're checked):
 A consumer gets a commitment schedule's occurrences in a segment with the SDK's
 `occurrences(recurrence, due, …)`, keeping those in [`from`, `until`) (and `due` itself when
 `recurrence` is null). A renewal's next date isn't a field: it is the arrangement's `renews`, rolled
-on as "Terms" says; a service interval's next due point needs World's happenings and readings, so
+on as "Terms" says; a service interval's next due point needs World's events and readings, so
 only `reads` and the drawer say it.
 
 **Who is in a role on a date.** `things` is today's. For a date D, take the role's `assignments`
@@ -582,7 +620,7 @@ consumer allowed to use `subjects` what a change altered, once it has committed:
 
 | Change | Signal |
 | --- | --- |
-| A thing, an arrangement or a happening added, changed or deleted (in a drawer, a dialog, a revert, an agent's change, `recordHappening`) | `ids`: its id, and the ids of every other subject whose answer (with `get`'s `dates`) or the words `list` searches it by changed with it: renaming a thing renames the arrangements it's in and changes their parties' words, an arrangement's renewal is in its people's and things' dates, deleting a thing takes it out of its arrangements and happenings |
+| A thing, an arrangement or an event added, changed or deleted (in a drawer, a dialog, a revert, an agent's change, `recordEvent`) | `ids`: its id, and the ids of every other subject whose answer (with `get`'s `dates`) or the words `list` searches it by changed with it: renaming a thing renames the arrangements it's in and changes their parties' words, an arrangement's renewal is in its people's and things' dates, deleting a thing takes it out of its arrangements and events |
 | A document added, changed or removed | `ids`: its thing's, when its title or expiry is in the thing's `dates` |
 | A term added, changed (a correction or a change from a date) or deleted, or a share or its dates changed | `ids`: the arrangement's (`subjectAnswers` includes each arrangement's `ArrangementDetail`) |
 | A kind or a kind of arrangement added, renamed, recolored, given another icon, reordered or deleted, or its roles changed | no ids (`all`): it can change how many subjects read and the order `list` answers in |
@@ -594,8 +632,8 @@ moving into the past) sends nothing; the next signal includes what it changed. T
 (`written` in `plugin.ts`) gets each record the store writes (`Store.onWrite`), and at the end of
 the tick, once the change's transaction committed, compares every subject's answer
 (`subjectAnswers`) with the last ones and sends one `ctx.services.notify("subjects", …)`. It
-schedules that from the change's own async context, so a happening recorded answering a consumer's
-`recordHappening` reaches that consumer as `yours`. Without the capability it keeps no answers and
+schedules that from the change's own async context, so an event recorded answering a consumer's
+`recordEvent` reaches that consumer as `yours`. Without the capability it keeps no answers and
 sends nothing.
 
 ### `tasks` (World uses, API 1.0)
@@ -621,7 +659,7 @@ tasks change from `tasks` 1.2 (`TASKS_SIGNALS_API`): with `services.changes` and
 or later (`Tasks.signals`) World doesn't ask on a timer, and it starts or stops the timer when the
 provider changes (`onServiceState`). World keeps using `tasks` 1.0: signals need no newer method.
 Out of view it doesn't ask on a timer. While
-`tasks` is available, a thing's, an arrangement's and a happening's facts say so (`tasks`), and
+`tasks` is available, a thing's, an arrangement's and an event's facts say so (`tasks`), and
 their drawers show **Tasks**: the open tasks about it, as `#42 Renew the car insurance` with the
 state and due date. While World isn't
 allowed yet, the card says ToolBelt's reason; without OnTrack, or on older hosts, there is no card.
@@ -642,10 +680,10 @@ in memory.
 
 | Method | Params | Answer |
 | --- | --- | --- |
-| `about` | `{ ids, as, from, to, lines }`: at most 100 of World's ids (`ATTRIBUTIONS_BATCH`); `as` `subject` for things (what money was for), `context` for arrangements and happenings (what it was part of); this year (`from` Jan 1, `to` Dec 31); `lines` 3 | `{ items: [{ id, currency, decimals, spent, earned, portions, lines: [{ entry, date, amount, counterparty, account, chart, screen, select }] }] }`, amounts in minor units, a line's `amount` money in (+) or out (−) |
+| `about` | `{ ids, as, from, to, lines }`: at most 100 of World's ids (`ATTRIBUTIONS_BATCH`); `as` `subject` for things (what money was for), `context` for arrangements and events (what it was part of); this year (`from` Jan 1, `to` Dec 31); `lines` 3 | `{ items: [{ id, currency, decimals, spent, earned, portions, lines: [{ entry, date, amount, counterparty, account, chart, screen, select }] }] }`, amounts in minor units, a line's `amount` money in (+) or out (−) |
 
-When People & things, Arrangements or Happenings draw, World asks `about` (`Money.current`) for
-that screen's things, or arrangements, or happenings it has no answer for, in calls of at most 100
+When People & things, Arrangements or Events draw, World asks `about` (`Money.current`) for
+that screen's things, or arrangements, or events it has no answer for, in calls of at most 100
 ids, waiting at most `MONEY_WAIT_MS` (1.5 s); a slower answer draws the screen again when it
 comes. Answers are kept by `as` and id for the year: when Money says some changed
 (`onServiceChange("attributions")`, capability `services.changes`), World marks those ids (all of
@@ -655,7 +693,7 @@ showing the old answer until the new one comes. Without `services.changes`, answ
 (`onServiceState`) or a new year drops them. A failed call says why in the card and is asked again
 at the next render.
 
-While `attributions` is available, a thing's, an arrangement's (after Terms) and a happening's
+While `attributions` is available, a thing's, an arrangement's (after Terms) and an event's
 drawers show **Money**: "Spent 1.240 € · earned 0 € this year" (in the currency Money answers, written its own way, `moneyWords`; whole amounts without cents), then the
 latest lines (counterparty, or the ledger account without one; the account and date; the signed
 amount), or "Nothing in Money for it this year." ("… as part of it …" for a context). While World
@@ -672,14 +710,14 @@ Opening a New dialog is `view`; its Save is the one change, so adding a record c
 Fields are set in drawers (`write` forms), each edit one approval unless the person allows more.
 The `things` vocabulary lists every thing by its label, and the person is Me. `involved` lists
 the same as flags, for an arrangement's roles; `involve-tag` and `about-tag` list things,
-arrangements and (for About) the newest 1,000 happenings by label, a key per type; an agent's value for
+arrangements and (for About) the newest 1,000 events by label, a key per type; an agent's value for
 a tags field replaces the list, so the descriptions say to name what stays too. `kinds` and
 `arrangement-kinds` list the kinds by id (for filters and moves), `kind-names` and
 `arrangement-kind-names` by name for the Kind comboboxes, `kind-flags` the kinds a role takes,
 `arrangements` every arrangement by its unique label (`arrangementLabels`) and `icon-tag` the
 icons by label. A vocabulary holds at most 500 entries (`DECLARED_LIMITS`), so the map names at most
 500 things. The New dialog's Name says that something to do about a thing is a task in
-OnTrack. Following a link between screens (`open-arrangement`, `open-party`, `open-happening`,
+OnTrack. Following a link between screens (`open-arrangement`, `open-party`, `open-event`,
 `open-involved`, `open-linked`) is the person's only.
 Deletes are `destructive` and always ask; Open and Show in Finder are `external`. A thing's
 documents and measurements are lists (`agent.lists`): agents run an item's action with row and
@@ -699,36 +737,39 @@ ids, stable JSON, the schema check. `test/model.test.ts`: Me, checks, labels, th
 kinds of arrangement, editing, reordering and deleting them, roles that every arrangement of a
 kind shares and what they take, changing an arrangement's kind, keeping things' and roles' kinds in
 step, a role's pills and their dates, Replaces and Part of, how
-arrangements read (with plural verbs), ended, deleting a party; happenings' checks, order and
-deleting a thing; happenings that involve arrangements, and deleting one. `test/terms.test.ts`:
+arrangements read (with plural verbs), ended, deleting a party; events' checks, order and
+deleting a thing; events that involve arrangements, and deleting one. `test/terms.test.ts`:
 shares (parsing, sums over overlapping periods, a share changed over time, the role flags), money
-in each currency's own way (parsing by its decimal mark and grouping, refusals that say how,
-editing text, words), exact rates and whole numbers, moving dates, every type's checks, readings,
+in each currency's own way (parsing by its decimal mark and grouping, a single mark of the other
+kind as the decimal mark, refusals that say how, editing text, words), exact rates and whole numbers, moving dates, every type's checks, readings,
 briefs and round trip through the form (the renewal's next date and last day to cancel, rolled on
 and passed; the service interval's next due point by date and reading, due now, and none without
-a last time, found on the subject from World's happenings and readings), timelines (adding,
+a last time, found on the subject from World's events and readings), timelines (adding,
 changing from a date for any type, correcting, merging, the segment on a day), how terms read,
 kind changes and role removals that terms refuse, and deletes.
 `test/upgrade.test.ts` upgrades the 0.1.0 fixture (kinds, roles, every revision, a failure that
-leaves it as it was) and the 0.4.0 fixture (the role flags, Ownership's new revision, a renamed
-kind left alone, a failure). `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
-refusals, Make a task and Make a renewal task, a failed and a slow provider, not allowed, absent,
-and an older host; change signals: the ids a thing's, an arrangement's and a happening's change
+leaves it as it was), the 0.4.0 fixture (the role flags, Ownership's new revision, a renamed
+kind left alone, its happening an event, a failure) and the schema 3 fixture (events with their ids,
+states and both times of every revision, a failure). `test/currency-copy.test.ts`: `src/currency.ts`
+is the copy Money keeps (its pinned SHA-256). `test/services.test.ts` calls `subjects` as other plugins do and fakes OnTrack's `tasks`: lists,
+refusals, callers written before 1.6 (`happening` in `types`, `recordHappening` leaving events out), Make a task and Make a renewal task, a failed and a slow provider, not allowed, absent,
+and an older host; change signals: the ids a thing's, an arrangement's and an event's change
 sends (with those it reaches), none for a measurement or an unchanged edit, no ids for a kind,
-`yours` for a happening recorded answering a call, nothing without the capability; OnTrack's
+`yours` for an event recorded answering a call, nothing without the capability; OnTrack's
 signals asking again and drawing only when the tasks differ, asking once more after an answer on
 its way, and the timer off with signals and on without them or from an older provider;
 `arrangements` (roles, shares, terms with resolved roles, every type's fields with a role of none as null, filters, refusals) and the signals terms
 and shares send; Money's `attributions` (the Money card for a thing as subject, an arrangement and
-a happening as context, this year's params, lines opening in Money, asking again only for the ids
+an event as context, this year's params, lines opening in Money, asking again only for the ids
 Money says changed, lines without links, not allowed, unavailable, a failure and absent). `test/plugin.test.ts` runs the plugin on the SDK's
 fake host: every render is checked against the declaration (`host.rejected`) and every message
 against the host's validators (`host.invalid`); it covers the four screens (Settings with its two tables and their dialogs), their drawers, New
-dialogs and refusals, kind changes and role removals that ask first, Log a happening from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
+dialogs and refusals, kind changes and role removals that ask first, Log an event from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
 Archive and its revert, deletes, links between screens, search and filters, the Terms card and its dialogs (Add term, Edit by
 Period on, Change from a date, Delete), share pills and Edit dates' Share, the settings' share and
 owns switches, Add term for every type (fields a choice or a switch shows, either party, a reading's unit, amounts' placeholders), a new type's Edit and Change from a date in euros, a new term's currency by the newest term and the Mac's region, the sandbox sample terms (a lease, a mortgage, a car's service) and shares
 measurements and documents (opening through an injected opener, the sandbox's refusal to open, the
 sample's relative paths), and hosts without `ui.history` or `ui.list-open`. `scripts/verify-package.ts` runs the built
 archive as ToolBelt does, adds a thing through events and checks `world.sqlite` keeps it, then runs
-`migrate.js` on copies of the 0.1.0 and 0.4.0 fixtures as ToolBelt's migration request does.
+`migrate.js` on copies of the 0.1.0, 0.4.0 and schema 3 fixtures as ToolBelt's migration request
+does, checking that no happening is left.

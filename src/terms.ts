@@ -9,7 +9,7 @@
 // Candidates, not built: a coverage limit or deductible, a premium with what it covers, price
 // indexation (how a schedule's amount moves with an index).
 import { describeRecurrence, nextOccurrence, parseRecurrence, recurrenceProblem, type Recurrence } from "@toolbelt/sdk";
-import { currency, moneyText, moneyWords, parseMoney } from "./currency";
+import { currency, moneyText, moneyWords, parseMoney } from "./amounts";
 import { Invalid } from "./store";
 
 /** A role a term can name, as the arrangement's kind has it now. */
@@ -69,8 +69,8 @@ export type NextContext = ReadContext & {
 	today: string;
 	/** The arrangement's Renews date, or "". */
 	renews: string;
-	/** The day of the newest happening about the arrangement or its subject whose title contains `what` (any case). */
-	lastHappening: (what: string) => string | undefined;
+	/** The day of the newest event about the arrangement or its subject whose title contains `what` (any case). */
+	lastEvent: (what: string) => string | undefined;
 	/** The newest reading of a quantity of the arrangement's subject, on or before `on` when given. */
 	reading: (quantity: string, on?: string) => { value: number; unit: string; date: string } | undefined;
 };
@@ -504,15 +504,15 @@ function intervalWords(f: TermFields): string {
  * A service interval: a recurring obligation that isn't money (a car's service, a boiler's
  * inspection, a pet's check-up), due on a repeat, at an interval of a quantity World measures on
  * the arrangement's subject (the odometer), or whichever comes first, and the role responsible.
- * The next due point counts from the newest happening about the subject whose title contains what's
+ * The next due point counts from the newest event about the subject whose title contains what's
  * due, and from the subject's reading on or before that day.
  */
 export const SERVICE_INTERVAL: TermType = {
 	id: "service-interval",
 	label: "Service interval",
-	describe: "Something due again and again that isn't money: what's due (Car service, Boiler inspection, Vet check-up), on a repeat, every so much of a quantity World measures on the arrangement's subject (every 10,000 on the Odometer), or whichever comes first, and the role responsible. World shows when it's next due from the newest happening about it whose title contains what's due.",
+	describe: "Something due again and again that isn't money: what's due (Car service, Boiler inspection, Vet check-up), on a repeat, every so much of a quantity World measures on the arrangement's subject (every 10,000 on the Odometer), or whichever comes first, and the role responsible. World shows when it's next due from the newest event about it whose title contains what's due.",
 	fields: [
-		{ id: "what", form: "serviceWhat", label: "What's due", type: "text", required: true, placeholder: "Car service", describe: "What's due, as the person logs it when it happens (Car service): the newest happening about the subject whose title contains it counts as the last one." },
+		{ id: "what", form: "serviceWhat", label: "What's due", type: "text", required: true, placeholder: "Car service", describe: "What's due, as the person logs it when it happens (Car service): the newest event about the subject whose title contains it counts as the last one." },
 		{ id: "recurrence", form: "serviceRepeats", label: "Repeats", type: "recurrence", none: "No set time", describe: "How often it's due (every 12 months), counted from the last time it happened; none when only a reading counts." },
 		{ id: "quantity", form: "serviceQuantity", label: "Or by reading", type: "quantity", placeholder: "Odometer", describe: 'A quantity measured on the arrangement\'s subject (Vocabulary "quantities": Odometer), when it\'s due every so much of it; empty when only the repeat counts.' },
 		{ id: "every", form: "serviceEvery", label: "Every", type: "number", placeholder: "10,000", describe: "How much of that quantity between services (10,000)." },
@@ -533,7 +533,7 @@ export const SERVICE_INTERVAL: TermType = {
 	reads: (f, ctx) => `${f.what} ${intervalWords(f)}, by ${roleWords(ctx, f.responsible)}`,
 	brief: (f) => intervalWords(f).replace(/^./, (c) => c.toUpperCase()),
 	next: (f, ctx) => {
-		const last = ctx.lastHappening(String(f.what));
+		const last = ctx.lastEvent(String(f.what));
 		if (!last) return "";
 		const date = f.recurrence ? nextOccurrence(f.recurrence as Recurrence, last, last) : undefined;
 		const base = f.quantity ? ctx.reading(String(f.quantity), last) : undefined;

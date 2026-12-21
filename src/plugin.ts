@@ -4,16 +4,16 @@
 // returns, so there's never pending work.
 import { dataDir, DECLARED_LIMITS, HUES, InvalidInput, LIMITS, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord } from "@toolbelt/sdk";
 import { join } from "node:path";
-import { ARRANGEMENTS, bindIcons, bindLists, HAPPENINGS, ROLE_SLOTS, SETTINGS, SHARE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
+import { ARRANGEMENTS, bindIcons, bindLists, EVENTS, ROLE_SLOTS, SETTINGS, SHARE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, ICONS, isHue, isParticipation, KIND, listWords, MAX_ROLES, MEASUREMENT, parseShare, shareWords, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType, type Term } from "./model";
-import { DEFAULT_CURRENCY, regionCurrency, setMacLocale } from "./currency";
+import { ARRANGEMENT, ARRANGEMENT_KIND, EVENT, ICONS, isHue, isParticipation, KIND, listWords, MAX_ROLES, MEASUREMENT, parseShare, shareWords, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType, type Term } from "./model";
+import { DEFAULT_CURRENCY, regionCurrency, setMacLocale } from "./amounts";
 import { formatFields, formId, parseFields, roleFieldId, termType, TERM_TYPES } from "./terms";
-import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS, SAMPLE_TERMS } from "./sample";
+import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_EVENTS, SAMPLE_MEASUREMENTS, SAMPLE_TERMS } from "./sample";
 import { Invalid, Store } from "./store";
 import { Money, type As } from "./money";
 import { changedSubjects, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
-import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingDraftIn, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type DraftParty, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView, type TermDraft } from "./ui";
+import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, eventDraft, eventsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingDraftIn, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type DraftParty, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView, type TermDraft } from "./ui";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
 export type Opener = (path: string, reveal: boolean) => void;
@@ -102,7 +102,7 @@ function subjectsOf(w: World, value: unknown, types: readonly SubjectType[]): nu
 	return [...new Set(ids)];
 }
 const INVOLVES = ["thing", "arrangement"] as const;
-const ABOUT = ["thing", "arrangement", "happening"] as const;
+const ABOUT = ["thing", "arrangement", "event"] as const;
 
 /** A Takes field's value: tags keyed by kinds' ids. */
 function kindsOf(value: unknown): number[] {
@@ -131,11 +131,11 @@ export function world(options: Options = {}): PluginDefinition {
 	const tasks = new Tasks(now, () => live?.invalidate());
 	/** What Money's books say about World's subjects (`attributions`), asked when a screen draws. */
 	const money = new Money(now, () => live?.invalidate());
-	/** What a screen shows of Money: things as what money was for, arrangements and happenings as what it was part of. */
+	/** What a screen shows of Money: things as what money was for, arrangements and events as what it was part of. */
 	const moneyView = (ctx: Context, as: As, ids: number[]) => money.current(ctx, as, ids.map(String));
 
 	// Change signals for `subjects` (capability `services.changes`): after a change commits, World
-	// tells its consumers the ids of the things, arrangements and happenings it wrote, and of every
+	// tells its consumers the ids of the things, arrangements and events it wrote, and of every
 	// subject whose answer differs from the last one World looked at (a thing renamed renames the
 	// arrangements it's in; a document's expiry is in its thing's dates). A change to a kind or a
 	// kind of arrangement (renamed, recolored, reordered, its roles) can change how many read, and
@@ -152,11 +152,11 @@ export function world(options: Options = {}): PluginDefinition {
 		// A measurement isn't in any subject's answer.
 		if (!answers || type === MEASUREMENT) return;
 		if (type === KIND || type === ARRANGEMENT_KIND) kindsWritten = true;
-		if (type === THING || type === ARRANGEMENT || type === HAPPENING) subjectsWritten.add(String(id));
+		if (type === THING || type === ARRANGEMENT || type === EVENT) subjectsWritten.add(String(id));
 		if (comparing) return;
 		comparing = true;
 		// Scheduled from the change's own async context: a change made answering a consumer's call
-		// (`recordHappening`) reaches that consumer as `yours`.
+		// (`recordEvent`) reaches that consumer as `yours`.
 		queueMicrotask(() => {
 			comparing = false;
 			const all = kindsWritten;
@@ -207,9 +207,9 @@ export function world(options: Options = {}): PluginDefinition {
 		return a;
 	}
 
-	function happeningOf(rowId: unknown) {
-		const h = w().happening(idOf(rowId));
-		if (!h) throw new InvalidInput("That happening is no longer here.");
+	function eventOf(rowId: unknown) {
+		const h = w().event(idOf(rowId));
+		if (!h) throw new InvalidInput("That event is no longer here.");
 		return h;
 	}
 
@@ -324,7 +324,7 @@ export function world(options: Options = {}): PluginDefinition {
 		if (!d) return false;
 		const text = String(value ?? "");
 		const set = (patch: object) => drafts.set(k, { ...d, ...patch, error: undefined } as Draft);
-		if (d.dialog === "happening-new") {
+		if (d.dialog === "event-new") {
 			if (field === "title" || field === "date" || field === "notes") set({ [field]: text });
 			else if (field === "involved") set({ involved: subjectsOf(w(), value, INVOLVES) });
 			else return false;
@@ -563,7 +563,7 @@ export function world(options: Options = {}): PluginDefinition {
 		views: {
 			[surface(THINGS)]: { search: true, filters: { kind: [], archived: [] } },
 			[surface(ARRANGEMENTS)]: { search: true, filters: { kind: [] } },
-			[surface(HAPPENINGS)]: { search: true },
+			[surface(EVENTS)]: { search: true },
 			[surface(SETTINGS)]: {},
 		},
 		start(ctx) {
@@ -575,8 +575,8 @@ export function world(options: Options = {}): PluginDefinition {
 				kinds: () => world.kinds().map((k) => ({ id: String(k.id), label: k.name })),
 				arrangementKinds: () => world.arrangementKinds().map((k) => ({ id: String(k.id), label: k.name })),
 				arrangements: () => [...world.arrangementLabels()].map(([id, label]) => ({ id: String(id), label })),
-				// The newest happenings, as many as a vocabulary entry's values hold.
-				happenings: () => [...world.happeningLabels(world.happenings().slice(0, DECLARED_LIMITS.values))].map(([id, label]) => ({ id: String(id), label })),
+				// The newest events, as many as a vocabulary entry's values hold.
+				events: () => [...world.eventLabels(world.events().slice(0, DECLARED_LIMITS.values))].map(([id, label]) => ({ id: String(id), label })),
 				quantities: () => world.quantityNames().slice(0, DECLARED_LIMITS.entries),
 			});
 			bindIcons(ICONS.map((i) => i.label));
@@ -604,7 +604,7 @@ export function world(options: Options = {}): PluginDefinition {
 						for (const c of changes) world.changeTermFrom(term.id, c.from, fields(c.fields));
 					}
 				const day = (ago: number) => localDate(now() - ago * 86_400_000);
-				for (const h of SAMPLE_HAPPENINGS) world.addHappening({ title: h.title, date: day(h.daysAgo), involved: [...h.things.map(id), ...(h.arrangements ?? []).map((n) => made.get(n)!)], notes: h.notes ?? "" });
+				for (const h of SAMPLE_EVENTS) world.addEvent({ title: h.title, date: day(h.daysAgo), involved: [...h.things.map(id), ...(h.arrangements ?? []).map((n) => made.get(n)!)], notes: h.notes ?? "" });
 				for (const m of SAMPLE_MEASUREMENTS) world.addMeasurement({ thing: id(m.thing), quantity: m.quantity, value: m.value, unit: m.unit, date: day(m.daysAgo) });
 				// Sample files live in World's own data folder: the person's files are never touched.
 				const folder = join(dataDir(), "Sample documents");
@@ -632,7 +632,7 @@ export function world(options: Options = {}): PluginDefinition {
 		render: {
 			[surface(THINGS)]: async (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), await tasksView(ctx), await moneyView(ctx, "subject", w().things().map((t) => t.id))),
 			[surface(ARRANGEMENTS)]: async (ctx, view) => arrangementsPage(w(), view, ctx, drafts.get(key(surface(ARRANGEMENTS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().arrangements().map((a) => a.id))),
-			[surface(HAPPENINGS)]: async (ctx, view) => happeningsPage(w(), view, ctx, drafts.get(key(surface(HAPPENINGS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().happenings().map((h) => h.id))),
+			[surface(EVENTS)]: async (ctx, view) => eventsPage(w(), view, ctx, drafts.get(key(surface(EVENTS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().events().map((h) => h.id))),
 			[surface(SETTINGS)]: (ctx, view) => settingsPage(w(), ctx, drafts.get(key(surface(SETTINGS), view.instance))),
 		},
 		onClose(s, _ctx, { instance }) {
@@ -658,12 +658,12 @@ export function world(options: Options = {}): PluginDefinition {
 					drafts.set(k, arrangementDraftIn(w(), groupsOf(payload)));
 					ctx.invalidate();
 					return;
-				case "new-happening":
-					drafts.set(k, happeningDraft(localDate(now())));
+				case "new-event":
+					drafts.set(k, eventDraft(localDate(now())));
 					ctx.invalidate();
 					return;
-				case "log-happening":
-					drafts.set(k, happeningDraft(localDate(now()), [(s === surface(ARRANGEMENTS) ? arrangementOf(payload?.rowId) : thingOf(payload?.rowId)).id]));
+				case "log-event":
+					drafts.set(k, eventDraft(localDate(now()), [(s === surface(ARRANGEMENTS) ? arrangementOf(payload?.rowId) : thingOf(payload?.rowId)).id]));
 					ctx.invalidate();
 					return;
 				case "add-measurement":
@@ -681,7 +681,7 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				}
 				case "make-task":
-					drafts.set(k, taskDraft([(s === surface(ARRANGEMENTS) ? arrangementOf(payload?.rowId) : s === surface(HAPPENINGS) ? happeningOf(payload?.rowId) : thingOf(payload?.rowId)).id]));
+					drafts.set(k, taskDraft([(s === surface(ARRANGEMENTS) ? arrangementOf(payload?.rowId) : s === surface(EVENTS) ? eventOf(payload?.rowId) : thingOf(payload?.rowId)).id]));
 					ctx.invalidate();
 					return;
 				case "make-renewal-task": {
@@ -713,12 +713,12 @@ export function world(options: Options = {}): PluginDefinition {
 						const a = w().addArrangement({ kind: kind.id, parties: d.roles.map((ps) => ps.map((p) => ({ thing: p.thing, share: p.share }))), name: d.name, starts: d.starts, renews: d.renews, ends: d.ends, notes: d.notes, replaces: idOrNull(d.replaces), parent: idOrNull(d.parent) });
 						return { id: a.id, title: w().title(a) };
 					});
-				case "save-happening":
-					if (drafts.get(k)?.dialog !== "happening-new") return false;
+				case "save-event":
+					if (drafts.get(k)?.dialog !== "event-new") return false;
 					// From a thing's or an arrangement's drawer, the person stays with it.
-					return save(k, instance, s === surface(HAPPENINGS) ? HAPPENINGS : null, ctx, (d) => {
-						if (d.dialog !== "happening-new") throw new Error("unreachable");
-						const h = w().addHappening({ title: d.title, date: d.date, involved: d.involved, notes: d.notes });
+					return save(k, instance, s === surface(EVENTS) ? EVENTS : null, ctx, (d) => {
+						if (d.dialog !== "event-new") throw new Error("unreachable");
+						const h = w().addEvent({ title: d.title, date: d.date, involved: d.involved, notes: d.notes });
 						return { id: h.id, title: h.title };
 					});
 				case "save-measurement":
@@ -792,7 +792,7 @@ export function world(options: Options = {}): PluginDefinition {
 					const gone = guard(() => w().deleteThing(t.id))!;
 					ctx.recorded({ row: String(t.id), kind: "remove" });
 					for (const a of gone.arrangements) ctx.recorded({ row: String(a.id), field: "People & things", from: t.name, to: "—" });
-					for (const h of gone.happenings) ctx.recorded({ row: String(h.id), field: "Involved", from: t.name, to: "—" });
+					for (const h of gone.events) ctx.recorded({ row: String(h.id), field: "Involved", from: t.name, to: "—" });
 					ctx.toast(`Deleted ${t.name}`);
 					ctx.invalidate();
 					return;
@@ -803,16 +803,16 @@ export function world(options: Options = {}): PluginDefinition {
 					const links = w().linkedTo(a.id);
 					const gone = w().deleteArrangement(a.id);
 					ctx.recorded({ row: String(a.id), kind: "remove" });
-					for (const h of gone?.happenings ?? []) ctx.recorded({ row: String(h.id), field: "Involved", from: title, to: "—" });
+					for (const h of gone?.events ?? []) ctx.recorded({ row: String(h.id), field: "Involved", from: title, to: "—" });
 					for (const x of links.replacedBy) ctx.recorded({ row: String(x.id), field: "Replaces", from: title, to: "—" });
 					for (const x of links.parts) ctx.recorded({ row: String(x.id), field: "Part of", from: title, to: "—" });
 					ctx.toast(`Deleted ${title}`);
 					ctx.invalidate();
 					return;
 				}
-				case "delete-happening": {
-					const h = happeningOf(payload?.rowId);
-					w().deleteHappening(h.id);
+				case "delete-event": {
+					const h = eventOf(payload?.rowId);
+					w().deleteEvent(h.id);
 					ctx.recorded({ row: String(h.id), kind: "remove" });
 					ctx.toast(`Deleted ${h.title}`);
 					ctx.invalidate();
@@ -1001,8 +1001,8 @@ export function world(options: Options = {}): PluginDefinition {
 				case "move-arrangement-kind-down":
 					return moveKind(ARRANGEMENT_KIND, payload?.rowId, name === "move-arrangement-kind-up", ctx);
 				// ── going around ──
-				case "open-happening":
-					ctx.navigate(HAPPENINGS, { select: String(happeningOf(payload?.item ?? payload?.rowId).id) });
+				case "open-event":
+					ctx.navigate(EVENTS, { select: String(eventOf(payload?.item ?? payload?.rowId).id) });
 					return;
 				case "open-involved": {
 					const id = idOf(payload?.item);
@@ -1053,10 +1053,10 @@ export function world(options: Options = {}): PluginDefinition {
 						if (field === "kind") return done(guard(() => w().changeThing(t.id, { kind: kindFrom(value, true)!.id })));
 						return false;
 					}
-					if (form === "happening") {
-						const h = happeningOf(rowId);
+					if (form === "event") {
+						const h = eventOf(rowId);
 						if (field !== "title" && field !== "date" && field !== "involved" && field !== "notes") return false;
-						return done(guard(() => w().changeHappening(h.id, field === "involved" ? { involved: subjectsOf(w(), value, INVOLVES) } : { [field]: String(value ?? "") })));
+						return done(guard(() => w().changeEvent(h.id, field === "involved" ? { involved: subjectsOf(w(), value, INVOLVES) } : { [field]: String(value ?? "") })));
 					}
 					if (form === "arrangement") {
 						const a = arrangementOf(rowId);

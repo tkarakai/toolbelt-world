@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseShare, shareWords, World, type Arrangement } from "../src/model";
-import { Store } from "../src/store";
-import { moneyText, moneyWords, parseMoney } from "../src/currency";
+import { Invalid, Store } from "../src/store";
+import { moneyText, moneyWords, parseMoney } from "../src/amounts";
 import { formatFields, parseDecimal, parseFields, parseWhole, pluralNoun, shiftDate, TERM_TYPES, termType } from "../src/terms";
 
 let dir: string;
@@ -136,7 +136,7 @@ test("a role's shares and owning are flags of its own: owning needs shares, and 
 });
 
 test("money is parsed exactly in a currency's minor units and read back in words", () => {
-	// Each currency is read by its own conventions: its decimal mark, and its thousands separator only where it groups three digits.
+	// Each currency is read by its locale's marks (currency.ts, as Money reads them): its decimal mark, and the other mark where it groups digits.
 	expect(parseMoney("2,000", "USD")).toBe(200_000);
 	expect(parseMoney("$ 84.5", "USD")).toBe(8_450);
 	expect(parseMoney("2.000", "EUR")).toBe(200_000);
@@ -151,18 +151,21 @@ test("money is parsed exactly in a currency's minor units and read back in words
 	expect(parseMoney("1 200", "JPY")).toBe(1_200);
 	expect(parseMoney("1,00,000.25", "INR")).toBe(10_000_025);
 	expect(parseMoney("12.345", "KWD")).toBe(12_345);
+	expect(parseMoney("12.345", "BHD")).toBe(12_345);
 	expect(parseMoney("12.345", "EUR")).toBe(1_234_500);
 	expect(parseMoney(84.5, "EUR")).toBe(8_450);
 	expect(parseMoney("", "EUR")).toBeNull();
-	// A decimal written the other way is refused with how to write it, never read as thousands.
-	expect(() => parseMoney("84.50", "EUR")).toThrow('In EUR decimals follow ",": write 84,50.');
+	// A single mark of the other kind that can't group is the decimal mark: another locale's habit.
+	expect(parseMoney("84.50", "EUR")).toBe(8_450);
+	expect(parseMoney("84,50", "USD")).toBe(8_450);
+	expect(parseMoney("2.000", "HUF")).toBe(200_000);
 	expect(() => parseMoney("2,000", "EUR")).toThrow("at most 2 decimals in EUR");
-	expect(() => parseMoney("84,50", "USD")).toThrow('In USD decimals follow ".": write 84.50.');
-	expect(() => parseMoney("2.000", "HUF")).toThrow('In HUF decimals follow ","');
 	expect(() => parseMoney("12,345", "EUR")).toThrow("at most 2 decimals");
+	expect(() => parseMoney("1,234.56", "EUR")).toThrow('written as EUR amounts are ("1.234,56")');
 	expect(() => parseMoney("12.5", "JPY")).toThrow("whole number in JPY");
 	expect(() => parseMoney("-5", "USD")).toThrow("positive number");
-	expect(() => parseMoney("lots", "EUR")).toThrow("positive number");
+	expect(() => parseMoney("lots", "EUR")).toThrow("must be a number");
+	expect(() => parseMoney("lots", "EUR")).toThrow(Invalid);
 	expect(() => parseMoney("5", "XXX")).toThrow("isn't one of the currencies");
 	// Edited as plain digits with the currency's decimal mark; read in words by its own conventions.
 	expect(moneyText(200_050, "EUR")).toBe("2000,50");
@@ -447,7 +450,7 @@ test("a renewal: automatic or not, its period and notice; the next renewal and t
 	const fields = roundTrip("renewal", raw);
 	expect(fields).toEqual({ auto: true, months: 12, notice: 60, noticeUnit: "days" });
 	const t = termType("renewal")!;
-	const base = { roles: [], count: () => 0, lastHappening: () => undefined, reading: () => undefined };
+	const base = { roles: [], count: () => 0, lastEvent: () => undefined, reading: () => undefined };
 	expect(t.reads(fields, base)).toBe("Renews automatically for 12 months; cancel with 60 days' notice");
 	expect(t.reads({ ...fields, notice: 1, noticeUnit: "months" }, base)).toBe("Renews automatically for 12 months; cancel with 1 month's notice");
 	expect(t.brief(fields)).toBe("Automatic, 12 months");
@@ -489,7 +492,7 @@ test("a service interval: a repeat, a reading, or both; next due from the last t
 		{ value: 75_500, unit: "mi", date: "2026-11-30" },
 	];
 	const next = (f: Record<string, unknown>, today: string, last: string | undefined) =>
-		t.next!(f, { ...ctx, today, renews: "", lastHappening: () => last, reading: (_q, on) => readings.filter((r) => !on || r.date <= on).at(-1) });
+		t.next!(f, { ...ctx, today, renews: "", lastEvent: () => last, reading: (_q, on) => readings.filter((r) => !on || r.date <= on).at(-1) });
 	expect(next(fields, "2026-12-19", "2026-03-04")).toBe("Next due: Mar 4, 2027 or at 81,000 mi, whichever comes first (last Mar 4, 2026; now 75,500 mi).");
 	expect(next(fields, "2027-03-05", "2026-03-04")).toStartWith("Due now: Mar 4, 2027 or at 81,000 mi");
 	expect(next({ ...fields, every: 4_000 }, "2026-12-19", "2026-03-04")).toStartWith("Due now:");
@@ -508,11 +511,11 @@ test("World finds a service's last time and readings on the arrangement's subjec
 	expect(w.termNext(t)).toBe("");
 	w.addMeasurement({ thing: car, quantity: "Odometer", value: "40,000", unit: "km", date: "2026-02-01" });
 	w.addMeasurement({ thing: car, quantity: "Odometer", value: "47,250", unit: "km", date: "2026-12-01" });
-	// A happening about something else, or titled otherwise, doesn't count.
-	w.addHappening({ title: "Van service", date: "2026-05-01", involved: [owner] });
-	w.addHappening({ title: "Tyres", date: "2026-03-01", involved: [car] });
+	// An event about something else, or titled otherwise, doesn't count.
+	w.addEvent({ title: "Van service", date: "2026-05-01", involved: [owner] });
+	w.addEvent({ title: "Tyres", date: "2026-03-01", involved: [car] });
 	expect(w.termNext(t)).toBe("");
-	w.addHappening({ title: "Annual van service at Ridge", date: "2026-02-10", involved: [car, garage] });
+	w.addEvent({ title: "Annual van service at Ridge", date: "2026-02-10", involved: [car, garage] });
 	expect(w.termNext(t)).toBe("Next due: Feb 10, 2027 or at 50,000 km, whichever comes first (last Feb 10, 2026; now 47,250 km).");
 	expect(w.quantityNames()).toEqual(["Odometer"]);
 	expect(w.quantityUnit("odometer")).toBe("km");

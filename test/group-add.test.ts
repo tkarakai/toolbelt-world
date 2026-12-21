@@ -1,12 +1,12 @@
 // New from a kind group's header (ui.group-add): People & things and Arrangements offer a + on each
-// kind's header that opens New with that kind chosen; Ended takes none; Happenings has none.
+// kind's header that opens New with that kind chosen; Ended takes none; Events has none.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PERSON, type PluginMessage } from "@toolbelt/sdk";
 import { fakeHost } from "@toolbelt/sdk/testing";
-import { ARRANGEMENTS, HAPPENINGS, surface, THINGS } from "../src/declared";
+import { ARRANGEMENTS, EVENTS, surface, THINGS } from "../src/declared";
 import { World } from "../src/model";
 import { world } from "../src/plugin";
 import { Store } from "../src/store";
@@ -15,7 +15,7 @@ import manifest from "../toolbelt.json";
 const CAPS = ["ui.core", "agent.declared-map", "ui.tag-multiple", "ui.options-field", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "navigate"];
 const T = surface(THINGS);
 const A = surface(ARRANGEMENTS);
-const H = surface(HAPPENINGS);
+const H = surface(EVENTS);
 
 let dir: string;
 let file: string;
@@ -68,7 +68,7 @@ test("it is an optional capability", () => {
 	expect(manifest.capabilities.optional).toContain("ui.group-add");
 });
 
-test("only hosts with ui.group-add get the header button, and never on Happenings", async () => {
+test("only hosts with ui.group-add get the header button, and never on Events", async () => {
 	await start(CAPS);
 	expect(table(T).groupAdd).toBeUndefined();
 	expect(table(A).groupAdd).toBeUndefined();

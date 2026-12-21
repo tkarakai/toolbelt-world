@@ -84,7 +84,7 @@ export const SAMPLE_TERMS: { arrangement: string; name: string; type: string; ti
 ];
 
 /** What happened to them, by how many days ago and who was involved, by name. */
-export const SAMPLE_HAPPENINGS: { title: string; daysAgo: number; things: string[]; arrangements?: string[]; notes?: string }[] = [
+export const SAMPLE_EVENTS: { title: string; daysAgo: number; things: string[]; arrangements?: string[]; notes?: string }[] = [
 	{ title: "Oil change", daysAgo: 12, things: ["Blue hatchback", "Northside Garage"], notes: "At 84,200 km. Next one around 92,000 km." },
 	{ title: "Annual checkup", daysAgo: 40, things: ["Me", "Dr. Mira Okafor", "Lakeside Clinic"], notes: "All fine; bloodwork next year." },
 	{ title: "Rabies vaccination", daysAgo: 75, things: ["Pepper"], notes: "Valid three years." },

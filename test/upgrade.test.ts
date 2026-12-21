@@ -1,4 +1,5 @@
-// Upgrading a World 0.1.0 database (schema 1), made by World 0.1.0's own code, to schema 2.
+// Upgrading older world.sqlite files, each made by that World's own code: 0.1.0 (schema 1), 0.4.0
+// (schema 2) and unreleased 0.5.0 work (schema 3), to the schema this code reads (4).
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,12 +20,12 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const open = () => new World(new Store(file), () => Date.parse("2026-12-19T12:00:00"));
 
-test("schema 1 can't be read until it's upgraded; then it is schema 3", () => {
-	expect(() => new Store(file)).toThrow("world.sqlite has data schema 1; this version reads 3");
+test("schema 1 can't be read until it's upgraded; then it is schema 4", () => {
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 1; this version reads 4");
 	expect(upgrade(file)).toBe(1);
 	expect(upgrade(file)).toBe(SCHEMA);
 	const w = open();
-	expect(w.store.meta("schema")).toBe("3");
+	expect(w.store.meta("schema")).toBe("4");
 	w.store.close();
 });
 
@@ -85,7 +86,7 @@ test("arrangements get their own roles from their kind, each party in the role i
 		// The upgraded World is seeded once: nothing is added a second time.
 		expect(w.kinds()).toHaveLength(8);
 		// Everything else is as it was.
-		expect(w.happenings().map((h) => [h.title, h.involved, "things" in h])).toEqual([["Oil change", [w.things()[1].id], false]]);
+		expect(w.events().map((h) => [h.title, h.involved, "things" in h])).toEqual([["Oil change", [w.things()[1].id], false]]);
 		expect(w.quantities(w.things()[1].id)[0].latest.value).toBe(84000);
 		expect(w.documentsOf(w.things()[1].id).map((d) => d.title)).toEqual(["Policy"]);
 	} finally {
@@ -113,13 +114,17 @@ const from040 = () => {
 	copyFileSync(join(import.meta.dir, "fixtures", "world-0.4.0.sqlite"), file);
 };
 
-test("schema 2 can't be read until it's upgraded; then it is schema 3", () => {
+test("schema 2 can't be read until it's upgraded; then it is schema 4, its happenings events", () => {
 	from040();
-	expect(() => new Store(file)).toThrow("world.sqlite has data schema 2; this version reads 3");
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 2; this version reads 4");
 	expect(upgrade(file, Date.parse("2026-12-21T08:00:00"))).toBe(2);
 	expect(upgrade(file)).toBe(SCHEMA);
 	const w = open();
-	expect(w.store.meta("schema")).toBe("3");
+	expect(w.store.meta("schema")).toBe("4");
+	expect(w.events().map((e) => [e.id, e.title, e.date, e.involved])).toEqual([[30, "Oil change", "2026-12-01", [21]]]);
+	const db = new Database(file);
+	expect(db.query<{ type: string }, []>("select distinct type from record order by type").all().map((r) => r.type)).toEqual(["arrangement", "arrangement-kind", "document", "event", "kind", "measurement", "thing"]);
+	db.close();
 	w.store.close();
 });
 
@@ -191,5 +196,55 @@ test("a failed upgrade from schema 2 leaves the database as it was", () => {
 	const db = new Database(file);
 	const states = db.query<{ state: string }, []>("select v.state from revision v join record r on r.id = v.record where r.type = 'arrangement-kind' and v.state != 'not json'").all();
 	expect(states.every((s) => !s.state.includes('"shares"'))).toBe(true);
+	db.close();
+});
+
+// ── schema 3 → 4: happenings are events (test/fixtures/world-schema-3.sqlite: World 0.4.0's fixture
+// upgraded by World main's own code at schema 3, edc07fb, with a happening that involves a thing and
+// an arrangement, corrected once) ──
+
+const fromSchema3 = () => {
+	copyFileSync(join(import.meta.dir, "fixtures", "world-schema-3.sqlite"), file);
+};
+
+test("schema 3's happenings become events: the same ids, states and both times of every revision", () => {
+	fromSchema3();
+	const db0 = new Database(file, { readonly: true });
+	const before = db0.query<{ record: number; rev: number; state: string; valid_from: string | null; recorded_at: number }, []>("select v.record, v.rev, v.state, v.valid_from, v.recorded_at from revision v join record r on r.id = v.record where r.type = 'happening' order by v.record, v.rev").all();
+	const others = db0.query<{ n: number }, []>("select count(*) as n from record where type != 'happening'").get()!.n;
+	db0.close();
+	expect(before).toHaveLength(3);
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 3; this version reads 4");
+	expect(upgrade(file)).toBe(3);
+	expect(upgrade(file)).toBe(SCHEMA);
+	const db = new Database(file, { readonly: true });
+	expect(db.query("select v.record, v.rev, v.state, v.valid_from, v.recorded_at from revision v join record r on r.id = v.record where r.type = 'event' order by v.record, v.rev").all()).toEqual(before);
+	expect(db.query<{ n: number }, []>("select count(*) as n from record where type = 'happening'").get()!.n).toBe(0);
+	expect(db.query<{ n: number }, []>("select count(*) as n from record where type != 'event'").get()!.n).toBe(others);
+	db.close();
+	const w = open();
+	try {
+		expect(w.store.meta("schema")).toBe("4");
+		expect(w.events().map((e) => [e.id, e.title, e.involved, e.notes])).toEqual([
+			[33, "Windscreen claim", [21, 27], "Stone chip on the motorway."],
+			[30, "Oil change", [21], ""],
+		]);
+		// The things and arrangements they involve still find them.
+		expect(w.eventsOf(27).map((e) => e.title)).toEqual(["Windscreen claim"]);
+	} finally {
+		w.store.close();
+	}
+});
+
+test("a failed upgrade from schema 3 leaves the database as it was", () => {
+	fromSchema3();
+	const db0 = new Database(file);
+	// A trigger that refuses the new type stops the upgrade part-way.
+	db0.run("create trigger refuse after update on record when new.type = 'event' begin select raise(abort, 'refused'); end");
+	db0.close();
+	expect(() => upgrade(file)).toThrow("refused");
+	expect(() => new Store(file)).toThrow("data schema 3");
+	const db = new Database(file, { readonly: true });
+	expect(db.query<{ n: number }, []>("select count(*) as n from record where type = 'happening'").get()!.n).toBe(2);
 	db.close();
 });
