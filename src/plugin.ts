@@ -10,7 +10,7 @@ import { ARRANGEMENT, ARRANGEMENT_KIND, HAPPENING, ICONS, isHue, isParticipation
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_HAPPENINGS, SAMPLE_MEASUREMENTS } from "./sample";
 import { Invalid, Store } from "./store";
 import { changedSubjects, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
-import { arrangementDraft, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView } from "./ui";
+import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, happeningDraft, happeningsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingDraftIn, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView } from "./ui";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
 export type Opener = (path: string, reveal: boolean) => void;
@@ -80,6 +80,9 @@ function kindsOf(value: unknown): number[] {
 	if (!Array.isArray(value)) throw new InvalidInput("Choose the kinds it takes.");
 	return value.map((t) => idOrNull(t?.key) ?? -1);
 }
+
+/** The group keys a header's + sends (`ui.group-add`), outermost first. */
+const groupsOf = (payload: unknown): unknown[] => (payload && typeof payload === "object" && Array.isArray((payload as { groups?: unknown }).groups) ? (payload as { groups: unknown[] }).groups : []);
 
 export function world(options: Options = {}): PluginDefinition {
 	const now = options.now ?? Date.now;
@@ -516,6 +519,15 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				case "new-arrangement":
 					drafts.set(k, arrangementDraft());
+					ctx.invalidate();
+					return;
+				// A kind group's +: New with that kind already chosen.
+				case "new-thing-in":
+					drafts.set(k, thingDraftIn(w(), groupsOf(payload), (w().kindNamed("Person") ?? w().kinds()[0]).name));
+					ctx.invalidate();
+					return;
+				case "new-arrangement-in":
+					drafts.set(k, arrangementDraftIn(w(), groupsOf(payload)));
 					ctx.invalidate();
 					return;
 				case "new-happening":

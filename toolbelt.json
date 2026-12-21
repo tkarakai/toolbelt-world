@@ -40,7 +40,8 @@
       "in-view",
       "ui.rich-tag-picker",
       "navigate.plugins",
-      "services.changes"
+      "services.changes",
+      "ui.group-add"
     ]
   },
   "data": {

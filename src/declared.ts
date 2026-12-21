@@ -175,7 +175,10 @@ export const ui = declarePlugin({
 		"make-task": { effect: "view", label: "Make a task", on: ["details:things", "details:arrangements", "details:happenings"], when: { tasks: true }, opens: "task-new", icon: "list-plus", describe: "Makes a task about it in OnTrack (World keeps no tasks of its own). It opens the Make a task dialog, whose Save makes it." },
 		"save-task": { effect: "external", describe: "The Make a task dialog's Save: makes the task in OnTrack, about what is in About." },
 		// ── Arrangements ──
+		// A kind group's + on the header: New with that kind. Agents fill New's fields themselves.
+		"new-thing-in": { effect: "view", agent: false, label: "New", on: `page:${THINGS}`, opens: "thing-new", icon: "plus", key: "n" },
 		"new-arrangement": { effect: "view", label: "New arrangement", on: `toolbar:${ARRANGEMENTS}`, opens: "arrangement-new", icon: "plus", primary: true, key: "n", describe: "Adds an arrangement. It opens the New arrangement dialog, whose Save adds it: choose its kind first, as the role fields follow the kind's roles." },
+		"new-arrangement-in": { effect: "view", agent: false, label: "New arrangement", on: `page:${ARRANGEMENTS}`, opens: "arrangement-new", icon: "plus", key: "n" },
 		"delete-arrangement": { effect: "destructive", label: "Delete", on: "rows:arrangements", confirm: "Delete this arrangement for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes it for good. An arrangement that has ended can keep its end date instead; one that replaced it or was part of it stops saying so." },
 		"save-arrangement": { effect: "write", describe: "The New arrangement dialog's Save: adds the arrangement." },
 		"open-party": { effect: "view", agent: false, label: "Open", on: "details:arrangements", icon: "arrow-up-right" },

@@ -178,7 +178,10 @@ records and reverts form fields itself. With `ui.history`, every drawer ends wit
 
 **People & things** (`screen:things`, the default): the table `things`, Name (with the kind's
 icon; Me marked You), Kind (a tag in its color) and Updated, grouped by kind in the person's order
-(each group named by its plural), Me first among people, then by name. Search matches every word in
+(each group named by its plural), Me first among people, then by name. With the optional
+`ui.group-add`, the table carries `groupAdd: new-thing-in` (on `page:things`, `agent: false`, key
+`n`): a kind header's + sends the kind's id as the first of `groups`, and New opens with that kind
+(`thingDraftIn`; a kind that's gone starts as New does). Search matches every word in
 the name, kind or notes, and "me" finds Me. Without the Archive filter,
 archived things are left out; with it, only they show. The Kind filter counts each kind.
 
@@ -203,7 +206,10 @@ archived things are left out; with it, only they show. The Kind filter counts ea
   A row's `stats` aren't shown beside a pane, and no drawer node draws a trend yet.
 
 **Arrangements** (`screen:arrangements`): the table `arrangements`, Arrangement (how it reads),
-Kind, Renews and Ends, grouped by kind in the person's order, ended ones last under Ended. Search
+Kind, Renews and Ends, grouped by kind in the person's order, ended ones last under Ended. With
+`ui.group-add` a kind header's + (`new-arrangement-in`, on `page:arrangements`) opens New
+arrangement of that kind with its role fields (`arrangementDraftIn`); Ended carries `add: false`.
+Happenings, grouped by month, has no +. Search
 matches how it reads (with and without its own name), its kind and its notes; the Kind filter
 counts each kind.
 

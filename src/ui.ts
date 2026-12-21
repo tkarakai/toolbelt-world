@@ -39,6 +39,12 @@ export const NO_TASKS: TasksView = { available: false };
 export const thingDraft = (kind: string): ThingDraft => ({ dialog: "thing-new", name: "", kind, notes: "" });
 /** New arrangement starts empty: no kind, nobody in it. */
 export const arrangementDraft = (): ArrangementDraft => ({ dialog: "arrangement-new", kind: 0, newKind: "", roles: [], name: "", starts: "", renews: "", ends: "", replaces: "", parent: "", notes: "" });
+/**
+ * New from a kind group's + (`ui.group-add`): the table groups by kind, so its group's key (the
+ * first of `groups`) is the kind's id. A kind that's gone starts as New does.
+ */
+export const thingDraftIn = (w: World, groups: readonly unknown[], fallback: string): ThingDraft => thingDraft(w.kind(Number(groups[0]))?.name ?? fallback);
+export const arrangementDraftIn = (w: World, groups: readonly unknown[]): ArrangementDraft => ({ ...arrangementDraft(), kind: w.arrangementKind(Number(groups[0]))?.id ?? 0 });
 
 export const happeningDraft = (today: string, involved: number[] = []): HappeningDraft => ({ dialog: "happening-new", title: "", date: today, involved, notes: "" });
 
@@ -330,6 +336,8 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 					{ key: "updated", title: "Updated", width: 120, optional: true },
 				],
 				actions: ui.rowActions("things"),
+				// A + on each kind's header: New with that kind (`new-thing-in`).
+				...(ctx.capabilities.has("ui.group-add") && { groupAdd: ui.action("new-thing-in") }),
 				rows: shown.map((t) => thingRow(w, t, subjects, ctx, tasks)),
 				empty: filtered ? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" } : { title: "Nothing archived", icon: "archive" },
 			},
@@ -384,7 +392,8 @@ function documentDialog(d: DocumentDraft) {
 
 // ── Arrangements ────────────────────────────────────────────────────────
 
-const ENDED = { id: "ended", label: "Ended", icon: "history" };
+/** Ended arrangements, after the kinds: no + on its header, as nothing new starts ended. */
+const ENDED = { id: "ended", label: "Ended", icon: "history", add: false as const };
 
 /** The role slots' labels (each role's name) and their values (who is in it now). */
 function roleSlots(names: string[], things: number[][]) {
@@ -581,6 +590,8 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 					{ key: "ends", title: "Ends", width: 120, optional: true },
 				],
 				actions: ui.rowActions("arrangements"),
+				// A + on each kind's header: New arrangement of that kind (`new-arrangement-in`).
+				...(ctx.capabilities.has("ui.group-add") && { groupAdd: ui.action("new-arrangement-in") }),
 				rows: shown.map((a) => arrangementRow(w, a, subjects, ctx, tasks)),
 				empty: filtered
 					? { title: "Nothing matches", description: "Try other words, or clear the filter.", icon: "search" }
