@@ -642,3 +642,101 @@ test("a term added, changed or deleted, or a share changed, tells subjects' cons
 	expect(notified()[3]).toEqual({ service: "subjects", ids: [String(own)] });
 	expect(notified()).toHaveLength(4);
 });
+
+// ── attributions, as World uses Money's ──
+
+/** Money's `attributions` (1.0): this year's totals per id, with lines, from what `books` holds. */
+type Books = Record<string, { spent: number; earned: number; lines: { date: string; amount: number; counterparty: string; account: string; entry: number }[] }>;
+function money(books: { subject: Books; context: Books }, calls: any[] = []): FakeService {
+	return {
+		methods: {
+			about: (params: any) => {
+				calls.push(params);
+				const kept = books[params.as as "subject" | "context"];
+				return {
+					as: params.as,
+					from: params.from,
+					to: params.to,
+					items: params.ids.map((id: string) => {
+						const b = kept[id] ?? { spent: 0, earned: 0, lines: [] };
+						return { id, currency: "EUR", decimals: 2, spent: b.spent, earned: b.earned, portions: b.lines.length, lines: b.lines.slice(0, params.lines).map((l) => ({ ...l, chart: "Personal", screen: "transactions", select: String(l.entry) })) };
+					}),
+				};
+			},
+		},
+	};
+}
+const fuel = { date: "2026-12-04", amount: -6_000, counterparty: "Northside Garage", account: "Transport: Fuel", entry: 31 };
+const repair = { date: "2026-11-02", amount: -118_000, counterparty: "", account: "Transport: Car upkeep", entry: 12 };
+
+test("Money's card: spent and earned this year for a thing (as subject), an arrangement and a happening (as context); lines open in Money", async () => {
+	const calls: any[] = [];
+	const books = { subject: {} as Books, context: {} as Books };
+	await start({ attributions: money(books, calls) }, [...CAPS, "navigate.plugins", "services.changes"]);
+	books.subject[String(ids.car)] = { spent: 124_000, earned: 0, lines: [fuel, repair] };
+	books.context[String(ids.insurance)] = { spent: 8_400, earned: 0, lines: [{ ...fuel, amount: -8_400, counterparty: "Harbor Mutual", account: "Home: Insurance" }] };
+	books.context[String(ids.claim)] = { spent: 0, earned: 25_050, lines: [{ ...fuel, amount: 25_050, counterparty: "Harbor Mutual", account: "Other income" }] };
+	// Each screen asked once for its own subjects, this year, as what money was for or part of.
+	expect(calls.map((c) => [c.as, c.from, c.to, c.lines])).toEqual([
+		["subject", "2026-01-01", "2026-12-31", 3],
+		["context", "2026-01-01", "2026-12-31", 3],
+		["context", "2026-01-01", "2026-12-31", 3],
+	]);
+	expect(calls[0].ids).toContain(String(ids.car));
+	// They were empty then; Money says they changed, and the drawers show what it says now.
+	await host!.serviceChange("attributions", { ids: [String(ids.car), String(ids.insurance), String(ids.claim)] });
+	await host!.idle();
+	await host!.open(T);
+	await host!.open(A);
+	await host!.open(H);
+	const car = card(row(T, "Blue hatchback"), "Money");
+	expect(car.children[0].text).toBe("Spent €1,240 · earned €0 this year");
+	expect(car.children[1].items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
+		["Northside Garage", "Transport: Fuel · Dec 4, 2026", "−€60"],
+		["Transport: Car upkeep", "Nov 2, 2026", "−€1,180"],
+	]);
+	expect(car.children[1].open).toMatchObject({ id: "open-money-line" });
+	expect(card(row(T, "Me"), "Money").children[0].text).toBe("Nothing in Money for it this year.");
+	expect(card(row(A, "Car insurance"), "Money").children[0].text).toBe("Spent €84 · earned €0 this year");
+	expect(card(row(H, "Windshield claim"), "Money").children[0].text).toBe("Spent €0 · earned €250.50 this year");
+	expect(card(row(H, "Windshield claim"), "Money").children[1].items[0].meta).toBe("+€250.50");
+	// A line opens its entry where Money shows it; the provider is whoever serves `attributions` now.
+	const opened = await host!.event(T, "open-money-line", { rowId: String(ids.car), item: car.children[1].items[1].id });
+	expect(opened.error).toBeUndefined();
+	expect(opened.navigations).toEqual([{ screen: "transactions", select: "12", plugin: "fake-provider" }]);
+	expect((await host!.event(T, "open-money-line", { rowId: String(ids.car), item: "subject:9" })).error).toContain("Money can't show that");
+});
+
+test("Money's card asks again only for what Money says changed, and hides when Money can't be used", async () => {
+	const calls: any[] = [];
+	const books = { subject: {} as Books, context: {} as Books };
+	await start({ attributions: money(books, calls) }, [...CAPS, "services.changes"]);
+	const before = calls.length;
+	// Renders without a change don't ask again.
+	await host!.open(T);
+	expect(calls.length).toBe(before);
+	books.subject[String(ids.car)] = { spent: 6_000, earned: 0, lines: [fuel] };
+	await host!.serviceChange("attributions", { ids: [String(ids.car)] });
+	await host!.idle();
+	expect(calls.slice(before).map((c) => c.ids)).toEqual([[String(ids.car)]]);
+	expect(card(row(T, "Blue hatchback"), "Money").children[0].text).toBe("Spent €60 · earned €0 this year");
+	// Without links (no navigate.plugins), lines are only text.
+	expect(card(row(T, "Blue hatchback"), "Money").children[1].open).toBeUndefined();
+	// Not allowed: the drawer says how to allow it; gone: no card.
+	host!.serviceState("attributions", { state: "unauthorized", reason: "Allow World to use Money's attributions in Settings → Plugins.", provider: { id: "money", name: "Money", version: "0.0.0", api: "1.0.0" } });
+	await host!.idle();
+	await host!.open(T);
+	expect(card(row(T, "Blue hatchback"), "Money").children[0].text).toContain("Allow World to use Money");
+	host!.serviceState("attributions", { state: "unavailable", reason: "Money isn't installed." });
+	await host!.idle();
+	await host!.open(T);
+	expect(card(row(T, "Blue hatchback"), "Money")).toBeUndefined();
+});
+
+test("Money's card says why when Money fails, and isn't there without Money", async () => {
+	await start({ attributions: { methods: { about: () => { throw new ServiceCallError("failed", "broken"); } } } });
+	expect(card(row(T, "Blue hatchback"), "Money").children[0].text).toBe("Money couldn't say (failed).");
+	await start();
+	expect(card(row(T, "Blue hatchback"), "Money")).toBeUndefined();
+	expect(card(row(A, "Car insurance"), "Money")).toBeUndefined();
+});

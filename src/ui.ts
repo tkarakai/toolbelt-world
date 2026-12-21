@@ -6,6 +6,7 @@ import type { Context, Facts, Field, Hue, Node, Row, TagCatalog, TagKey, View } 
 import { existsSync } from "node:fs";
 
 import { ARCHIVED, arrangementFacts, ARRANGEMENTS, HAPPENINGS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, THINGS, thingFacts, ui } from "./declared";
+import { moneyWords, NO_MONEY, type As, type MoneyView } from "./money";
 import type { Task } from "./services";
 import { dateWords, fileName, ICONS, listWords, MAX_ROLES, measured, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Happening, type HappeningState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Thing, World } from "./model";
 import { parseFields, roleFieldId, termType, type RawFields } from "./terms";
@@ -277,7 +278,39 @@ function tasksCard(view: TasksView, about: number[], actions: ReturnType<typeof 
 	return [{ type: "card", title: "Tasks", ...(actions.length && { actions }), children }];
 }
 
-function thingRow(w: World, t: Thing, subjects: SubjectLabels, ctx: Context, tasks: TasksView): Row {
+/**
+ * What Money's books say about a subject this year: spent and earned, and the latest lines, which
+ * open in Money. Nothing when Money's attributions can't be used, unless the person could allow
+ * them: then why not.
+ */
+function moneyCard(view: MoneyView, as: As, id: number, ctx: Context): Node[] {
+	if (!view.available) return view.reason ? [{ type: "card", title: "Money", children: [{ type: "text", text: view.reason, tone: "muted" }] }] : [];
+	const a = view.about.get(String(id));
+	const empty = as === "subject" ? "Nothing in Money for it this year." : "Nothing in Money as part of it this year.";
+	const children: Node[] = !a
+		? [{ type: "text", text: view.error ?? "Asking Money…", tone: "muted" }]
+		: !a.portions
+			? [{ type: "text", text: empty, tone: "muted" }]
+			: [
+					{ type: "text", text: `Spent ${moneyWords(a.spent, a.currency, a.decimals)} · earned ${moneyWords(a.earned, a.currency, a.decimals)} this year` },
+					{
+						type: "list",
+						id: "money",
+						items: a.lines.map((l, i) => ({
+							id: `${as}:${i}`,
+							title: l.counterparty || l.account,
+							subtitle: [l.counterparty ? l.account : "", dateWords(l.date)].filter(Boolean).join(" · "),
+							icon: l.amount < 0 ? "arrow-up-right" : "arrow-down-left",
+							meta: `${l.amount > 0 ? "+" : l.amount < 0 ? "−" : ""}${moneyWords(Math.abs(l.amount), a.currency, a.decimals)}`,
+						})),
+						// Clicking one opens its entry in Money (`navigate.plugins`).
+						...(ctx.capabilities.has("ui.list-open") && ctx.capabilities.has("navigate.plugins") && { open: ui.action("open-money-line") }),
+					},
+				];
+	return [{ type: "card", title: "Money", children }];
+}
+
+function thingRow(w: World, t: Thing, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView): Row {
 	const labels = subjects.thing;
 	const kind = w.kindOf(t);
 	const self = w.isSelf(t);
@@ -299,6 +332,7 @@ function thingRow(w: World, t: Thing, subjects: SubjectLabels, ctx: Context, tas
 				fields: { name: { heading: true, placeholder: "Name" }, notes: { markdown: true, placeholder: "What to remember about it" } },
 			}),
 			...tasksCard(tasks, [t.id], [ui.action("make-task")], "No open tasks about it.", ctx),
+			...moneyCard(money, "subject", t.id, ctx),
 			...arrangementsCard(w, t, labels, ctx),
 			documentsCard(w, t),
 			measurementsCard(w, t),
@@ -321,7 +355,7 @@ function thingDialog(d: ThingDraft) {
 	});
 }
 
-export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS): Node {
+export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS, money: MoneyView = NO_MONEY): Node {
 	const all = w.things();
 	const self = w.selfId();
 	const kinds = w.kinds();
@@ -351,7 +385,7 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 				actions: ui.rowActions("things"),
 				// A + on each kind's header: New with that kind (`new-thing-in`).
 				...(ctx.capabilities.has("ui.group-add") && { groupAdd: ui.action("new-thing-in") }),
-				rows: shown.map((t) => thingRow(w, t, subjects, ctx, tasks)),
+				rows: shown.map((t) => thingRow(w, t, subjects, ctx, tasks, money)),
 				empty: filtered ? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" } : { title: "Nothing archived", icon: "archive" },
 			},
 		],
@@ -448,7 +482,7 @@ function termsCard(w: World, a: Arrangement): Node {
 
 /** An assignment's role and dates in a line: "Insurer · from Mar 1, 2026", or the role alone. */
 
-function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: Context, tasks: TasksView): Row {
+function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView): Row {
 	const labels = subjects.thing;
 	const arrangementLabels = subjects.arrangement;
 	const kind = w.arrangementKindOf(a);
@@ -497,6 +531,7 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 			}),
 			...tasksCard(tasks, [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task.", ctx),
 			termsCard(w, a),
+			...moneyCard(money, "context", a.id, ctx),
 			// The role fields say who is in it now; this says since when, and who was before.
 			...(assignments.length
 				? [
@@ -689,7 +724,7 @@ const arrangementMatches = (w: World, a: Arrangement, labels: Map<number, string
 	return words(search).every((x) => text.includes(x));
 };
 
-export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS): Node {
+export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS, money: MoneyView = NO_MONEY): Node {
 	const subjects = w.subjectLabels();
 	const labels = subjects.thing;
 	const all = w.arrangements();
@@ -721,7 +756,7 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 				actions: ui.rowActions("arrangements"),
 				// A + on each kind's header: New arrangement of that kind (`new-arrangement-in`).
 				...(ctx.capabilities.has("ui.group-add") && { groupAdd: ui.action("new-arrangement-in") }),
-				rows: shown.map((a) => arrangementRow(w, a, subjects, ctx, tasks)),
+				rows: shown.map((a) => arrangementRow(w, a, subjects, ctx, tasks, money)),
 				empty: filtered
 					? { title: "Nothing matches", description: "Try other words, or clear the filter.", icon: "search" }
 					: { title: "No arrangements yet", description: "Who insures, owns, employs or cares for what: your car insurance, your doctor, your lease.", icon: "link" },
@@ -752,7 +787,7 @@ function happeningDialog(d: HappeningDraft, subjects: SubjectLabels, ctx: Contex
 	});
 }
 
-function happeningRow(w: World, h: Happening, subjects: SubjectLabels, ctx: Context, tasks: TasksView): Row {
+function happeningRow(w: World, h: Happening, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView): Row {
 	const facts: Facts = tasks.available ? { tasks: true } : {};
 	const involved = h.involved.flatMap((id) => {
 		const t = w.thing(id);
@@ -777,6 +812,7 @@ function happeningRow(w: World, h: Happening, subjects: SubjectLabels, ctx: Cont
 				fields: { title: { heading: true, placeholder: "What happened" }, involved: { keys: subjectKeys(["thing", "arrangement"], subjects, ctx) }, notes: { markdown: true, placeholder: "Mileage, cost, who did it, what to remember" } },
 			}),
 			...tasksCard(tasks, [h.id], [ui.action("make-task")], "No open tasks about it.", ctx),
+			...moneyCard(money, "context", h.id, ctx),
 			...(involved.length ? [{ type: "card", title: "Involved", children: [{ type: "list", id: "involved", items: involved, ...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-involved") }) }] } satisfies Node] : []),
 			...history(ctx, h.id, h.created),
 		],
@@ -789,7 +825,7 @@ const happeningMatches = (w: World, h: Happening, subjects: SubjectLabels, searc
 	return words(search).every((x) => text.includes(x));
 };
 
-export function happeningsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS): Node {
+export function happeningsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS, money: MoneyView = NO_MONEY): Node {
 	const subjects = w.subjectLabels();
 	const shown = w.happenings().filter((h) => happeningMatches(w, h, subjects, view.search));
 	return {
@@ -807,7 +843,7 @@ export function happeningsPage(w: World, view: View, ctx: Context, draft: Draft 
 					{ key: "date", title: "When", width: 120 },
 				],
 				actions: ui.rowActions("happenings"),
-				rows: shown.map((h) => happeningRow(w, h, subjects, ctx, tasks)),
+				rows: shown.map((h) => happeningRow(w, h, subjects, ctx, tasks, money)),
 				empty: view.search.trim()
 					? { title: "Nothing matches", description: "Try other words.", icon: "search" }
 					: { title: "Nothing has happened yet", description: "What happened and when: an oil change, a vaccination, a purchase.", icon: "history" },

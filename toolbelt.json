@@ -65,6 +65,11 @@
         "id": "tasks",
         "api": "1.0",
         "purpose": "Show the open tasks about your people and things, and make one from World (a renewal, say). World sends the task's name, due date, notes and who it's about."
+      },
+      {
+        "id": "attributions",
+        "api": "1.0",
+        "purpose": "Show in each drawer what Money's books say was spent on and earned from it this year, with the latest transactions. World sends Money only the ids of what it shows."
       }
     ]
   },

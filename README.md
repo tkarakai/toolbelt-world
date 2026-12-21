@@ -68,6 +68,10 @@ changes it.
   otherwise a change in OnTrack shows when you open World, and within 30 seconds while it's open. World keeps no
   tasks and reminds of nothing itself: OnTrack does. OnTrack, allowed to use World's people and
   things, can say what a task is about and record what happened.
+- **Money's totals**: with Money installed and World allowed to use its attributions (Settings →
+  Plugins → Services), the drawers of things, arrangements and happenings show what Money's books
+  say was spent on and earned from them this year ("Spent €1,240 · earned €0 this year") and the
+  latest transactions, each opening in Money. A change in Money shows within a moment.
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
   change asks you first.
 
@@ -109,8 +113,9 @@ a change to a kind or a kind of arrangement, or when more than 100 changed. Ask 
 
 World uses `tasks` (API 1.0), which OnTrack provides; when a task says the screen that shows it
 (`screen`, `tasks` 1.1), World's drawers open it there, and from `tasks` 1.2, which says when its
-tasks change, World stops asking on a timer. The methods, their limits and answers of
-both are in [docs/architecture.md](docs/architecture.md#services). Check `ctx.services.state` and
+tasks change, World stops asking on a timer. It also uses Money's `attributions` (API 1.0) for
+the Money card. The methods, their limits and answers of
+all three are in [docs/architecture.md](docs/architecture.md#services). Check `ctx.services.state` and
 keep a fallback: the person decides whether a provider is there.
 
 ## Development
