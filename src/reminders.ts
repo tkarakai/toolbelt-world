@@ -93,8 +93,12 @@ export function reminderWords(r: Pick<ReminderState, "for" | "days">, service = 
 	}
 }
 
-/** The link policy a reminder's task gets: settle with the record's outcome, cancel when it goes, due on its date. */
-export const policyFor = (date: string): LinkPolicy => ({ outcomes: ["succeeded", "failed", "canceled"], cancelWhen: ["archived", "deleted", "ended"], due: { date, daysBefore: 0 }, mirror: true });
+/**
+ * The link policy a reminder's task gets: cancel when its record goes, due on its date, and, for an
+ * occurrence (date `due`), settle with its outcome. Arrangements and things have no status facet,
+ * so their tasks' policies name no outcomes (OnTrack shows those as "Follow it").
+ */
+export const policyFor = (date: string): LinkPolicy => ({ ...(date === "due" && { outcomes: ["succeeded", "failed", "canceled"] }), cancelWhen: ["archived", "deleted", "ended"], due: { date, daysBefore: 0 }, mirror: true });
 
 /** A reminder's deadlines due from `from` to `to` (inclusive), soonest first. A target that's gone has none. */
 export function deadlines(w: World, r: ReminderState, from: string, to: string): Deadline[] {

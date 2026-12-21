@@ -827,7 +827,8 @@ kept is skipped, so none is made twice. Otherwise World first keeps a pending en
 - `subjects`: the occurrence's id, or the arrangement's, or the document's thing's, with (1.3) the
   policy `{ outcomes: ["succeeded", "failed", "canceled"], cancelWhen: ["archived", "deleted",
   "ended"], due: { date, daysBefore: 0 }, mirror: true }`, `date` `due` for an occurrence,
-  `cancel-by` or `ends` for an arrangement, `doc-<id>-expires` for an expiry;
+  `cancel-by` or `ends` for an arrangement, `doc-<id>-expires` for an expiry; `outcomes` only for
+  an occurrence, as arrangements and things have no status facet (`policyFor`);
 - `due` the deadline, `notes` "From World: …".
 
 It then keeps the task's id and number in place of the pending entry. A refusal drops the entry,

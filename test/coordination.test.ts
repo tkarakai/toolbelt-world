@@ -522,7 +522,8 @@ test("a service interval, a last day to cancel, an end and a document's expiry e
 	await host!.event(T, "field", { form: "reminder-draft", field: "days", value: "60" });
 	await host!.event(T, "save-reminder", { dialog: "reminder" });
 	await settled();
-	const policy = (date: string) => ({ outcomes: ["succeeded", "failed", "canceled"], cancelWhen: ["archived", "deleted", "ended"], due: { date, daysBefore: 0 }, mirror: true });
+	// An occurrence's task settles with its outcome; an arrangement's or a thing's has no status to follow.
+	const policy = (date: string) => ({ ...(date === "due" && { outcomes: ["succeeded", "failed", "canceled"] }), cancelWhen: ["archived", "deleted", "ended"], due: { date, daysBefore: 0 }, mirror: true });
 	expect(made.map((m) => [m.title, m.subjects, m.due])).toEqual([
 		["Car service 2027", [{ id: id(ids.service, "2027-08-11"), policy: policy("due") }], "2027-08-11"],
 		["Cancel Car insurance or let it renew", [{ id: String(ids.insurance), policy: policy("cancel-by") }], "2027-01-30"],
