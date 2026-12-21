@@ -223,13 +223,13 @@ declared it. A field's value is stored by its field type:
 | `role` | the role's id (a number: renaming the role renames it everywhere); a field with `none` takes null for no particular role | a select of the kind's roles by position, `"0"` for none |
 | `money` | an integer in its `currency` field's minor units (cents; yen have none, dinars three: the SDK's `currencyOf`) | the host's money field, `{ minor, currency }`, its currency picked beside the amount |
 | `currency` | an ISO 4217 code the SDK knows (`CURRENCY_CODES`) | none: the money fields carry it |
-| `switch` | a boolean | a switch |
+| `switch` | a boolean | a switch; with `segments` ("Fixed", "Variable", off first) a segmented select of their values |
 | `recurrence` | the SDK's `Recurrence`, or null (its `none` label: Once, On completion) | the recurrence field |
 | `date` | `YYYY-MM-DD` or "" | a date |
 | `text` | trimmed text | text |
 | `number` | a whole number, or null | the host's number field, with its `unit`, `min` and `max` |
 | `decimal` | exact decimal text, canonical ("6.25", never a float: LifeOR2 §3.3), or null | the host's number field, with its `decimals` |
-| `choice` | one of its `options`' values, or "" | a select |
+| `choice` | one of its `options`' values, or "" | a select; `segmented` (two to four short options: units, fixed or variable, APR or nominal, compounding, a loan's term and repayment) a segmented control (`ui.segmented-field`, a dropdown on older hosts) |
 | `quantity` | the name of a measured quantity ("Odometer"), or "" | a free-form combobox over `quantities` |
 
 The form's values go through `parseFields` (a role picker's position to a role id, `{ minor,
@@ -252,6 +252,16 @@ briefs, refusals, toasts, records, agents' answers) goes through the SDK's `form
 English, so rent reads "€2,000.00 monthly" with a US region and "2.000,00 € monthly" with a German
 one. Amounts always show their currency's decimals. An occurrence's
 month label ("Rent, Jan 2027") is a fixed English name, since it names a record across regions.
+"Today" is the day in the person's time zone (`preferences.timeZone`) on World's clock:
+`World.today()` is the SDK's `localToday` for `World.now`, which tests set, and every screen,
+reminder and occurrence counts from it. Text that leaves World or is plain text on screen (facet
+summaries such as "Overdue since Dec 1, 2026", term readings, card descriptions, titles, toasts)
+keeps the year. Only typed dates on screen drop it (`ui.date-styles`, ToolBelt 0.50.0; the SDK
+formats them for older hosts): a date within 182 days of today is `day` ("Dec 28"), and what's due
+(a payment's or task's due date, a reminder's next task) is `weekday` ("Mon, Dec 28"), so a date
+without a year is always the nearest one (`nearStyle`); further ones keep `medium`. Events, grouped
+by month, show `weekday`. A reminder's next occurrence names its period as a typed `month`. On a
+phone, tables fold their dropped date and count columns (`fold`) into the row's second line.
 A new term's currency is the newest term's with a currency, else the preferred currency
 (`ctx.preferences.currency`). A new measurement's unit placeholders follow the measurement system
 (km and kg for metric, mi and kg for UK, mi and lb for US); a reading keeps the unit it was
@@ -376,7 +386,7 @@ words, so the person and agents read why.
 
 ## Screens
 
-Each page has a search box and filters (the SDK's view: `views` declares them; their events never
+The three tabs carry icons in the manifest (`users`, `handshake`, `history`), which a phone's tab bar shows. Each page has a search box and filters (the SDK's view: `views` declares them; their events never
 reach `onEvent`), a summary and a New button (N). New opens a dialog over a draft kept per surface
 and instance (`drafts`), so an agent's dialog never touches the person's. Save checks the draft,
 adds the record, records the add, shows a toast and, for the person, selects the new row
@@ -488,7 +498,7 @@ so each role field is declared once per number of roles (`debtor2`…`debtor6`, 
 `"0"` for a field with `none` ("Either party"), shown while the fact `roles` is that number
 (`roleFieldId`).
 
-**Events** (`screen:events`): the table `events`, What happened, Involved and When,
+**Events** (`screen:events`): the table `events`, What happened, When and Involved (When first so a phone folds both, date first, under the title),
 newest first, grouped by month. Search matches what happened, who it involved and its notes.
 
 - Row action: Delete, which asks first.
@@ -506,7 +516,7 @@ newest first, grouped by month. Search matches what happened, who it involved an
 Plugin settings, with a cog in World's header; older hosts show it as a tab), as OnTrack keeps its labels: a page of two cards, each with its
 New action (`on: "page:settings"`) and a table without drawers. Each row offers Edit (E, inline),
 which opens the same dialog as New with the row's values, Delete, Move up and Move down. A dialog
-changes nothing until Save, which records each field it changed on the row.
+changes nothing until Save, which records each field it changed on the row. On a phone each table keeps its Kind and drops the Roles columns; Group, Things and Reads as move under the name.
 
 - **Kinds of people & things**: the table `kinds`: Kind (its icon and its color as a dot), Group,
   Only for roles (the roles of kinds of arrangement whose kinds include it, "Insurer (Insurance)")
@@ -521,7 +531,7 @@ changes nothing until Save, which records each field it changed on the row.
   `arrangement-kind-draft` (Name, Reads as, Color, Icon), then `arrangement-kind-roles`: Roles as
   an `options` field (`ui.options-field`: renamed in place, added, removed, dragged; each item
   counts who is in it now; with `colors` each item's dot opens the swatches, and a new item comes
-  with the hue the host gives it, the list's least used), and for each role in the list, Place (`placeN`), Takes (`takesN`),
+  with the hue the host gives it, the list's least used), and for each role in the list, Place (`placeN`, Participant or Subject as a segmented control), Takes (`takesN`),
   "{role} holds shares" (`sharesN`) and, while it does and is a participant (facts `sharesN`,
   `subjectN`), "{role} owns the subject" (`ownsN`), labeled by its name. Turning shares off, or
   making the role the subject, turns owning off. The Roles column's pill says "holds shares" and

@@ -233,7 +233,7 @@ test("arrangements are grouped by kind, ended ones last, each reading by its par
 	expect(titles(A)).toEqual(["I own Blue hatchback", "Harbor Mutual insures Blue hatchback", "Harbor Mutual rents to me"]);
 	expect(table(A).rows.map((r: any) => r.group[0].label)).toEqual(["Ownership", "Insurance", "Ended"]);
 	const ins = row(A, "Harbor Mutual insures Blue hatchback");
-	expect(ins.cells.renews).toBe("Mar 1, 2027");
+	expect(ins.cells.renews).toBe("Mar 1");
 	const form = nodeIn(ins.pane, "form");
 	expect(form.fields.map((f: any) => [f.id, f.label])).toEqual([
 		["name", "Name"],
@@ -268,7 +268,7 @@ test("a thing's drawer lists its arrangements with its role, and opening one goe
 	const car = row(T, "Blue hatchback");
 	const list = nodeIn(car.pane, "card", "Arrangements").children[0];
 	expect(list.items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
-		["Harbor Mutual insures Blue hatchback", "Insured", "Renews Mar 1, 2027"],
+		["Harbor Mutual insures Blue hatchback", "Insured", "Renews Mar 1"],
 		["I own Blue hatchback", "Owned", undefined],
 	]);
 	expect(list.open.id).toBe("open-arrangement");
@@ -727,7 +727,7 @@ test("events are newest first, grouped by month, with who was involved", async (
 	expect(titles(H)).toEqual(["Oil change", "Winter tyres on", "Bought the car"]);
 	expect(table(H).rows.map((r: any) => r.group[0].label)).toEqual(["December 2026", "November 2026", "May 2021"]);
 	const oil = row(H, "Oil change");
-	expect(oil.cells).toMatchObject({ involved: "Blue hatchback, Northside Garage", date: "Dec 7, 2026" });
+	expect(oil.cells).toMatchObject({ involved: "Blue hatchback, Northside Garage", date: "Mon, Dec 7" });
 	const form = oil.pane[0];
 	const involved = form.fields.find((f: any) => f.id === "involved");
 	expect(involved.value).toEqual([
@@ -755,8 +755,8 @@ test("a thing's drawer shows what happened to it; opening one goes there, and ba
 	expect(card.actions.map((a: any) => a.id)).toEqual(["log-event"]);
 	const list = card.children[0];
 	expect(list.items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
-		["Oil change", "Northside Garage", "Dec 7, 2026"],
-		["Winter tyres on", "Northside Garage", "Nov 19, 2026"],
+		["Oil change", "Northside Garage", "Dec 7"],
+		["Winter tyres on", "Northside Garage", "Nov 19"],
 		["Bought the car", "Me", "May 14, 2021"],
 	]);
 	await event(T, "open-event", { list: "happened", item: list.items[0].id, rowId: car.id });
@@ -931,8 +931,8 @@ test("Add measurement records a reading; the drawer shows the latest of each wit
 	expect(list.of).toBe("measurements");
 	expect(list.items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
 		// What was read and when, the reading on the right where figures line up.
-		["Odometer", "Dec 19, 2026", "84,200\u00a0km"],
-		["Tyre tread", "Jul 1, 2026", "6\u00a0mm"],
+		["Odometer", "Dec 19", "84,200\u00a0km"],
+		["Tyre tread", "Jul 1", "6\u00a0mm"],
 		["Odometer", "Jun 1, 2026", "79,800\u00a0km"],
 	]);
 	expect(list.items[0].actions.map((a: any) => a.id)).toEqual(["delete-measurement"]);
@@ -968,7 +968,7 @@ test("Add document links a file where it is; the drawer says when it expires or 
 	// Below the title, when it expires and the file's name.
 	expect(list.items.map((i: any) => [i.title, i.icon, i.suffix?.text, i.subtitle])).toEqual([
 		["Old manual", "file-x", "File missing", "Expired Jan 1, 2026 · gone.pdf"],
-		["policy.pdf", `file:${policy}`, undefined, "Expires Mar 1, 2027 · policy.pdf"],
+		["policy.pdf", `file:${policy}`, undefined, "Expires Mar 1 · policy.pdf"],
 	]);
 	expect(list.items[1].actions.map((a: any) => a.id)).toEqual(["open-document", "reveal-document", "edit-document", "remove-document"]);
 	// Opening: the file where it is, never a copy; a missing file says so.
@@ -1041,7 +1041,7 @@ test("a sandboxed profile starts with the fictional sample, once", async () => {
 	expect(nodeIn(row(T, "Blue hatchback").pane, "card", "Measurements").children[0].items[0]).toMatchObject({ label: "Odometer", value: "52,300\u00a0mi" });
 	expect(termTexts("Harbor View lease")[0]).toBe("Rent: Tenants pay Landlord $2,000.00 monthly from Jan 1, 2026; $2,100.00 from Mar 1, 2027");
 	const docs = nodeIn(row(T, "Blue hatchback").pane, "card", "Documents").children[0].items;
-	expect(docs.map((d: any) => [d.suffix?.text, d.subtitle])).toEqual([[undefined, "Expires Mar 1, 2027 · Car insurance policy.txt"], ["File missing", "Owner's manual.pdf"]]);
+	expect(docs.map((d: any) => [d.suffix?.text, d.subtitle])).toEqual([[undefined, "Expires Mar 1 · Car insurance policy.txt"], ["File missing", "Owner's manual.pdf"]]);
 	expect(SAMPLE_MEASUREMENTS.length + SAMPLE_DOCUMENTS.length).toBeGreaterThan(0);
 	host!.close();
 	host = fakeHost(world({ file }), { sandbox: true });
@@ -1091,7 +1091,7 @@ const termItems = () => nodeIn(row(A, "Oak lease").pane, "card", "Terms").childr
 const termTexts = (title = "Oak lease") => nodeIn(row(A, title).pane, "card", "Terms").children.slice(1).map((n: any) => n.text);
 
 test("Add term: a commitment schedule's fields name the arrangement's roles; Save adds it, reading in words", async () => {
-	await start(leased);
+	await start(leased, { caps: [...CAPS, "ui.segmented-field"] });
 	const lease = row(A, "Oak lease");
 	const terms = nodeIn(lease.pane, "card", "Terms");
 	expect(terms.actions.map((a: any) => a.id)).toEqual(["add-term"]);
@@ -1107,7 +1107,7 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 		notes: ["Notes", ""],
 		debtor3: ["Pays", "2"],
 		creditor3: ["Receives", "1"],
-		variable: ["Variable amount", false],
+		variable: ["Fixed or variable", "fixed"],
 		amount: ["Amount", null],
 		recurrence: ["Repeats", { freq: "monthly", interval: 1 }],
 		due: ["First due", "2027-01-01"],
@@ -1131,7 +1131,9 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord $2,000.00 monthly from Jan 1, 2027"]);
 	// A variable one hides Amount and shows Estimate.
 	await event(A, "add-term", { rowId: lease.id });
-	await event(A, "field", { form: "term-fields", field: "variable", value: true });
+	const amountKind = dialog.children.flatMap((n: any) => (n.type === "form" ? n.fields : [])).find((f: any) => f.id === "variable");
+	expect([amountKind.type, amountKind.appearance, amountKind.options.map((o: any) => o.label)]).toEqual(["select", "segmented", ["Fixed", "Variable"]]);
+	await event(A, "field", { form: "term-fields", field: "variable", value: "variable" });
 	expect(tree(A).dialog.facts.variable).toBe(true);
 	expect(Object.keys(dialogFields())).toEqual(["type", "name", "debtor3", "creditor3", "variable", "estimate", "recurrence", "due", "notes"]);
 	await event(A, "field", { form: "term-fields", field: "recurrence", value: null });
@@ -1139,6 +1141,20 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
 	expect(termItems().map((i: any) => i.subtitle)).toEqual(["$2,000.00 monthly", "Variable, once"]);
 	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord $2,000.00 monthly from Jan 1, 2027", "Repairs: Tenants pay Landlord a variable amount once on Jan 1, 2027"]);
+});
+
+test("a term's short choices are segmented controls; a host without them gets dropdowns with the same values", async () => {
+	const segmented = (caps: string[]) => async () => {
+		await start(leased, { caps });
+		await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+		await event(A, "field", { form: "term-head", field: "type", value: "loan" });
+		const fields = tree(A).dialog.children.flatMap((n: any) => (n.type === "form" ? n.fields : []));
+		const out = Object.fromEntries(fields.filter((f: any) => f.type === "select" && !/\d$/.test(f.id)).map((f: any) => [f.id, [f.appearance ?? "dropdown", f.value]]));
+		host!.close();
+		return out;
+	};
+	expect(await segmented([...CAPS, "ui.segmented-field"])()).toEqual({ type: ["dropdown", "loan"], loanTermBy: ["segmented", "months"], repayment: ["segmented", "amortizing"] });
+	expect(await segmented(CAPS)()).toEqual({ type: ["dropdown", "loan"], loanTermBy: ["dropdown", "months"], repayment: ["dropdown", "amortizing"] });
 });
 
 test("a term's Edit corrects the period in effect on a day; Change from a date adds one; Delete removes it", async () => {
@@ -1372,9 +1388,9 @@ test("a role that carries shares shows each one's share on its pills; changing o
 	const dates = nodeIn(own().pane, "card", "Dates & history").children[0].items;
 	expect(dates.map((i: any) => [i.title, i.subtitle, i.meta ?? ""])).toEqual([
 		["Sam", "Owner · 40%", ""],
-		["Me", "Owner · 60%", "Since Dec 22, 2026"],
+		["Me", "Owner · 60%", "Since Dec 22"],
 		["Oak house", "Owned", ""],
-		["Me", "Owner · 50%", "Until Dec 21, 2026"],
+		["Me", "Owner · 50%", "Until Dec 21"],
 	]);
 	// Edit dates and share corrects one.
 	const samItem = dates.find((i: any) => i.title === "Sam");

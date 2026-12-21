@@ -4,6 +4,7 @@
 // existence and a summary; an occurrence's status, due date, progress and summary. Computed from
 // the state now, every time: facets are the level, never a history.
 import { FACET_LIMITS, type RecordDate, type RecordFacets, type RecordStatusFacet } from "@toolbelt/sdk";
+import { daysBetween } from "./format";
 import { moneyWords } from "./money";
 import { dateWords, type Arrangement, type Document, type Event, type Thing, type World } from "./model";
 import type { Occurrence } from "./occurrences";
@@ -11,9 +12,6 @@ import { NO_PAID, type PaidView } from "./obligations";
 import { shiftDate } from "./terms";
 
 const cut = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
-const DAY = 86_400_000;
-/** Whole days from `from` to `to` (local dates). */
-export const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
 
 /** A document's expiry date's facet id. */
 export const documentDateId = (d: Pick<Document, "id">) => `doc-${d.id}-expires`;

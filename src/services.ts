@@ -6,7 +6,7 @@
 import { InvalidInput, ServiceCallError, type Context, type LinkPolicy, type RecordFacets, type ServiceDefinition } from "@toolbelt/sdk";
 import { ARRANGEMENTS, EVENTS, SUBJECT_TYPES, THINGS } from "./declared";
 import { arrangementFacets, eventFacets, occurrenceFacets, thingFacets } from "./facets";
-import { DATES, localDate, type Arrangement, type Document, type Event, type Thing, type World } from "./model";
+import { DATES, type Arrangement, type Document, type Event, type Thing, type World } from "./model";
 import { moneyKey, occurrenceOf, occurrencesNow, parseOccurrenceId, SCHEDULE, type Occurrence } from "./occurrences";
 import { NO_PAID, type PaidView } from "./obligations";
 import { termType } from "./terms";
@@ -172,7 +172,7 @@ function subjectsOf(world: World) {
 	};
 	/** What's coming up, soonest first: renewals and ends of the arrangements, expiries of the documents. */
 	const dates = (arrangements: Arrangement[], documents: { title: string; expires: string }[], labels: Map<number, string>): SubjectDate[] => {
-		const today = localDate(world.now());
+		const today = world.today();
 		const out: SubjectDate[] = [];
 		for (const a of arrangements) {
 			const title = world.title(a, labels);

@@ -5,8 +5,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { HUES, type Hue } from "@toolbelt/sdk";
 import { Invalid, stable, type Current, type Store } from "./store";
-import { dateWords, quantityWords, readNumber, shareWords } from "./format";
-import { rolesNamed, termType, type NextContext, type ReadContext, type TermFields, type TermRole } from "./terms";
+import { dateWords, localDate, quantityWords, readNumber, realDate, shareWords } from "./format";
+import { rolesNamed, shiftDate, termType, type NextContext, type ReadContext, type TermFields, type TermRole } from "./terms";
 
 // ── kinds ───────────────────────────────────────────────────────────────
 
@@ -124,7 +124,7 @@ export type Role = RoleTemplate;
  */
 export type Assignment = { id: number; role: number; thing: number; from: string; to: string; added: string; share?: number };
 
-export { dateWords, monthWords, shareWords } from "./format";
+export { dateWords, localDate, monthWords, shareWords } from "./format";
 
 /** A whole: shares are basis points, 10000 the whole of a role. */
 export const WHOLE = 10_000;
@@ -188,21 +188,13 @@ export const TERM = "term";
 export const MAX_TERMS = 50;
 export const MAX_SEGMENTS = 100;
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** A local date (`YYYY-MM-DD`) or "", as date fields send them. */
 export function checkDate(v: string, label: string): string {
 	if (v === "") return v;
 	const date = v.slice(0, 10);
-	const at = new Date(`${date}T00:00:00`).getTime();
-	if (!DATE.test(date) || Number.isNaN(at) || localDate(at) !== date) throw new Invalid(`${label} isn't a date: "${v}".`);
+	if (!realDate(date)) throw new Invalid(`${label} isn't a date: "${v}".`);
 	return date;
 }
-
-/** A local date for an epoch time. */
-export const localDate = (at: number) => {
-	const d = new Date(at);
-	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
 
 /** "A, B and C" (or "or"). */
 /** A verb for several: "owns" → "own", "cares for" → "care for", "is a member of" → "are members of". */
@@ -308,7 +300,7 @@ export class World {
 		return d.path.startsWith(IN_DATA) ? `World data/${d.path.slice(IN_DATA.length)}` : shortPath(d.path);
 	}
 
-	/** Today, as a local date. */
+	/** Today in the person's time zone, as a local date (the SDK's `localToday` for World's clock). */
 	today(): string {
 		return localDate(this.now());
 	}
@@ -953,7 +945,7 @@ export class World {
 		const role = this.roles(a).find((r) => r.id === roleId);
 		if (!role) throw new Invalid("That role is no longer here.");
 		const today = this.today();
-		const yesterday = localDate(new Date(`${today}T12:00:00`).getTime() - 86_400_000);
+		const yesterday = shiftDate(today, -1, "days");
 		// A share given: a number, or null for none recorded; left out (a plain role's pill), it stays.
 		const shares = new Map(parties.map((p) => (typeof p === "number" ? [p, undefined] : [p.thing, role.shares ? p.share : undefined])));
 		const things = [...shares.keys()];
@@ -1237,7 +1229,7 @@ export class World {
 		if (out.date !== undefined) {
 			out.date = checkDate(out.date, "When");
 			if (!out.date) throw new Invalid("Say when it happened.");
-			if (out.date > localDate(this.now())) throw new Invalid("An event is something that happened: its date can't be after today. Something to do later is a task in OnTrack.");
+			if (out.date > this.today()) throw new Invalid("An event is something that happened: its date can't be after today. Something to do later is a task in OnTrack.");
 		}
 		if (out.involved !== undefined) {
 			out.involved = [...new Set(out.involved)];
@@ -1250,7 +1242,7 @@ export class World {
 
 	/** Adds an event; its first revision holds from the day it happened. */
 	addEvent(fields: Pick<EventState, "title"> & Partial<EventState>): Event {
-		const f = this.checkEvent({ date: localDate(this.now()), involved: [], notes: "", ...fields }) as EventState;
+		const f = this.checkEvent({ date: this.today(), involved: [], notes: "", ...fields }) as EventState;
 		return this.store.add<EventState>(EVENT, f, this.now(), f.date);
 	}
 
@@ -1340,8 +1332,8 @@ export class World {
 		const before = this.quantities(fields.thing).find((q) => q.quantity.toLowerCase() === quantity.toLowerCase());
 		const unit = (fields.unit ?? "").trim() || before?.latest.unit || "";
 		if (unit.length > MEASURE_LIMITS.unit) throw new Invalid(`A unit can be at most ${MEASURE_LIMITS.unit} characters.`);
-		const date = checkDate(fields.date || localDate(this.now()), "When");
-		if (date > localDate(this.now())) throw new Invalid("A measurement is a reading taken: its date can't be after today.");
+		const date = checkDate(fields.date || this.today(), "When");
+		if (date > this.today()) throw new Invalid("A measurement is a reading taken: its date can't be after today.");
 		const notes = fields.notes ?? "";
 		if (notes.length > MEASURE_LIMITS.notes) throw new Invalid(`Notes can be at most ${MEASURE_LIMITS.notes} characters.`);
 		const state: MeasurementState = { thing: fields.thing, quantity: before?.quantity ?? quantity, value: parseNumber(fields.value), unit, date, notes };
@@ -1397,7 +1389,7 @@ export class World {
 
 	/** Whether a document has expired: its expiry date is before today. */
 	expired(d: Pick<DocumentState, "expires">): boolean {
-		return !!d.expires && d.expires < localDate(this.now());
+		return !!d.expires && d.expires < this.today();
 	}
 
 	/**
@@ -1424,6 +1416,6 @@ export class World {
 
 	/** Whether it has ended: its end date is before today. */
 	ended(a: Pick<ArrangementState, "ends">): boolean {
-		return !!a.ends && a.ends < localDate(this.now());
+		return !!a.ends && a.ends < this.today();
 	}
 }

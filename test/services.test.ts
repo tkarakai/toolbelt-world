@@ -225,7 +225,7 @@ test("a thing's drawer lists OnTrack's tasks about it, and Make a task makes one
 	expect(car.facts).toMatchObject({ tasks: true });
 	const tasks = card(car, "Tasks");
 	expect(tasks.actions.map((a: any) => a.id)).toEqual(["make-task"]);
-	expect(tasks.children[0].items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([["#42 Renew the car insurance", "To do", "Due Feb 15, 2027"]]);
+	expect(tasks.children[0].items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([["#42 Renew the car insurance", "To do", "Due Mon, Feb 15"]]);
 	expect(card(row(T, "Me"), "Tasks").children[0].text).toBe("No open tasks about it.");
 	expect(host!.serviceCalls.filter((c) => c.method === "about")).toEqual([{ service: "tasks", method: "about", params: { open: true } }]);
 
@@ -745,8 +745,8 @@ test("Money's card: spent and earned this year for a thing (as subject), an arra
 	const figures = (c: any) => c.children[0].items.map((i: any) => [i.label, i.value]);
 	expect(figures(car)).toEqual([["Spent this year", "€1,240.00"], ["Earned this year", "€0.00"]]);
 	expect(car.children[1].items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
-		["Northside Garage", "Transport: Fuel · Dec 4, 2026", "-€60.00"],
-		["Transport: Car upkeep", "Nov 2, 2026", "-€1,180.00"],
+		["Northside Garage", "Transport: Fuel · Dec 4", "-€60.00"],
+		["Transport: Car upkeep", "Nov 2", "-€1,180.00"],
 	]);
 	expect(car.children[1].open).toMatchObject({ id: "open-money-line" });
 	expect(card(row(T, "Me"), "Money").children[0].text).toBe("Nothing in Money for it this year.");

@@ -9,10 +9,10 @@ import { ARCHIVED, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts,
 import { NO_MONEY, type As, type MoneyView } from "./money";
 import type { Task } from "./services";
 import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
-import { currencyChoices, decimalsOf, numberWords, preferences, suggestedUnits } from "./format";
-import { formId, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, TERM_FACT_CHOICES, termType, type RawFields } from "./terms";
+import { currencyChoices, daysBetween, decimalsOf, nearStyle, numberWords, preferences, suggestedUnits } from "./format";
+import { formId, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, switchValue, TERM_FACT_CHOICES, termType, type RawFields } from "./terms";
 import { renewalDates, type OccurrenceState } from "./facets";
-import { OCCURRENCE_TERMS, parseOccurrenceId, SERVICE, type Occurrence } from "./occurrences";
+import { OCCURRENCE_TERMS, parseOccurrenceId, SERVICE, shortMonth, type Occurrence } from "./occurrences";
 import { nextDeadline, reminderWords, type Reminder, type ReminderFor } from "./reminders";
 import { shiftDate } from "./terms";
 
@@ -76,8 +76,8 @@ export function occurrenceWords(o: Occurrence, s: OccurrenceState): string {
 const occurrenceIcon = (s: OccurrenceState, today: string, date: string) =>
 	s.status.state === "succeeded" ? "circle-check" : s.status.state === "canceled" ? "circle-slash" : s.status.state === "failed" ? "circle-x" : date < today ? (s.checking ? "circle-dashed" : s.unconfirmed ? "circle-help" : "circle-alert") : "circle-dashed";
 
-/** Whole days from `from` to `to` (local dates). */
-const daysFrom = (from: string, to: string) => Math.round((Date.UTC(+to.slice(0, 4), +to.slice(5, 7) - 1, +to.slice(8, 10)) - Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8, 10))) / 86_400_000);
+/** A date as a typed value, without its year when it's near today: "Dec 28" ("Mon, Dec 28" with `weekday`), else "Mar 3, 2028". */
+const nearDate = (date: string, today: string, weekday = false) => typed.date(date, nearStyle(date, today, weekday));
 
 /** An occurrence's status as a pill, readable at a glance: Settled, Done, Overdue, Due today, Due in 5 days, Upcoming. */
 export function occurrencePill(o: Occurrence, s: OccurrenceState, today: string): Tag {
@@ -85,7 +85,7 @@ export function occurrencePill(o: Occurrence, s: OccurrenceState, today: string)
 	if (state === "succeeded") return { text: o.type === SERVICE ? "Done" : "Settled", color: "success", icon: "check" };
 	if (state === "canceled") return { text: "Canceled", color: "muted" };
 	if (state === "failed") return { text: "Failed", color: "danger" };
-	const n = daysFrom(today, o.date);
+	const n = daysBetween(today, o.date);
 	// Still asking Money (it's starting, or its answer is on its way): not overdue until it says so.
 	if (n < 0 && s.checking) return { text: "Checking", color: "muted", tooltip: "Asking Money whether it was paid" };
 	// Without Money nothing says whether a past one was paid: it's unconfirmed, not overdue.
@@ -99,12 +99,14 @@ export function occurrencePill(o: Occurrence, s: OccurrenceState, today: string)
 }
 
 /** What an occurrence's line says under its name: when it was due, and what Money or the events said ("Paid on Dec 5, 2026", "$500 of $2,000 paid"). */
-function occurrenceLine(o: Occurrence, s: OccurrenceState): TextValue {
+function occurrenceLine(o: Occurrence, s: OccurrenceState, today: string): TextValue {
 	const state = s.status.state;
+	// When it's due with its weekday ("Due Mon, Jan 4"), the year only when it isn't near.
+	const due = nearDate(o.date, today, true);
 	// Settled or done: when (Money's or the event's words); otherwise when it's due, and how much is paid.
-	if (state === "succeeded") return s.facets.summary ?? s.status.reason ?? typed.text`Was due ${typed.date(o.date)}`;
+	if (state === "succeeded") return s.facets.summary ?? s.status.reason ?? typed.text`Was due ${due}`;
 	const why = state === "open" ? (s.facets.progress && s.facets.progress.value > 0 ? s.facets.progress.text : undefined) : s.status.reason;
-	return why ? typed.text`Due ${typed.date(o.date)} · ${why}` : typed.text`Due ${typed.date(o.date)}`;
+	return why ? typed.text`Due ${due} · ${why}` : typed.text`Due ${due}`;
 }
 
 /** What a schedule's occurrence asks for: the amount (or estimate) of the period it falls in, in its currency. */
@@ -119,16 +121,26 @@ function occurrenceAmount(w: World, o: Occurrence): TextValue | undefined {
 	return f.variable ? typed.text`≈ ${amount}` : amount;
 }
 
+/** An occurrence's name on screen: its period as a typed month ("Rent, Jan 2027"), which agents read with its date; any other name as it is. */
+function occurrenceName(o: Occurrence | undefined, label: string): TextValue {
+	const month = o && `, ${shortMonth(o.date)}`;
+	return o && month && label.endsWith(month) ? typed.text`${label.slice(0, -month.length)}, ${typed.date(o.date, "month")}` : label;
+}
+
 /** One reminder's line: off, or how long before, then the next deadline and its task ("next: Rent, Feb 2027 → OnTrack #142"). */
-function reminderLine(w: World, r: Reminder | undefined, service: boolean, pill: boolean): string {
+function reminderLine(w: World, r: Reminder | undefined, service: boolean, pill: boolean): TextValue {
 	// With a pill saying On or Off, an off one's line says what Remind me would do.
 	if (!r || !r.active) return pill ? "No reminder" : "Off";
 	const next = nextDeadline(w, r);
 	const when = reminderWords(r, service);
 	if (!next) return when;
 	const { deadline, task } = next;
-	const then = task?.number ? ` → OnTrack #${task.number}` : task?.pending ? " → asking OnTrack…" : `, task on ${dateWords(shiftDate(deadline.due, -r.days, "days") < w.today() ? w.today() : shiftDate(deadline.due, -r.days, "days"))}`;
-	return `${when} · next: ${deadline.label}${then}`;
+	const today = w.today();
+	const made = shiftDate(deadline.due, -r.days, "days");
+	const name = occurrenceName(deadline.occurrence, deadline.label);
+	if (task?.number || task?.pending) return typed.text`${when} · next: ${name}${task.number ? ` → OnTrack #${task.number}` : " → asking OnTrack…"}`;
+	// The day World makes its task, with its weekday ("task on Mon, Dec 28").
+	return typed.text`${when} · next: ${name}, task on ${nearDate(made < today ? today : made, today, true)}`;
 }
 
 /** Whether a reminder is on, as a pill after its name. */
@@ -143,16 +155,16 @@ function reminderNotes(c: CoordinationView): Node[] {
 	return notes;
 }
 
-type ReminderItem = { id: string; title: string; date?: string; subtitle: string; on: boolean };
+type ReminderItem = { id: string; title: string; date?: string; subtitle: TextValue; on: boolean };
 
 /** A reminder as a list item: its name, On or Off as a pill (with `ui.cell-suffix`), what it does, and its date on the right. */
-function reminderItem({ id, title, date, subtitle, on }: ReminderItem, pill: boolean, list: string) {
+function reminderItem({ id, title, date, subtitle, on }: ReminderItem, pill: boolean, list: string, today: string) {
 	return {
 		id,
 		title: pill || !date ? title : `${title} (${dateWords(date)})`,
 		subtitle,
 		icon: on ? "bell-ring" : "bell-off",
-		...(pill && { suffix: reminderPill(on), ...(date && { meta: typed.date(date) }) }),
+		...(pill && { suffix: reminderPill(on), ...(date && { meta: nearDate(date, today) }) }),
 		actions: ui.itemActions(list),
 	};
 }
@@ -180,7 +192,7 @@ function remindersCard(w: World, a: Arrangement, c: CoordinationView, ctx?: Cont
 			id: "reminders",
 			title: "Reminders",
 			description: on ? `${on} of ${items.length} on` : "All off",
-			children: [...reminderNotes(c), { type: "list", id: "reminders", of: "reminders", items: items.map((i) => reminderItem(i, pill, "reminders")) }],
+			children: [...reminderNotes(c), { type: "list", id: "reminders", of: "reminders", items: items.map((i) => reminderItem(i, pill, "reminders", w.today())) }],
 		},
 	];
 }
@@ -201,7 +213,7 @@ function expiryRemindersCard(w: World, t: Thing, c: CoordinationView, ctx?: Cont
 			id: "expiry-reminders",
 			title: "Reminders",
 			description: on ? `${on} of ${items.length} on` : "All off",
-			children: [...reminderNotes(c), { type: "list", id: "expiry-reminders", of: "expiry-reminders", items: items.map((i) => reminderItem(i, pill, "expiry-reminders")) }],
+			children: [...reminderNotes(c), { type: "list", id: "expiry-reminders", of: "expiry-reminders", items: items.map((i) => reminderItem(i, pill, "expiry-reminders", w.today())) }],
 		},
 	];
 }
@@ -326,9 +338,9 @@ export function assignmentDates(s: Pick<Assignment, "from" | "to">): string {
 	if (s.to) return `Until ${dateWords(s.to)}`;
 	return "";
 }
-/** The same as a typed value, for a list's meta: dates ToolBelt writes by the person's region. */
-const assignmentSpan = (s: Pick<Assignment, "from" | "to">): TextValue =>
-	s.from && s.to ? typed.text`${typed.date(s.from)} – ${typed.date(s.to)}` : s.from ? typed.text`Since ${typed.date(s.from)}` : typed.text`Until ${typed.date(s.to)}`;
+/** The same as typed values, for a list's meta: dates ToolBelt writes by the person's region, without the year when near today. */
+const assignmentSpan = (s: Pick<Assignment, "from" | "to">, today: string): TextValue =>
+	s.from && s.to ? typed.text`${nearDate(s.from, today)} – ${nearDate(s.to, today)}` : s.from ? typed.text`Since ${nearDate(s.from, today)}` : typed.text`Until ${nearDate(s.to, today)}`;
 /** The same mid-sentence: "since Mar 3, 2021". */
 const assignmentDatesInline = (s: Pick<Assignment, "from" | "to">) => assignmentDates(s).replace(/^(Since|Until) /, (m) => m.toLowerCase());
 
@@ -336,6 +348,7 @@ const assignmentDatesInline = (s: Pick<Assignment, "from" | "to">) => assignment
 function arrangementsCard(w: World, t: Thing, labels: Map<number, string>, ctx: Context): Node[] {
 	const mine = w.arrangementsOf(t.id).sort((x, y) => Number(w.ended(x)) - Number(w.ended(y)) || w.title(x, labels).localeCompare(w.title(y, labels)));
 	if (!mine.length) return [];
+	const today = w.today();
 	return [
 		{
 			type: "card",
@@ -346,7 +359,7 @@ function arrangementsCard(w: World, t: Thing, labels: Map<number, string>, ctx: 
 					id: "arrangements",
 					items: mine.map((a) => {
 						const kind = w.arrangementKindOf(a);
-						const next = w.ended(a) ? typed.text`Ended ${typed.date(a.ends)}` : a.renews ? typed.text`Renews ${typed.date(a.renews)}` : a.ends ? typed.text`Ends ${typed.date(a.ends)}` : undefined;
+						const next = w.ended(a) ? typed.text`Ended ${nearDate(a.ends, today)}` : a.renews ? typed.text`Renews ${nearDate(a.renews, today)}` : a.ends ? typed.text`Ends ${nearDate(a.ends, today)}` : undefined;
 						const roles = w.rolesOf(a, t.id).map((r) => {
 							const held = r.role.shares && r.assignment.share !== undefined ? ` ${shareWords(r.assignment.share)}` : "";
 							return r.current ? `${r.role.name}${held}` : `${r.role.name}${held}, ${assignmentDatesInline(r.assignment) || "before"}`;
@@ -364,9 +377,10 @@ function arrangementsCard(w: World, t: Thing, labels: Map<number, string>, ctx: 
 function happenedCard(w: World, id: number, subjects: SubjectLabels, ctx: Context): Node {
 	const all = w.eventsOf(id);
 	const shown = all.slice(0, HAPPENED_SHOWN);
+	const today = w.today();
 	const items = shown.map((h) => {
 		const others = w.involvedLabels({ involved: h.involved.filter((x) => x !== id) }, subjects.thing, subjects.arrangement);
-		return { id: String(h.id), title: h.title, icon: "history", meta: typed.date(h.date), ...(others.length && { subtitle: others.join(", ") }) };
+		return { id: String(h.id), title: h.title, icon: "history", meta: nearDate(h.date, today), ...(others.length && { subtitle: others.join(", ") }) };
 	});
 	return {
 		type: "card",
@@ -385,6 +399,7 @@ function happenedCard(w: World, id: number, subjects: SubjectLabels, ctx: Contex
 function documentsCard(w: World, t: Thing, ctx: Context): Node {
 	const docs = w.documentsOf(t.id);
 	const suffix = ctx.capabilities.has("ui.cell-suffix");
+	const today = w.today();
 	return {
 		type: "card",
 		title: "Documents",
@@ -400,11 +415,11 @@ function documentsCard(w: World, t: Thing, ctx: Context): Node {
 							const file = w.filePath(d);
 							const there = existsSync(file);
 							// Its state at a glance: a missing file, expired, or expiring within a month, as a pill after the title.
-							const soon = !!d.expires && !w.expired(d) && d.expires <= shiftDate(w.today(), 30, "days");
+							const soon = !!d.expires && !w.expired(d) && d.expires <= shiftDate(today, 30, "days");
 							const pill: Tag | undefined = !there ? { text: "File missing", color: "danger" } : w.expired(d) ? { text: "Expired", color: "danger" } : soon ? { text: "Expires soon", color: "warning" } : undefined;
 							// Below the title, when it expires and the file's name: the title keeps the width.
 							const name = fileName(w.shownPath(d));
-							const subtitle = w.expired(d) ? typed.text`Expired ${typed.date(d.expires)} · ${name}` : d.expires ? typed.text`Expires ${typed.date(d.expires)} · ${name}` : name;
+							const subtitle = w.expired(d) ? typed.text`Expired ${nearDate(d.expires, today)} · ${name}` : d.expires ? typed.text`Expires ${nearDate(d.expires, today)} · ${name}` : name;
 							return { id: String(d.id), title: d.title, subtitle, icon: there ? `file:${file}` : "file-x", ...(pill && (suffix ? { suffix: pill } : !there && { meta: "File missing" })), actions: ui.itemActions("documents") };
 						}),
 					},
@@ -416,6 +431,7 @@ function documentsCard(w: World, t: Thing, ctx: Context): Node {
 function measurementsCard(w: World, t: Thing): Node {
 	const all = w.measurementsOf(t.id);
 	const shown = all.slice(0, MEASUREMENTS_SHOWN);
+	const today = w.today();
 	return {
 		type: "card",
 		title: "Measurements",
@@ -429,7 +445,7 @@ function measurementsCard(w: World, t: Thing): Node {
 						id: "measurements",
 						of: "measurements",
 						// What was read and when on the left, the reading itself on the right, where figures line up.
-							items: shown.map((m) => ({ id: String(m.id), title: m.quantity, subtitle: m.notes ? typed.text`${typed.date(m.date)} · ${m.notes}` : typed.date(m.date), meta: reading(m), icon: "ruler", actions: ui.itemActions("measurements") })),
+							items: shown.map((m) => ({ id: String(m.id), title: m.quantity, subtitle: m.notes ? typed.text`${nearDate(m.date, today)} · ${m.notes}` : nearDate(m.date, today), meta: reading(m), icon: "ruler", actions: ui.itemActions("measurements") })),
 					},
 					...(all.length > shown.length ? [{ type: "text" as const, text: `And ${plural(all.length - shown.length, "earlier reading")}.`, tone: "muted" as const }] : []),
 				],
@@ -451,7 +467,7 @@ const reading = (m: { value: number; unit: string }): TextValue => (m.unit ? typ
  * OnTrack's tasks can't be used, unless the person could allow them: then why not.
  */
 /** A Tasks card: the open tasks about one of `about`'s subjects, or about a subject `also` accepts (an arrangement's occurrences). */
-function tasksCard(view: TasksView, about: number[], actions: ReturnType<typeof ui.action>[], empty: string, ctx: Context, also?: (subject: string) => boolean): Node[] {
+function tasksCard(view: TasksView, today: string, about: number[], actions: ReturnType<typeof ui.action>[], empty: string, ctx: Context, also?: (subject: string) => boolean): Node[] {
 	if (!view.available) return view.reason ? [{ type: "card", title: "Tasks", children: [{ type: "text", text: view.reason, tone: "muted" }] }] : [];
 	const ids = new Set(about.map(String));
 	const mine = view.answer && "tasks" in view.answer ? view.answer.tasks.filter((t) => t.subjects.some((s) => ids.has(String(s)) || !!also?.(String(s)))) : [];
@@ -464,7 +480,7 @@ function tasksCard(view: TasksView, about: number[], actions: ReturnType<typeof 
 						{
 							type: "list",
 							id: "tasks",
-							items: mine.map((t) => ({ id: t.id, title: `#${t.number} ${t.title}`, subtitle: t.stateLabel, icon: t.done ? "circle-check" : "circle", ...(t.due && { meta: typed.text`Due ${typed.date(t.due.slice(0, 10))}` }) })),
+							items: mine.map((t) => ({ id: t.id, title: `#${t.number} ${t.title}`, subtitle: t.stateLabel, icon: t.done ? "circle-check" : "circle", ...(t.due && { meta: typed.text`Due ${nearDate(t.due.slice(0, 10), today, true)}` }) })),
 							// Clicking one opens it in OnTrack, where the provider says it shows (`tasks` 1.1, `navigate.plugins`).
 							...(ctx.capabilities.has("ui.list-open") && ctx.capabilities.has("navigate.plugins") && mine.some((t) => t.screen) && { open: ui.action("open-task") }),
 						},
@@ -477,7 +493,7 @@ function tasksCard(view: TasksView, about: number[], actions: ReturnType<typeof 
  * open in Money. Nothing when Money's attributions can't be used, unless the person could allow
  * them: then why not.
  */
-function moneyCard(view: MoneyView, as: As, id: number, ctx: Context): Node[] {
+function moneyCard(view: MoneyView, today: string, as: As, id: number, ctx: Context): Node[] {
 	if (!view.available) return view.reason ? [{ type: "card", title: "Money", children: [{ type: "text", text: view.reason, tone: "muted" }] }] : [];
 	const a = view.about.get(String(id));
 	const empty = as === "subject" ? "Nothing in Money for it this year." : "Nothing in Money as part of it this year.";
@@ -493,7 +509,7 @@ function moneyCard(view: MoneyView, as: As, id: number, ctx: Context): Node[] {
 						items: a.lines.map((l, i) => ({
 							id: `${as}:${i}`,
 							title: l.counterparty || l.account,
-							subtitle: l.counterparty && l.account ? typed.text`${l.account} · ${typed.date(l.date)}` : typed.date(l.date),
+							subtitle: l.counterparty && l.account ? typed.text`${l.account} · ${nearDate(l.date, today)}` : nearDate(l.date, today),
 							icon: l.amount < 0 ? "arrow-up-right" : "arrow-down-left",
 							// Money in with a plus, money out with a minus, as a statement reads.
 							meta: l.amount > 0 ? typed.text`+${typed.money(l.amount, a.currency)}` : typed.money(l.amount, a.currency),
@@ -526,8 +542,8 @@ function thingRow(w: World, t: Thing, subjects: SubjectLabels, ctx: Context, tas
 				values: { name: t.name, kind: kind.name, notes: t.notes },
 				fields: { name: { heading: true, placeholder: "Name" }, notes: { markdown: true, placeholder: "What to remember about it" } },
 			}),
-			...tasksCard(tasks, [t.id], [ui.action("make-task")], "No open tasks about it.", ctx),
-			...moneyCard(money, "subject", t.id, ctx),
+			...tasksCard(tasks, w.today(), [t.id], [ui.action("make-task")], "No open tasks about it.", ctx),
+			...moneyCard(money, w.today(), "subject", t.id, ctx),
 			...arrangementsCard(w, t, labels, ctx),
 			documentsCard(w, t, ctx),
 			...expiryRemindersCard(w, t, c, ctx),
@@ -577,7 +593,7 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 					{ key: "name", title: "Name", grow: true },
 					// Rows are grouped by kind: on a narrow screen Kind goes first.
 					{ key: "kind", title: "Kind", width: 130, optional: true, priority: 10 },
-					{ key: "updated", title: "Updated", width: 120, optional: true },
+					{ key: "updated", title: "Updated", width: 120, optional: true, fold: true },
 				],
 				actions: ui.rowActions("things"),
 				// A + on each kind's header: New with that kind (`new-thing-in`).
@@ -728,7 +744,7 @@ function dueCard(w: World, terms: Term[], c: CoordinationView, ctx?: Context): N
 						return {
 							id: o.id,
 							title: suffix ? o.termName : o.label,
-							...(suffix ? { suffix: pills[i], subtitle: occurrenceLine(o, state) } : { subtitle: occurrenceWords(o, state) }),
+							...(suffix ? { suffix: pills[i], subtitle: occurrenceLine(o, state, today) } : { subtitle: occurrenceWords(o, state) }),
 							icon: occurrenceIcon(state, today, o.date),
 							...(amount && { meta: amount }),
 						};
@@ -773,8 +789,8 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 		cells: {
 			title: { text: w.title(a, labels), icon: kind.icon, ...(ended && { tone: "muted" as const }) },
 			kind: kind.name,
-			renews: a.renews ? typed.date(a.renews) : null,
-			ends: a.ends ? typed.date(a.ends) : null,
+			renews: a.renews ? nearDate(a.renews, w.today()) : null,
+			ends: a.ends ? nearDate(a.ends, w.today()) : null,
 		},
 		pane: [
 			ui.form("arrangement", {
@@ -790,13 +806,13 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 				},
 			}),
 			// Its reminder tasks are about its terms' occurrences: they're its tasks too.
-			...tasksCard(tasks, [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task.", ctx, (s) => {
+			...tasksCard(tasks, w.today(), [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task.", ctx, (s) => {
 				const o = parseOccurrenceId(s);
 				return !!o && w.term(o.term)?.arrangement === a.id;
 			}),
 			...termsCard(w, a, c, ctx),
 			...remindersCard(w, a, c, ctx),
-			...moneyCard(money, "context", a.id, ctx),
+			...moneyCard(money, w.today(), "context", a.id, ctx),
 			// The role fields say who is in it now; this says since when, and who was before.
 			...(assignments.length
 				? [
@@ -819,7 +835,7 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 											id: String(s.id),
 											title: labels.get(s.thing) ?? "—",
 											subtitle: role ? `${role.name}${role.shares && s.share !== undefined ? ` · ${shareWords(s.share)}` : ""}` : "—",
-											...((s.from || s.to) && { meta: assignmentSpan(s) }),
+											...((s.from || s.to) && { meta: assignmentSpan(s, w.today()) }),
 											icon: t ? w.kindOf(t).icon : "user",
 											...(!current && { titleStyle: { color: "muted" as const } }),
 											actions: ui.itemActions("assignments"),
@@ -935,7 +951,8 @@ function termDialog(w: World, d: TermDraft) {
 		const v = d.raw[f.id];
 		if (f.type === "money") return v && typeof v === "object" && "minor" in v ? { ...(v as object), currency: code } : null;
 		if (f.type === "number" || f.type === "decimal") return typeof v === "number" ? v : typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : null;
-		return v ?? (f.type === "switch" ? false : f.type === "recurrence" ? null : "");
+		if (f.type === "switch") return switchValue(f, v === true);
+		return v ?? (f.type === "recurrence" ? null : "");
 	};
 	const values = Object.fromEntries(shown.map((f) => [key(f), valueOf(f)]));
 	const fields = Object.fromEntries(
@@ -952,6 +969,8 @@ function termDialog(w: World, d: TermDraft) {
 				const unit = f.id === "every" && typeof d.raw.unit === "string" && d.raw.unit ? d.raw.unit : f.unit;
 				return [[key(f), { decimals: f.decimals ?? 0, ...(f.min !== undefined && { min: f.min }), ...(f.max !== undefined && { max: f.max }), ...(unit && { unit }), ...(f.placeholder && { placeholder: f.placeholder }) }]];
 			}
+			// Two to four short choices side by side: a segmented control (a dropdown on older hosts).
+			if (f.segmented || f.segments) return [[key(f), { appearance: "segmented" }]];
 			// A unit World suggests follows the person's measurement system.
 			if (f.id === "unit" && type.id === "service-interval") return [[key(f), { placeholder: suggestedUnits().distance }]];
 			return f.placeholder ? [[key(f), { placeholder: f.placeholder }]] : [];
@@ -1042,8 +1061,9 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 					{ key: "title", title: "Arrangement", grow: true },
 					// Rows are grouped by kind: on a narrow screen Kind goes first, before the dates.
 					{ key: "kind", title: "Kind", width: 120, optional: true, priority: 10 },
-					{ key: "renews", title: "Renews", width: 120, optional: true },
-					{ key: "ends", title: "Ends", width: 120, optional: true },
+					// On a phone the dates join the row's second line: "Renews Mar 1".
+					{ key: "renews", title: "Renews", width: 120, optional: true, fold: true },
+					{ key: "ends", title: "Ends", width: 120, optional: true, fold: true },
 				],
 				actions: ui.rowActions("arrangements"),
 				// A + on each kind's header: New arrangement of that kind (`new-arrangement-in`).
@@ -1096,7 +1116,8 @@ function eventRow(w: World, h: Event, subjects: SubjectLabels, ctx: Context, tas
 		cells: {
 			title: { text: h.title, icon: "history" },
 			involved: involved.map((i) => i.title).join(", ") || null,
-			date: typed.date(h.date),
+			// Its month's group says the year: the day with its weekday ("Mon, Dec 28").
+			date: typed.date(h.date, "weekday"),
 		},
 		pane: [
 			ui.form("event", {
@@ -1104,8 +1125,8 @@ function eventRow(w: World, h: Event, subjects: SubjectLabels, ctx: Context, tas
 				values: { title: h.title, date: h.date, involved: subjectTags(h.involved, subjects), notes: h.notes },
 				fields: { title: { heading: true, placeholder: "What happened" }, involved: { keys: subjectKeys(["thing", "arrangement"], subjects, ctx) }, notes: { markdown: true, placeholder: "Mileage, cost, who did it, what to remember" } },
 			}),
-			...tasksCard(tasks, [h.id], [ui.action("make-task")], "No open tasks about it.", ctx),
-			...moneyCard(money, "context", h.id, ctx),
+			...tasksCard(tasks, w.today(), [h.id], [ui.action("make-task")], "No open tasks about it.", ctx),
+			...moneyCard(money, w.today(), "context", h.id, ctx),
 			...(involved.length ? [{ type: "card", title: "Involved", children: [{ type: "list", id: "involved", items: involved, ...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-involved") }) }] } satisfies Node] : []),
 			...history(ctx, h.id, h.created),
 		],
@@ -1132,8 +1153,9 @@ export function eventsPage(w: World, view: View, ctx: Context, draft: Draft | un
 				id: "events",
 				columns: [
 					{ key: "title", title: "What happened", grow: true },
-					{ key: "involved", title: "Involved", width: 220, optional: true },
-					{ key: "date", title: "When", width: 120 },
+					// When before Involved: on a phone both join the row's second line, the short date first.
+					{ key: "date", title: "When", width: 120, fold: true },
+					{ key: "involved", title: "Involved", width: 220, optional: true, fold: true },
 				],
 				actions: ui.rowActions("events"),
 				rows: shown.map((h) => eventRow(w, h, subjects, ctx, tasks, money)),
@@ -1263,7 +1285,7 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 		);
 		const slotFields = Object.fromEntries(
 			d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [
-				[`place${i + 1}`, { label: r.name }],
+				[`place${i + 1}`, { label: r.name, appearance: "segmented" }],
 				[`takes${i + 1}`, { label: `${r.name} takes`, placeholder: "Any kind" }],
 				[`shares${i + 1}`, { label: `${r.name} holds shares`, description: "Each one in it holds a percentage" }],
 				...(r.shares && r.participation !== "subject" ? [[`owns${i + 1}`, { label: `${r.name} owns the subject`, description: "Its shares are ownership", indent: true }]] : []),
@@ -1319,10 +1341,11 @@ export function settingsPage(w: World, ctx: Context, draft: Draft | undefined): 
 						type: "table",
 						id: "kinds",
 						columns: [
-							{ key: "name", title: "Kind", grow: true },
-							{ key: "group", title: "Group", width: 120, optional: true },
-							{ key: "roles", title: "Only for roles", grow: 2, minWidth: 160, optional: true },
-							{ key: "count", title: "Things", align: "right", width: 70 },
+							{ key: "name", title: "Kind", grow: true, minWidth: 160 },
+							// On a phone the group joins the row's second line; the roles, long and optional, go.
+							{ key: "group", title: "Group", width: 120, optional: true, fold: true },
+							{ key: "roles", title: "Only for roles", width: 320, optional: true },
+							{ key: "count", title: "Things", align: "right", width: 70, fold: true },
 						],
 						actions: ui.rowActions("kinds"),
 						rows: kinds.map((k, i) => {
@@ -1344,10 +1367,11 @@ export function settingsPage(w: World, ctx: Context, draft: Draft | undefined): 
 						type: "table",
 						id: "arrangement-kinds",
 						columns: [
-							{ key: "name", title: "Kind", grow: true },
-							{ key: "reads", title: "Reads as", grow: 1, minWidth: 180, optional: true },
-							{ key: "roles", title: "Roles", grow: 2, minWidth: 200 },
-							{ key: "count", title: "Arrangements", align: "right", width: 110 },
+							{ key: "name", title: "Kind", grow: true, minWidth: 160 },
+							// Short of room how it reads (its roles in words) goes first, to the row's second line; on a phone the pills and the count go too.
+							{ key: "reads", title: "Reads as", width: 220, optional: true, priority: 10, fold: true },
+							{ key: "roles", title: "Roles", width: 220, optional: true },
+							{ key: "count", title: "Arrangements", align: "right", width: 110, optional: true },
 						],
 						actions: ui.rowActions("arrangement-kinds"),
 						rows: arrangementKinds.map((k, i) => {
