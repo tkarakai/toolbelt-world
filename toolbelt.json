@@ -49,7 +49,13 @@
       "ui.card-segments",
       "ui.card-boxed",
       "ui.date-styles",
-      "ui.segmented-field"
+      "ui.segmented-field",
+      "ui.card-icon",
+      "ui.options-columns",
+      "ui.card-color",
+      "ui.form-row",
+      "ui.tag-placeholder",
+      "ui.tag-select"
     ]
   },
   "data": {

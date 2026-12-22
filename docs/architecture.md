@@ -656,14 +656,27 @@ changes nothing until Save, which records each field it changed on the row. On a
   `kind-draft`): Name, Group, Color as the hues and Icon as a tag whose values are the labels of
   `ICONS` (with `ui.rich-tag-picker` the page's `icons` catalog, keyed by label, gives each its
   icon). Icon is declared `required` (both dialogs): hosts that know it give its pill no ×, and
-  emptying it is refused either way. Delete is at once for an unused kind, else through
+  emptying it is refused either way. Both dialogs draw it the same way (`iconField`):
+  `appearance: "select"`, a dropdown showing the icon beside its name with `ui.tag-select`, the
+  pill on older hosts. Delete is at once for an unused kind, else through
   `kind-delete`, which asks for the kind its things move to.
 - **Kinds of arrangement**: the table `arrangement-kinds`: Kind, Reads as, Roles (a pill each in
   the role's color; hovering one says its place and what it takes) and Arrangements. The `arrangement-kind` dialog starts,
-  as a term's does, with a box (the card `kind-reads`, How it reads, tone `info`, `boxed` with
+  as a term's does, with a box (the card `kind-reads`, `boxed` with
   `ui.card-boxed`) holding how an arrangement of the kind reads as it's filled in ("Insurer
   insures Insured."; its name and roles without a verb; a muted line saying how until it has a
-  name), then `arrangement-kind-draft` (Name, Reads as, Color, Icon), then `arrangement-kind-roles`: Roles as
+  name). With `ui.card-color` the box is the kind as it shows elsewhere: titled by its name ("New
+  kind" until it has one), with its `icon`, and its title dot is the draft's `color` field
+  (`color: { form: "arrangement-kind-draft", field: "color" }`), so the form draws no swatches;
+  without it the box is titled How it reads, tone `info`. Then `arrangement-kind-draft` (Name,
+  Reads as, Color, Icon; `appearance: "row"`, one line with `ui.form-row`), then
+  `arrangement-kind-roles`. With `ui.options-columns` the dialog is `wide` and Roles is a grid:
+  the columns Place, Takes, Shares and Owns, headed with `textColumn` Role and, for a kind that
+  exists, `countColumn` In it, each with a tooltip saying what it means (`ROLE_HEAD`); each item's
+  `cells` name its role's `placeN`, `takesN`, `sharesN` and `ownsN` fields, and a role without an
+  `ownsN` field says why in `blank.owns` ("Needs Shares first", "The subject is what's owned").
+  The fields, their facts and their events are the same on every host: older hosts draw them as
+  rows under the list. Roles is
   an `options` field (`ui.options-field`: renamed in place, added, removed, dragged; each item
   counts who is in it now; with `colors` each item's dot opens the swatches, and a new item comes
   with the hue the host gives it, the list's least used), and for each role in the list, Place (`placeN`, Participant or Subject as a segmented control), Takes (`takesN`),

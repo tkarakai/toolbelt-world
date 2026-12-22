@@ -287,6 +287,8 @@ const errorText = (error?: string): Node[] => (error ? [{ type: "text", text: er
 /** The Icon field's one key: the icons by name, drawn with their icons where the host can (the pill too). */
 const iconKeys = (ctx: Context): TagKey[] => [{ key: "icon", label: "Icon", values: ICONS.map((i) => i.label), ...(ctx.capabilities.has("ui.rich-tag-picker") && { catalog: "icons" }) }];
 const iconValue = (icon: string) => [{ key: "icon", value: ICONS.find((i) => i.icon === icon)?.label ?? icon }];
+/** What every icon field draws: a dropdown showing the icon picked beside its name (`ui.tag-select`; a pill on older hosts), which opens the icons by group. It always holds one. */
+const iconField = (ctx: Context) => ({ keys: iconKeys(ctx), required: true, appearance: "select" });
 /** The icons' rows in the Icon picker, by name: each icon with its name. */
 const iconCatalog = (ctx: Context) => (ctx.capabilities.has("ui.rich-tag-picker") ? { tagCatalogs: { icons: { details: Object.fromEntries(ICONS.map((i) => [i.label, { title: i.label, icon: i.icon, search: i.icon }])) } } } : {});
 /** A tags field's value for things. */
@@ -1340,17 +1342,33 @@ function kindDialog(w: World, d: KindDraft, ctx: Context) {
 			...errorText(d.error),
 			ui.form("kind-draft", {
 				values: { name: d.name, plural: d.plural, color: d.color, icon: iconValue(d.icon) },
-				fields: { name: { placeholder: "Boat, Bank account, School…", autofocus: true }, plural: { placeholder: d.name || "Boats" }, icon: { keys: iconKeys(ctx), required: true } },
+				fields: { name: { placeholder: "Boat, Bank account, School…", autofocus: true }, plural: { placeholder: d.name || "Boats" }, icon: iconField(ctx) },
 			}),
 		],
 	});
 }
 
+/** What the columns of a kind of arrangement's roles mean, on their heads. */
+const ROLE_HEAD = {
+	role: "What this place in the arrangement is called. The order is how it reads: between the first two. Drag a role by its grip to move it. Renaming a role renames it on every arrangement of this kind.",
+	place: "Participant: one of the parties, like an insurer or a tenant. Subject: what the arrangement is about, like the car insured or the home leased.",
+	takes: "The kinds of people and things that can be put in this role. With none chosen, it takes any kind.",
+	shares: "On: everyone in this role holds a percentage, like two owners at 60% and 40%. Together they hold at most 100%.",
+	owns: "On: those percentages are ownership of the subject. At 60% and 40%, two owners own that much of the car. It needs Shares and a participant: a dash means this role can't own.",
+	count: (kind: string) => `How many people and things are in this role today, across all your ${kind} arrangements. Removing the role takes them out of those arrangements; Save asks first.`,
+};
+
 /**
- * The kind of arrangement dialog: New kind of arrangement, or Edit, with its name, how it reads,
- * color and icon, then its roles as a list (renamed, added, removed and dragged in place, each
- * with how many are in it) and each role's place and the kinds it takes. Who would leave with a
- * removed role shows as it changes, and Save asks first.
+ * The kind of arrangement dialog: New kind of arrangement, or Edit. It starts with the kind as it
+ * shows elsewhere (its color, icon and name) over how it reads; then its name, verb and icon;
+ * then its roles: renamed, added, removed and dragged in place, each with its color, its place,
+ * the kinds it takes, whether it holds shares and owns the subject, and how many are in it. Who
+ * would leave with a removed role shows as it changes, and Save asks first.
+ *
+ * On a host with `ui.options-columns` the roles are a grid, a row each, with what each column
+ * means on its head; with `ui.card-color` the kind's color is the dot of the first box; with
+ * `ui.form-row` the name, verb and icon share a line. Older hosts draw the color's swatches and
+ * each role's fields as rows of their own.
  */
 function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) {
 	const kind = d.id ? w.arrangementKind(d.id) : undefined;
@@ -1363,36 +1381,78 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 	const who = listWords(names.slice(0, 4));
 	const arrangements = new Set(losses.map((l) => l.arrangement.id)).size;
 	const gone = [...new Set(losses.map((l) => l.role))];
+	const grid = ctx.capabilities.has("ui.options-columns");
+	const dot = ctx.capabilities.has("ui.card-color");
+	/** A role whose shares can be ownership: it holds shares and isn't the subject. */
+	const canOwn = (r: RoleDraft) => r.shares && r.participation !== "subject";
 	const slots = Object.fromEntries(
-			d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [[`place${i + 1}`, r.participation], [`takes${i + 1}`, tagsOf(r.kinds)], [`shares${i + 1}`, r.shares], ...(r.shares && r.participation !== "subject" ? [[`owns${i + 1}`, r.owns]] : [])]),
-		);
-		const slotFields = Object.fromEntries(
-			d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [
-				[`place${i + 1}`, { label: r.name, appearance: "segmented" }],
-				[`takes${i + 1}`, { label: `${r.name} takes`, placeholder: "Any kind" }],
-				[`shares${i + 1}`, { label: `${r.name} holds shares`, description: "Each one in it holds a percentage" }],
-				...(r.shares && r.participation !== "subject" ? [[`owns${i + 1}`, { label: `${r.name} owns the subject`, description: "Its shares are ownership", indent: true }]] : []),
-			]),
-		);
+		d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [[`place${i + 1}`, r.participation], [`takes${i + 1}`, tagsOf(r.kinds)], [`shares${i + 1}`, r.shares], ...(canOwn(r) ? [[`owns${i + 1}`, r.owns]] : [])]),
+	);
+	const slotFields = Object.fromEntries(
+		d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [
+			[`place${i + 1}`, { label: grid ? `${r.name}'s place` : r.name, appearance: "segmented" }],
+			[`takes${i + 1}`, { label: `${r.name} takes`, placeholder: "Any kind" }],
+			[`shares${i + 1}`, { label: `${r.name} holds shares`, description: "Each one in it holds a percentage" }],
+			...(canOwn(r) ? [[`owns${i + 1}`, { label: `${r.name} owns the subject`, description: "Its shares are ownership", indent: true }]] : []),
+		]),
+	);
 	// Nothing to read yet without a name, unless a verb already joins two roles.
 	const reads = d.name.trim() || (d.roles.length >= 2 && d.verb.trim()) ? readsAs(d) : "";
+	const sentence: Node = reads ? { type: "text", text: `${reads}.` } : { type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured.", tone: "muted" };
+	const boxed = ctx.capabilities.has("ui.card-boxed") && { boxed: true };
 	return ui.dialog("arrangement-kind", {
 		values: { title: kind ? `Edit ${kind.name}` : "New kind of arrangement" },
 		facts,
+		// The roles' grid needs the room.
+		...(grid && { wide: true }),
 		submit: { label: "Save", ...(losses.length && { confirm: `${who}${people > 4 ? " and others" : ""} ${people === 1 ? "leaves" : "leave"} ${plural(arrangements, `${kind!.name.toLowerCase()} arrangement`)}: ${listWords(gone)} ${gone.length === 1 ? "is" : "are"} removed. Save anyway?` }) },
 		children: [
 			...errorText(d.error),
-			// How an arrangement of this kind reads, first and apart from the fields, as a term's dialog says its type.
-			{ type: "card", id: "kind-reads", title: "How it reads", tone: "info", ...(ctx.capabilities.has("ui.card-boxed") && { boxed: true }), children: [reads ? { type: "text", text: `${reads}.` } : { type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured.", tone: "muted" }] } satisfies Node,
+			dot
+				? // The kind as it shows everywhere else: its color (the dot, which picks it), its icon and its name, over how it reads.
+					({ type: "card", id: "kind-reads", title: d.name.trim() || "New kind", icon: d.icon, color: { form: "arrangement-kind-draft", field: "color" }, ...boxed, children: [sentence] } satisfies Node)
+				: // How an arrangement of this kind reads, first and apart from the fields, as a term's dialog says its type.
+					({ type: "card", id: "kind-reads", title: "How it reads", tone: "info", ...boxed, children: [sentence] } satisfies Node),
 			ui.form("arrangement-kind-draft", {
 				values: { name: d.name, verb: d.verb, color: d.color, icon: iconValue(d.icon) },
-				fields: { name: { placeholder: "Guardianship, Partnership…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: { keys: iconKeys(ctx), required: true } },
+				fields: { name: { placeholder: "Guardianship, Partnership…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: iconField(ctx) },
+				// Hosts without `ui.form-row` get the fields as rows (the SDK takes it out).
+				appearance: "row",
 			}),
 			ui.form("arrangement-kind-roles", {
 				facts,
-				values: { roles: d.roles.map((r) => ({ key: r.key, text: r.name, color: roleColor(d, r), ...(kind && { count: r.id !== undefined ? (counts.get(r.id) ?? 0) : 0 }) })), ...slots },
+				values: {
+					roles: d.roles.map((r, i) => ({
+						key: r.key,
+						text: r.name,
+						color: roleColor(d, r),
+						...(kind && { count: r.id !== undefined ? (counts.get(r.id) ?? 0) : 0 }),
+						// Its fields in its row of the grid, and why it has no Owns switch.
+						...(grid &&
+							i < ROLE_SLOTS.length && {
+								cells: { place: `place${i + 1}`, takes: `takes${i + 1}`, shares: `shares${i + 1}`, ...(canOwn(r) && { owns: `owns${i + 1}` }) },
+								...(!canOwn(r) && { blank: { owns: r.participation === "subject" ? "The subject is what's owned" : "Needs Shares first" } }),
+							}),
+					})),
+					...slots,
+				},
 				fields: {
-					roles: { colors: true, reorder: true, placeholder: "Add role", description: `Every ${d.name.trim().toLowerCase() || "such"} arrangement has these, in this order: it reads between the first two.${kind ? " Renaming one renames it on all of them; the number is who is in it now." : ""}` },
+					roles: grid
+						? {
+								colors: true,
+								reorder: true,
+								placeholder: "Add role",
+								description: `Every ${d.name.trim().toLowerCase() || "such"} arrangement has these roles. Hover or tap a column's name for what it means.`,
+								textColumn: { label: "Role", tooltip: ROLE_HEAD.role },
+								columns: [
+									{ id: "place", label: "Place", tooltip: ROLE_HEAD.place },
+									{ id: "takes", label: "Takes", tooltip: ROLE_HEAD.takes },
+									{ id: "shares", label: "Shares", tooltip: ROLE_HEAD.shares, align: "center" },
+									{ id: "owns", label: "Owns", tooltip: ROLE_HEAD.owns, align: "center" },
+								],
+								...(kind && { countColumn: { label: "In it", tooltip: ROLE_HEAD.count(kind.name.toLowerCase()) } }),
+							}
+						: { colors: true, reorder: true, placeholder: "Add role", description: `Every ${d.name.trim().toLowerCase() || "such"} arrangement has these, in this order: it reads between the first two.${kind ? " Renaming one renames it on all of them; the number is who is in it now." : ""}` },
 					...slotFields,
 				},
 			}),

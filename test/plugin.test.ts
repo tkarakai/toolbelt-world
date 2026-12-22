@@ -572,6 +572,58 @@ test("Kinds of arrangement has no drawers: its columns say how each reads, its r
 	expect(ins.actions).toEqual(["edit-arrangement-kind", "delete-used-arrangement-kind", "move-arrangement-kind-up", "move-arrangement-kind-down"]);
 });
 
+test("on a host with the grid, a kind of arrangement's roles are rows with their fields in cells, its color is the box's dot and its icon a dropdown", async () => {
+	await start(insured, { caps: [...CAPS, "ui.card-boxed", "ui.segmented-field", "ui.rich-tag-picker", "ui.options-columns", "ui.card-color", "ui.form-row", "ui.tag-placeholder", "ui.tag-select"] });
+	await host!.open(S);
+	await event(AK, "edit-arrangement-kind", { rowId: row(AK, "Insurance").id });
+	const dialog = () => tree(AK).dialog;
+	const form = (id: string) => dialog().children.find((n: any) => n.type === "form" && n.id === id);
+	const roles = () => form("arrangement-kind-roles").fields[0];
+	// The roles' grid needs the room.
+	expect(dialog()).toMatchObject({ id: "arrangement-kind", title: "Edit Insurance", wide: true });
+	// The kind as it shows elsewhere (its icon and name) over how it reads; its dot is the draft's color field.
+	expect(dialog().children[0]).toEqual({ type: "card", id: "kind-reads", title: "Insurance", icon: "shield", color: { form: "arrangement-kind-draft", field: "color" }, boxed: true, children: [{ type: "text", text: "Insurer insures Insured." }] });
+	// Name, verb and icon share a line; the color stays a field of the form (the box draws it), and the icon is a dropdown.
+	expect(form("arrangement-kind-draft").appearance).toBe("row");
+	expect(form("arrangement-kind-draft").fields.map((f: any) => f.id)).toEqual(["name", "verb", "color", "icon"]);
+	expect(form("arrangement-kind-draft").fields[3]).toMatchObject({ type: "tags", required: true, appearance: "select", value: [{ key: "icon", value: "Shield" }] });
+	// A column per setting of a role, each saying what it means, and the count of who is in it now.
+	expect(roles().textColumn).toEqual({ label: "Role", tooltip: expect.stringContaining("between the first two") });
+	expect(roles().columns.map((c: any) => [c.id, c.label, c.align])).toEqual([["place", "Place", undefined], ["takes", "Takes", undefined], ["shares", "Shares", "center"], ["owns", "Owns", "center"]]);
+	for (const c of roles().columns) expect(c.tooltip.length).toBeGreaterThan(40);
+	expect(roles().countColumn).toEqual({ label: "In it", tooltip: expect.stringContaining("across all your insurance arrangements") });
+	// Each role's fields are its row's cells; a role that can't own says why.
+	expect(roles().value).toEqual([
+		{ key: "r1", text: "Insurer", color: "blue", count: 1, cells: { place: "place1", takes: "takes1", shares: "shares1" }, blank: { owns: "Needs Shares first" } },
+		{ key: "r2", text: "Insured", color: "slate", count: 1, cells: { place: "place2", takes: "takes2", shares: "shares2" }, blank: { owns: "The subject is what's owned" } },
+		{ key: "r3", text: "Policyholder", color: "blue", count: 0, cells: { place: "place3", takes: "takes3", shares: "shares3" }, blank: { owns: "Needs Shares first" } },
+	]);
+	// The fields are the same fields, named by their role: a cell has no label beside it.
+	expect(form("arrangement-kind-roles").fields.slice(1, 4).map((f: any) => [f.id, f.label])).toEqual([["place1", "Insurer's place"], ["takes1", "Insurer takes"], ["shares1", "Insurer holds shares"]]);
+	expect(form("arrangement-kind-roles").fields[2]).toMatchObject({ placeholder: "Any kind" });
+	// A role that holds shares gets its Owns switch in its row.
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "shares1", value: true });
+	expect(roles().value[0]).toEqual({ key: "r1", text: "Insurer", color: "blue", count: 1, cells: { place: "place1", takes: "takes1", shares: "shares1", owns: "owns1" } });
+	expect(form("arrangement-kind-roles").fields.some((f: any) => f.id === "owns1")).toBe(true);
+	// The dot's pick is the color field's event: the participants without a color of their own follow it.
+	await event(AK, "field", { form: "arrangement-kind-draft", field: "color", value: "teal" });
+	expect(form("arrangement-kind-draft").fields[2]).toMatchObject({ id: "color", value: "teal" });
+	expect(roles().value.map((r: any) => r.color)).toEqual(["teal", "slate", "teal"]);
+	// The list comes back without cells, as the host sends it, and the new role gets a row of its own.
+	await event(AK, "field", { form: "arrangement-kind-roles", field: "roles", value: [{ key: "r1", text: "Insurer", color: "teal" }, { key: "r2", text: "Insured", color: "slate" }, { key: "r3", text: "Policyholder", color: "teal" }, { text: "Broker", color: "pink" }] });
+	expect(roles().value[3]).toMatchObject({ text: "Broker", count: 0, cells: { place: "place4", takes: "takes4", shares: "shares4" }, blank: { owns: "Needs Shares first" } });
+	await event(AK, "dialog-close", { dialog: "arrangement-kind" });
+	// A new kind has no name to show yet and nobody in its roles to count.
+	await event(AK, "new-arrangement-kind", {});
+	expect(dialog().children[0]).toMatchObject({ type: "card", title: "New kind", icon: "link", color: { form: "arrangement-kind-draft", field: "color" } });
+	expect(roles().countColumn).toBeUndefined();
+	expect(roles().value.map((r: any) => [r.text, r.count, r.blank])).toEqual([["Party", undefined, { owns: "Needs Shares first" }], ["Subject", undefined, { owns: "The subject is what's owned" }]]);
+	await event(AK, "dialog-close", { dialog: "arrangement-kind" });
+	// Every icon field is the same dropdown: a kind of people and things too.
+	await event(K, "new-kind", {});
+	expect(tree(K).dialog.children.find((n: any) => n.type === "form").fields.find((f: any) => f.id === "icon")).toMatchObject({ type: "tags", required: true, appearance: "select" });
+});
+
 test("Edit opens a kind of arrangement with its roles: renamed, added, moved and given kinds on Save, on every arrangement of it", async () => {
 	await start(insured, { caps: [...CAPS, "ui.options-field"] });
 	await host!.open(S);
