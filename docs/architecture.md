@@ -656,17 +656,20 @@ vocabulary, whose entries are free-form, so each pill carries its share as its v
 offering 25%, 33.33%, 50%, 66.67%, 75% and 100% in the person's number format; a value is read by
 `parseShare`, and one without a share keeps the share it had. Edit dates and share's Share is the
 host's number field (0–100, two decimals, "%").
-The term dialogs' role pickers follow the same rule: a select's options must be its declared set,
-so each role field is declared once per number of roles, its options the positions `1`…`N`
-labeled by the role names (`{role1}`…), after `"0"` for a field with `none` ("Either party"),
-shown while the fact `roles` is that number (`roleFieldId`). Every type's first and second
-required role share two slots, `roleA1`…`roleA6` and `roleB1`…`roleB6` (`ROLE_SLOTS` in
+The term dialogs' role pickers are selects whose choices follow the arrangement's kind
+(`agent.entry-options`, ToolBelt 0.53.0): each is declared once, with `options: { vocabulary:
+"arrangement-kind-names", entryFrom: "kind" }` (`ROLES_OF_KIND`), and the dialog carries the fact
+`kind`, the kind's name (`KIND_FACT`). That vocabulary's entries hold each kind's roles as their
+values, the positions `1`…`N` labeled by the role names, which is what the field offers and what
+ToolBelt checks it against; a field with `none` ("Either party") adds `"0"` beside them (`also`).
+Every type's first and second required role share two slots, `roleA` and `roleB` (`ROLE_SLOTS` in
 `terms.ts`; `form: ROLE_A` or `ROLE_B` on the type's field), declared under a label template and
-drawn with the type's own label (Pays, Lender, Held by…), so the map carries twelve such fields
-rather than one set per type; a role field outside the slots keeps its own (`noticeBy1`…). Add to
-role's Role is declared the same way (`into1`…`into6`). A field that names another term (a schedule's Repays) is declared the same way,
-by how many such terms the arrangement has (the fact `loans`): a switch labeled "Repays {loan}"
-for one, a select of positions labeled `{loan1}`… after "No loan" for two to four.
+drawn with the type's own label (Pays, Lender, Held by…), so the map carries two such fields
+rather than one set per type; a role field outside the slots keeps its own (`noticeBy`). Add to
+role's Role is declared the same way (`into`). A field that names another term (a schedule's
+Repays) has no vocabulary to follow and is declared by how many such terms the arrangement has
+(the fact `loans`): a switch labeled "Repays {loan}" for one, a select of positions labeled
+`{loan1}`… after "No loan" for two to four.
 
 **Events** (`screen:events`): the table `events`, What happened, When and Involved (When first so a phone folds both, date first, under the title),
 newest first, grouped by month. Search matches what happened, who it involved and its notes.
@@ -1176,7 +1179,7 @@ fact's, a vocabulary's and a vocabulary entry's to 200, a screen's purpose to
 `DECLARED_LIMITS.purpose`; of a vocabulary it prints the first 30 entries. What is cut never
 reaches an agent, so every description here fits, and `test/map.test.ts` fails one that doesn't.
 A rule that holds for several fields is said once, on the first, and the others point to it
-("As roleA1.").
+("As repays2.").
 
 **Setting a World up from what the person says.** The map says where each thing goes: New's
 Name says to search first, that who someone is to the person is an arrangement, that a birthday
@@ -1214,7 +1217,8 @@ say to name what stays too. A declared tags field's keys must be its whole vocab
 why things are entries here though the map prints only the first 30: an agent names any other by
 the person's words, and ToolBelt resolves it. `kinds` and `arrangement-kinds` list the kinds by id
 (for filters and moves), `kind-names` and `arrangement-kind-names` by name for the Kind
-comboboxes, `kind-flags` the kinds a role takes, `term-types` the types of term with what each is
+comboboxes (each kind of arrangement with its roles as its values, by place: what a role field of
+a dialog about an arrangement of that kind offers), `kind-flags` the kinds a role takes, `term-types` the types of term with what each is
 for, `quantities` the readings World has, and `icon-tag` the icons by label. Replaces, Part of and
 Add to role's Who take a row of a table (`options: { rows }`), named by the person's words and
 never listed.
@@ -1222,8 +1226,8 @@ never listed.
 **Lists.** A thing's documents and measurements are lists (`agent.lists`): agents run an item's
 action with row and item. An arrangement's `terms` are a list too: Add term opens `term-new`, and
 an agent picks the type first (the `term-types` vocabulary says what each is for), then the fields
-the type shows: its roles as `roleA<N>` and `roleB<N>` for the kind's N roles (or by the label the
-dialog shows: Pays, Lender), positions or role names, `"0"` for either party in `noticeBy<N>`;
+the type shows: its roles as `roleA` and `roleB` (or by the label the dialog shows: Pays,
+Lender), positions or role names, `"0"` or "Either party" in `noticeBy`;
 amounts as text in the currency's way, "2,000.50" in USD or "2.000,50" in EUR, or plain digits;
 choices by value; Repeats as a `Recurrence`; Repays as `repaysOne` or a position in `repaysN`.
 Edit, Change from a date and Delete are item actions. A number or ID reads as its mask to an agent

@@ -8,7 +8,7 @@ import { ARRANGEMENTS, bindIcons, bindLists, EVENTS, ROLE_SLOTS, rolesWords, SET
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { ARRANGEMENT, ARRANGEMENT_KIND, EVENT, ICONS, isHue, isParticipation, KIND, listWords, MAX_ROLES, MEASUREMENT, parseShare, shareWords, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType, type Term } from "./model";
 import { preferences, readAmount, readNumber, setPreferences } from "./format";
-import { formatFields, formId, IDENTIFIER, maskNumber, parseFields, roleFieldId, settled, switchOn, termRefFieldId, termRefs, termType, TERM_TYPES, type RawFields, type TermFields } from "./terms";
+import { formatFields, formId, IDENTIFIER, maskNumber, parseFields, settled, switchOn, termRefFieldId, termRefs, termType, TERM_TYPES, type RawFields, type TermFields } from "./terms";
 import { sampleFor } from "./sample";
 import { Invalid, Store } from "./store";
 import { Money, type As } from "./money";
@@ -440,7 +440,7 @@ export function world(options: Options = {}): PluginDefinition {
 			else if (field === "remind") set({ remind: typedDays(value) });
 			else return false;
 		} else if (d.dialog === "assignment-new") {
-			if (/^into[1-9]$/.test(field)) {
+			if (field === "into") {
 				const a = w().arrangement(d.arrangement);
 				const at = Number(text);
 				if (!a || !Number.isInteger(at) || at < 1 || at > w().roles(a).length) throw new InvalidInput("Choose one of its roles.");
@@ -481,9 +481,8 @@ export function world(options: Options = {}): PluginDefinition {
 				set(d.dialog === "term-change" && !d.touched && term && at >= 0 ? { from: text, raw: termRaw(k, term, term.timeline[at].fields) } : { from: text });
 			} else {
 				const type = termType(d.type)!;
-				const count = Math.min(roles.length, MAX_ROLES);
 				const refs = w().termRefs(a.id).filter((t) => t.id !== d.term);
-				const f = type.fields.find((x) => (x.type === "role" ? roleFieldId(formId(x), count) : x.type === "term" ? termRefFieldId(x, termRefs(x, refs).length) : formId(x)) === field);
+				const f = type.fields.find((x) => (x.type === "term" ? termRefFieldId(x, termRefs(x, refs).length) : formId(x)) === field);
 				if (!f) return false;
 				// Money fields send { minor, currency } and number fields numbers; an agent may write either as text.
 				const kept = value === null || typeof value === "number" || (f.type === "money" && typeof value === "object");
@@ -501,7 +500,7 @@ export function world(options: Options = {}): PluginDefinition {
 				// Add term, a schedule that starts repaying a loan: it's paid to the loan's servicer when the
 				// arrangement has one, as a mortgage's payments are; without Repays, to the first role again.
 				if (d.dialog === "term-new" && d.type === SCHEDULE && f.id === "repays") {
-					const servicer = String(roles.slice(0, count).findIndex((r) => r.name.toLowerCase() === "servicer" && w().inRole(a, r.id).length > 0) + 1);
+					const servicer = String(roles.slice(0, MAX_ROLES).findIndex((r) => r.name.toLowerCase() === "servicer" && w().inRole(a, r.id).length > 0) + 1);
 					const first = roles[0] ? "1" : "";
 					if (servicer !== "0" && v !== "0" && raw.creditor === first) raw = { ...raw, creditor: servicer };
 					else if (servicer !== "0" && v === "0" && raw.creditor === servicer) raw = { ...raw, creditor: first };
@@ -805,7 +804,8 @@ export function world(options: Options = {}): PluginDefinition {
 			bindLists({
 				things: () => [...world.labels()].map(([id, label]) => ({ id: String(id), label })),
 				kinds: () => world.kinds().map((k) => ({ id: String(k.id), label: k.name })),
-				arrangementKinds: () => world.arrangementKinds().map((k) => ({ id: String(k.id), label: k.name, describe: rolesWords(k, (id) => world.kind(id)?.name) })),
+				// A kind's roles are its values, by place: what a role field of a dialog about an arrangement of it offers.
+				arrangementKinds: () => world.arrangementKinds().map((k) => ({ id: String(k.id), label: k.name, values: k.roles.slice(0, MAX_ROLES).map((r, i) => ({ value: String(i + 1), label: r.name })), describe: rolesWords(k, (id) => world.kind(id)?.name) })),
 				arrangements: () => [...world.arrangementLabels()].map(([id, label]) => ({ id: String(id), label })),
 				// The newest events, as many as a vocabulary entry's values hold.
 				events: () => [...world.eventLabels(world.events().slice(0, DECLARED_LIMITS.values))].map(([id, label]) => ({ id: String(id), label })),
