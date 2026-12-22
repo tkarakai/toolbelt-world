@@ -208,7 +208,7 @@ A new term (`addTerm`) has one segment, its revision valid from that segment's `
 **Types of term** (`TERM_TYPES`, a registry in code, not data: a new type needs no schema change,
 only an entry): each `TermType` has an `id`, a `label`, an `icon` (a Lucide icon of its own, shown
 wherever a term of the type shows: `calendar-clock` for a commitment schedule, `percent` for an
-interest rate, `hand-coins` for a loan, `vault` for a deposit, `receipt-text` for a billing rate,
+interest rate, `hand-coins` for a loan, `lock-keyhole` for a deposit, `receipt-text` for a billing rate,
 `hourglass` for a notice period, `refresh-cw` for a renewal, `wrench` for a service interval;
 `termIcon` in `ui.ts`), a `summary` (what it says in one line, for
 its dialogs: "Who pays whom, how much and how often."), `fields` (`TermField`: id, label, a field

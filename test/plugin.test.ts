@@ -1320,7 +1320,7 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 		"Service interval: Every 12 months or 2,000 h",
 	]);
 	// Each type has its own icon, so a list of terms is told apart at a glance.
-	expect(termItems().map((i: any) => i.icon)).toEqual(["vault", "hourglass", "refresh-cw", "percent", "hand-coins", "receipt-text", "wrench"]);
+	expect(termItems().map((i: any) => i.icon)).toEqual(["lock-keyhole", "hourglass", "refresh-cw", "percent", "hand-coins", "receipt-text", "wrench"]);
 	expect(new Set(TERM_TYPES.map((t) => t.icon)).size).toBe(TERM_TYPES.length);
 	expect(termTexts()).toEqual([
 		"Deposit: Landlord holds a refundable $4,000.00 deposit from Tenants, due Jan 1, 2027",

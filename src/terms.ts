@@ -381,7 +381,7 @@ export const LOAN: TermType = {
 export const DEPOSIT: TermType = {
 	id: "deposit",
 	label: "Deposit",
-	icon: "vault",
+	icon: "lock-keyhole",
 	summary: "Money one side holds from the other as security.",
 	describe: "Money one role holds from another as security, such as a lease's security deposit: its amount and currency, who holds it and who paid it, whether it's refundable, and when it's due.",
 	fields: [
