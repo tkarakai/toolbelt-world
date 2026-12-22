@@ -8,6 +8,7 @@
   - It's a third smaller (about 68,000 characters, from 102,000). A term's roles were declared six times for each type; the types now share two sets.
   - It says where things go: search before adding, who someone is to you is an arrangement, a birthday goes in Notes, something to do is a task in OnTrack, and an account number is passed only when you gave it in the conversation.
   - It no longer lists your arrangements: Replaces and Part of take one by your words for it. Their choices no longer offer the arrangement itself.
+  - A role field is said once. A term's role fields (Pays, Receives, Given by) and Add to role's Role take the roles of the arrangement's kind, whatever the kind: before, each was declared six times, once for each number of roles a kind can have. What an agent reads is about 64,000 characters now. To an agent they are `roleA`, `roleB`, `noticeBy` and `into` (they were `roleA1`…`roleA6` and so on).
   - To an agent, Part of is `partOf`. It was `parent`, which is also a role's name, so "Parent" set the wrong field.
 - **Family.** Two new kinds of arrangement for who people are to each other: **Partnership** ("Sam and I are partners") and **Parenthood** ("Sam and I are parents of Robin and Alex"). A family is assembled from them: a couple is a partnership, parents with their children a parenthood, and each generation up one more ("Ilona and Viktor are parents of me"). A kind with one role reads as what those in it are. Updating upgrades your data (schema 7): the kinds are added after your own, and a kind of yours by one of those names stays yours.
 - You come last among those an arrangement is about, as you do among those it's by: "Ilona is a parent of Sam and me" (it read "me and Sam").
@@ -15,6 +16,7 @@
 - **Add to role…**, in an arrangement's Dates & history, puts someone in a role with the days it holds in one step: Sam, a tenant from March 1; a co-owner until last year. It took adding them (from today) and then Edit dates.
 - **Remind me before.** Add term (a schedule, a deposit, a service interval, a renewal, a notice period), New arrangement and Add document take how many days before to be reminded, so the reminder isn't a second step. Edit document shows it and changes it.
 - "I am a member of City Gym": an arrangement with you alone as its subject read "I are members of".
+- Needs ToolBelt 0.53.0 and SDK 0.42.0 (it worked with ToolBelt 0.49.0): a dropdown whose choices follow what its dialog is about is new there.
 
 ## 0.7.0 — 2026-12-22
 - **Terms for real accounts, cards and mortgages.** Two new types of term and more to say in the others:

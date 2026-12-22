@@ -86,14 +86,13 @@ export type TermField = {
 	anchor?: string;
 };
 
-/** A field's form field id (before a role field's role count). */
+/** A field's form field id. */
 export const formId = (f: TermField) => f.form ?? f.id;
 /**
  * The form ids every type's role fields share: a type's first role field is `roleA`, its second
- * `roleB`, each drawn under the type's own label for it (Pays, Lender, Held by). A select's options
- * are its declared set, so the screens declare a role field once per number of roles (`roleA3`):
- * two shared slots keep that to a dozen fields, where one per type and count was ninety. A role
- * field that isn't required (a notice period's Given by) keeps a form id of its own.
+ * `roleB`, each drawn under the type's own label for it (Pays, Lender, Held by): two declared
+ * fields for every type, their choices the roles of the arrangement's kind. A role field that
+ * isn't required (a notice period's Given by) keeps a form id of its own.
  */
 export const ROLE_A = "roleA";
 export const ROLE_B = "roleB";
@@ -988,9 +987,6 @@ export const TERM_REF_FIELDS: TermField[] = TERM_TYPES.flatMap((t) => t.fields.f
 export const termRefFieldId = (f: TermField, count: number) => (count === 1 ? `${formId(f)}One` : `${formId(f)}${Math.min(count, TERM_REF_MAX)}`);
 /** The terms a `term` field can name, in the arrangement's order: the first `TERM_REF_MAX` of its type. */
 export const termRefs = (f: TermField, terms: TermRef[]) => terms.filter((t) => t.type === f.of).slice(0, TERM_REF_MAX);
-
-/** A role field's form field id for an arrangement with `count` roles: its options are those roles. */
-export const roleFieldId = (field: string, count: number) => `${field}${count}`;
 
 /** A switch's value as a form sends it: true, or its `segments`' second ("variable"). */
 export const switchOn = (f: TermField, v: unknown) => v === true || (!!f.segments && v === f.segments[1].value);

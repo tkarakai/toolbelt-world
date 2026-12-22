@@ -5,7 +5,7 @@
 // Things, arrangements and events each have a screen; Settings holds the kinds of both.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
 import { listWords, MAX_ROLES, PARTICIPATIONS, type Arrangement, type RoleTemplate, type Thing } from "./model";
-import { formId, IDENTIFIER, IDENTIFIER_NAMES, ROLE_SLOTS as TERM_ROLE_SLOTS, roleFieldId, TERM_REF_FIELDS, TERM_REF_MAX, termRefFieldId, TERM_TYPES, type TermField, type TermType } from "./terms";
+import { formId, IDENTIFIER, IDENTIFIER_NAMES, ROLE_SLOTS as TERM_ROLE_SLOTS, TERM_REF_FIELDS, TERM_REF_MAX, termRefFieldId, TERM_TYPES, type TermField, type TermType } from "./terms";
 import { shareWords } from "./format";
 import { REMINDED_TERMS } from "./occurrences";
 
@@ -146,9 +146,14 @@ const ROLE_FIELDS = Object.fromEntries(
 const ROLE_BY = 'A role goes by its name (Tenant), or by its place in the arrangement\'s kind ("1" its first role).';
 /** The dialog fact that counts the terms a `term` field can name: "loans" for a schedule's Repays. */
 export const termCountFact = (f: TermField) => `${f.of}s`;
-/** A dialog's role count, for the role fields of a term (their options are the arrangement's roles). */
-const ROLE_COUNTS = Array.from({ length: MAX_ROLES }, (_, i) => i + 1);
-/** A term type's field as declared form fields: a role field once per role count. */
+/**
+ * A role field's choices: the roles of the arrangement's kind, which the dialog's fact `kind`
+ * names by the kind's name. One declared field serves every kind (`agent.entry-options`).
+ */
+const ROLES_OF_KIND = { vocabulary: "arrangement-kind-names", entryFrom: "kind" };
+/** The dialog fact a role field follows: the kind of the arrangement the dialog is about. */
+const KIND_FACT = { kind: { vocabulary: "arrangement-kind-names", label: "the arrangement's kind" } };
+/** A term type's field as declared form fields. */
 function termField(type: TermType, f: TermField): [string, Record<string, unknown>][] {
 	const dep = f.when && type.fields.find((x) => x.id === f.when!.field)!;
 	const when = { termType: type.id, ...(dep && { [formId(dep)]: f.when!.is }) };
@@ -177,16 +182,7 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 		case "role":
 			// The shared slots are declared once for every type (`roleSlotFields`).
 			if (TERM_ROLE_SLOTS.includes(id)) return [];
-			return ROLE_COUNTS.map((n) => [
-				roleFieldId(id, n),
-				{
-					...base,
-					type: "select",
-					options: [...(f.none ? [{ value: "0", label: f.none }] : []), ...ROLE_COUNTS.slice(0, n).map((i) => ({ value: String(i), label: `{role${i}}` }))],
-					when: { ...when, roles: String(n) },
-					describe: n === 1 ? `${f.describe} ${ROLE_BY}` : `As ${roleFieldId(id, 1)}.`,
-				},
-			]);
+			return [[id, { ...base, type: "select", options: { ...ROLES_OF_KIND, ...(f.none && { also: [{ value: "0", label: f.none }] }) }, when, describe: `${f.describe} ${ROLE_BY}` }]];
 		case "currency":
 			// A money field carries its currency: the form has no field of its own for it.
 			return [];
@@ -212,34 +208,24 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 	}
 }
 /**
- * A role slot as declared form fields: once per number of roles, for every type that has it, under
- * a label that is the type's own (a template: the map names the field by its id, and an agent may
- * pass it by the label the dialog shows). What it means is said once, for one role.
+ * A role slot as a declared form field, for every type that has it, under a label that is the
+ * type's own (a template: the map names the field by its id, and an agent may pass it by the
+ * label the dialog shows).
  */
 function roleSlotFields(slot: string): [string, Record<string, unknown>][] {
 	const uses = TERM_TYPES.flatMap((t) => t.fields.filter((f) => formId(f) === slot).map((f) => ({ type: t, field: f })));
 	const labels = [...new Set(uses.map((u) => u.field.label))].map((label) => `${label} (${listWords(uses.filter((u) => u.field.label === label).map((u) => u.type.label.toLowerCase()))})`);
 	const describe = `A type's ${slot === TERM_ROLE_SLOTS[0] ? "first" : "second"} role${slot === TERM_ROLE_SLOTS[0] ? "" : `, another than ${TERM_ROLE_SLOTS[0]}`}, labelled by what it does: ${labels.join(", ")}. Pass it by that label or by this id. ${ROLE_BY}`;
-	return ROLE_COUNTS.map((n) => [
-		roleFieldId(slot, n),
-		{
-			label: `{${slot}}`,
-			type: "select",
-			required: true,
-			options: ROLE_COUNTS.slice(0, n).map((i) => ({ value: String(i), label: `{role${i}}` })),
-			when: { termType: uses.map((u) => u.type.id), roles: String(n) },
-			describe: n === 1 ? describe : `As ${roleFieldId(slot, 1)}.`,
-		},
-	]);
+	return [[slot, { label: `{${slot}}`, type: "select", required: true, options: ROLES_OF_KIND, when: { termType: uses.map((u) => u.type.id) }, describe }]];
 }
 const TERM_FIELDS = Object.fromEntries([...TERM_ROLE_SLOTS.flatMap(roleSlotFields), ...TERM_TYPES.flatMap((t) => t.fields.flatMap((f) => termField(t, f)))]);
 /** The fields a term field's `when` depends on: each a fact of the dialogs, a switch on or a choice's value. */
 const TERM_FACT_FIELDS = new Map(TERM_TYPES.flatMap((t) => t.fields.filter((f) => f.when).map((f) => t.fields.find((x) => x.id === f.when!.field)!)).map((f) => [formId(f), f]));
-/** A term dialog's facts: which dialog (`mode`), the term's type, how many roles the arrangement has, how many terms a field can name, and the switches and choices fields depend on. */
+/** A term dialog's facts: which dialog (`mode`), the term's type, the arrangement's kind (its roles are the role fields' choices), how many terms a field can name, and the switches and choices fields depend on. */
 const TERM_DIALOG_FACTS = {
 	mode: { values: [{ value: "new", label: "Add term" }, { value: "edit", label: "Edit" }, { value: "change", label: "Change from a date" }], describe: "Which dialog: a new term, a correction, or a change from a date." },
 	termType: { values: TERM_TYPES.map((t) => ({ value: t.id, label: t.label })), describe: "The term's type: its fields show." },
-	roles: { values: ["0", ...ROLE_COUNTS.map(String)].map((n) => ({ value: n, label: `${n} roles` })), describe: "How many roles the arrangement's kind has: each role field shows once, the one for that many (roleA3 for three)." },
+	...KIND_FACT,
 	...Object.fromEntries(TERM_REF_FIELDS.map((f) => [termCountFact(f), { values: Array.from({ length: TERM_REF_MAX + 1 }, (_, n) => ({ value: String(n), label: `${n}` })), describe: `How many ${f.of} terms the arrangement has for ${f.label} to name (at most ${TERM_REF_MAX} are offered): with none its field doesn't show, with one it's a switch, with more a choice.` }])),
 	...Object.fromEntries([...TERM_FACT_FIELDS].map(([id, f]) => [id, f.type === "choice" ? { values: f.options, describe: `${f.label}'s value.` } : f.type === "term" ? { describe: `${f.label} names a term.` } : { describe: `${f.label} is on.` }])),
 };
@@ -434,7 +420,7 @@ export const ui = declarePlugin({
 			forms: ["assignment-new-draft"],
 			submit: ["save-new-assignment"],
 			facts: {
-				roles: { values: ROLE_COUNTS.map((n) => ({ value: String(n), label: `${n} roles` })), describe: "How many roles the arrangement's kind has: the Role field for that many shows (into3 for three)." },
+				...KIND_FACT,
 				shares: { describe: "The role chosen carries shares: field share shows." },
 			},
 		},
@@ -521,18 +507,7 @@ export const ui = declarePlugin({
 				"assignment-new-draft": {
 					effect: "view",
 					fields: {
-						...Object.fromEntries(
-							ROLE_COUNTS.map((n) => [
-								`into${n}`,
-								{
-									label: "Role",
-									type: "select" as const,
-									options: ROLE_COUNTS.slice(0, n).map((i) => ({ value: String(i), label: `{role${i}}` })),
-									when: { roles: String(n) },
-									describe: n === 1 ? `The role it comes into: pass it as Role. ${ROLE_BY} Its first role unless set.` : "As into1.",
-								},
-							]),
-						),
+						into: { label: "Role", type: "select" as const, options: ROLES_OF_KIND, describe: `The role it comes into. ${ROLE_BY} Its first role unless set.` },
 						who: { label: "Who or what", type: "combobox" as const, options: { rows: THINGS }, required: true, describe: "The person, thing or place, of a kind the role takes; Me is the person. It must be in World already (New adds it)." },
 						from: { label: "From", type: "datetime" as const, time: false, describe: "Its first day in the role: today unless set; empty: from the arrangement's start." },
 						to: { label: "Until", type: "datetime" as const, time: false, describe: "Its last day in the role, for one who left; empty: still." },
@@ -631,7 +606,7 @@ export const ui = declarePlugin({
 		"kind-names": { describe: "A thing's kind, by name: one of the person's kinds, or a new name, which adds that kind", entries: () => lists.kinds().map((k) => ({ id: k.label, label: k.label })) },
 		"kind-flags": { describe: "The kinds a role takes", entries: () => lists.kinds().map((k) => ({ ...k, flag: true })) },
 		"arrangement-kinds": { describe: "The person's kinds of arrangement, in their order", entries: () => lists.arrangementKinds().map(({ id, label }) => ({ id, label })) },
-		"arrangement-kind-names": { describe: "An arrangement's kind, by name, each with its roles in order (role1, role2…): one of the person's kinds of arrangement, or a new name, which adds it", entries: () => lists.arrangementKinds().map((k) => ({ id: k.label, label: k.label, ...(k.describe && { describe: k.describe }) })) },
+		"arrangement-kind-names": { describe: "An arrangement's kind, by name, each with its roles in order (role1, role2…): one of the person's kinds of arrangement, or a new name, which adds it", entries: () => lists.arrangementKinds().map((k) => ({ id: k.label, label: k.label, ...(k.values && { values: k.values }), ...(k.describe && { describe: k.describe }) })) },
 		"icon-tag": { describe: "The icons a kind can show, as the tag icon, by label", entries: () => [{ id: "icon", label: "Icon", values: iconValues }] },
 	},
 });

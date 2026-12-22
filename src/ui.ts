@@ -11,7 +11,7 @@ import { NO_BALANCES, type BalancesView, type LinkedAccount } from "./balances";
 import type { Task } from "./services";
 import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, pluralName, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
 import { currencyChoices, daysBetween, decimalsOf, moneyWords, nearDateWords, nearStyle, numberWords, preferences, suggestedUnits } from "./format";
-import { formId, IDENTIFIER, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, switchValue, TERM_FACT_CHOICES, TERM_REF_FIELDS, termRefFieldId, termRefs, termType, type RawFields, type TermField, type TermRef } from "./terms";
+import { formId, IDENTIFIER, parseFields, rolesNeeded, shown as fieldShown, switchValue, TERM_FACT_CHOICES, TERM_REF_FIELDS, termRefFieldId, termRefs, termType, type RawFields, type TermField, type TermRef } from "./terms";
 import { parseRecurrence } from "@toolbelt/sdk";
 import { inGrace, renewalDates, type OccurrenceState } from "./facets";
 import { DEPOSIT, depositOccurrences, isPayment, OCCURRENCE_TERMS, parseOccurrenceId, termReminder, SCHEDULE, SERVICE, shortMonth, type Occurrence } from "./occurrences";
@@ -1066,8 +1066,8 @@ function assignmentNewDialog(w: World, d: AssignmentNewDraft) {
 	const a = w.arrangement(d.arrangement);
 	const roles = a ? w.roles(a).slice(0, MAX_ROLES) : [];
 	const role = roles[d.role - 1];
-	const facts: Facts = { roles: String(roles.length), ...(role?.shares && { shares: true }) };
-	const into = `into${roles.length}`;
+	// Its kind's roles are the Role field's choices (the declaration takes them from the kind the fact names).
+	const facts: Facts = { ...(a && { kind: w.arrangementKindOf(a).name }), ...(role?.shares && { shares: true }) };
 	// Those of a kind the role takes.
 	const fits = [...w.labels()].filter(([id]) => !role?.kinds.length || role.kinds.includes(w.thing(id)?.kind ?? -1));
 	return ui.dialog("assignment-new", {
@@ -1078,9 +1078,8 @@ function assignmentNewDialog(w: World, d: AssignmentNewDraft) {
 			...(a ? [{ type: "text", text: w.title(a), tone: "muted" } satisfies Node] : []),
 			ui.form("assignment-new-draft", {
 				facts,
-				values: { [into]: String(d.role), who: d.who, from: d.from, to: d.to, ...(role?.shares && { share: typeof d.share === "number" ? d.share : null }) },
+				values: { into: String(d.role), who: d.who, from: d.from, to: d.to, ...(role?.shares && { share: typeof d.share === "number" ? d.share : null }) },
 				fields: {
-					[into]: { options: roles.map((r, i) => ({ value: String(i + 1), label: r.name })) },
 					who: { placeholder: "Choose…", autofocus: true, options: fits.map(([id, label]) => ({ value: String(id), label })) },
 					from: { placeholder: "From its start" },
 					to: { placeholder: "Still" },
@@ -1145,7 +1144,8 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 	const facts = {
 		mode,
 		termType: type.id,
-		roles: String(count),
+		// The arrangement's kind: its roles are the role fields' choices.
+		...(a && { kind: w.arrangementKindOf(a).name }),
 		...choices,
 		...counts,
 		...Object.fromEntries(deps.flatMap((f) => (f.type === "switch" ? (d.raw[f.id] === true ? [[formId(f), true]] : []) : f.type === "term" ? (names(f) ? [[formId(f), true]] : []) : typeof d.raw[f.id] === "string" && d.raw[f.id] ? [[formId(f), d.raw[f.id]]] : []))),
@@ -1153,7 +1153,7 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 	// The currency isn't a field of its own: each money field carries it, with its picker beside the amount.
 	// A field that names another term shows only while the arrangement has one to name.
 	const shown = type.fields.filter((f) => f.type !== "currency" && fieldShown(type, f, d.raw) && (f.type !== "term" || named(f).length > 0));
-	const key = (f: TermField) => (f.type === "role" ? roleFieldId(formId(f), count) : f.type === "term" ? termRefFieldId(f, named(f).length) : formId(f));
+	const key = (f: TermField) => (f.type === "term" ? termRefFieldId(f, named(f).length) : formId(f));
 	const code = typeof d.raw.currency === "string" && d.raw.currency ? d.raw.currency : preferences().currency;
 	/** A field's value as its form field takes it: money as `{ minor, currency }` and numbers as numbers (null when empty or not one), the rest as kept. */
 	const valueOf = (f: TermField) => {
@@ -1169,7 +1169,7 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 	/** How a field is drawn, beyond what its declaration says. */
 	const drawn = (f: TermField): Partial<Field> & Record<string, unknown> => {
 		// A role slot is every type's, declared under a template: its label here is this type's ("Pays", "Lender").
-		if (f.type === "role") return { label: f.label, options: [...(f.none ? [{ value: "0", label: f.none }] : []), ...roles.slice(0, count).map((r, i) => ({ value: String(i + 1), label: r.name }))] };
+		if (f.type === "role") return { label: f.label };
 		// The one term it can name is in its label ("Repays Loan"); several are its choices, by name.
 		if (f.type === "term") return named(f).length === 1 ? { label: `${f.label} ${named(f)[0].name}` } : { options: [{ value: "0", label: f.none! }, ...named(f).map((t, i, all) => ({ value: String(i + 1), label: refLabel(t, all) }))] };
 		if (f.type === "recurrence") {

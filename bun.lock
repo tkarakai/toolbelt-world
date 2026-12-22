@@ -5,7 +5,7 @@
     "": {
       "name": "toolbelt-world",
       "dependencies": {
-        "@toolbelt/sdk": "https://github.com/tkarakai/toolbelt/releases/download/sdk-v0.41.0/toolbelt-sdk-0.41.0.tgz",
+        "@toolbelt/sdk": "https://github.com/tkarakai/toolbelt/releases/download/sdk-v0.42.0/toolbelt-sdk-0.42.0.tgz",
       },
       "devDependencies": {
         "@types/bun": "1.4.5",
@@ -14,7 +14,7 @@
     },
   },
   "packages": {
-    "@toolbelt/sdk": ["@toolbelt/sdk@https://github.com/tkarakai/toolbelt/releases/download/sdk-v0.41.0/toolbelt-sdk-0.41.0.tgz", { "bin": { "toolbelt-release": "./release/cli.js" } }, "sha512-e0H59bbkNmKuERJ3oMFz/DlRTyqnooJKUh3lNzcChgf4Anw07cz+NXew1CA1qO0qHgAfO2YzSkcWW8noB3eUOA=="],
+    "@toolbelt/sdk": ["@toolbelt/sdk@https://github.com/tkarakai/toolbelt/releases/download/sdk-v0.42.0/toolbelt-sdk-0.42.0.tgz", { "bin": { "toolbelt-release": "./release/cli.js" } }, "sha512-gC3Yk2wLhUjUxRhwm6+58H+jVaLe0B9ZTiQC2BIlMvWjf3bVGW6Xc4A2zLlLRpp9Hh7CQsSd0fyZ78H7nSsK9A=="],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
