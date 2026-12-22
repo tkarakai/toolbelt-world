@@ -865,6 +865,9 @@ test("within its days of grace a payment is due, not overdue: its pill, the card
 	await host!.open(A);
 	await settled();
 	expect(parking().map((i: any) => i.suffix?.text).slice(0, 2)).toEqual(["Overdue", "Overdue"]);
+	// Overdue since the day after its grace, not since it was due.
+	const [nov, late] = (await subjects("list", { types: ["occurrence"] })).filter((s) => s.term === String(elm.parking));
+	expect([nov.facets.summary, late.facets.summary]).toEqual(["Overdue since Nov 26, 2026", "Overdue since Dec 26, 2026"]);
 });
 
 test("a payment made automatically is checked, not paid: its reminder's task says so", async () => {

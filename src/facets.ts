@@ -9,6 +9,7 @@ import { daysBetween } from "./format";
 import { moneyWords } from "./money";
 import { dateWords, type Arrangement, type Document, type Event, type Thing, type World } from "./model";
 import { isPayment, type Occurrence } from "./occurrences";
+import { shiftDate } from "./terms";
 import { NO_PAID, type PaidView } from "./obligations";
 
 const cut = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
@@ -57,7 +58,8 @@ export function eventFacets(h: Event): RecordFacets {
 /**
  * When an open occurrence is due, in words: "Due today", "Due in 5 days", "Due Mar 1, 2027",
  * "Overdue since Dec 1, 2026"; past its due date but within its days of grace (`lateAfter`: the
- * last day it's on time), "Due, late after Dec 16, 2026".
+ * last day it's on time), "Due, late after Dec 16, 2026", and once they've run out "Overdue since
+ * Dec 17, 2026".
  */
 export function dueWords(date: string, today: string, lateAfter?: string): string {
 	const n = daysBetween(today, date);
@@ -66,7 +68,8 @@ export function dueWords(date: string, today: string, lateAfter?: string): strin
 	if (n > 1 && n <= 30) return `Due in ${n} days`;
 	if (n > 30) return `Due ${dateWords(date)}`;
 	if (lateAfter && today <= lateAfter) return `Due, late after ${dateWords(lateAfter)}`;
-	return `Overdue since ${dateWords(date)}`;
+	// With days of grace it's overdue from the day after the last of them.
+	return `Overdue since ${dateWords(lateAfter ? shiftDate(lateAfter, 1, "days") : date)}`;
 }
 /** Whether an occurrence past its due date is still on time: its term gives days of grace, and they haven't run out. */
 export const inGrace = (o: Pick<Occurrence, "date" | "lateAfter">, today: string) => o.date < today && !!o.lateAfter && today <= o.lateAfter;
