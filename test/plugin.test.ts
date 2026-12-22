@@ -286,7 +286,7 @@ test("arrangements are grouped by kind, ended ones last, each reading by its par
 		["renews", "Renews"],
 		["ends", "Ends"],
 		["replaces", "Replaces"],
-		["parent", "Part of"],
+		["partOf", "Part of"],
 		["notes", "Notes"],
 	]);
 	const harbor = row(T, "Harbor Mutual").id;
@@ -340,7 +340,7 @@ test("New arrangement starts empty, its name first; its kind brings its roles; S
 		["ends", ""],
 		["remind", null],
 		["replaces", ""],
-		["parent", ""],
+		["partOf", ""],
 		["notes", ""],
 	]);
 	expect((await event(A, "save-arrangement", { dialog: "arrangement-new" })).error).toContain("Choose its kind.");

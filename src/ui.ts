@@ -780,8 +780,8 @@ function documentDialog(d: DocumentDraft) {
 
 // ── Arrangements ────────────────────────────────────────────────────────
 
-/** The arrangements one can replace or be part of, as choices by how they read: every one but itself. */
-const linkChoices = (w: World, but?: number) => [...w.arrangementLabels()].filter(([id]) => id !== but).map(([id, label]) => ({ value: String(id), label }));
+/** The arrangements one can replace or be part of, as choices by how they read (`labels`, read once for a page): every one but itself. */
+const linkChoices = (labels: Map<number, string>, but?: number) => [...labels].filter(([id]) => id !== but).map(([id, label]) => ({ value: String(id), label }));
 
 /** Ended arrangements, after the kinds: no + on its header, as nothing new starts ended. */
 const ENDED = { id: "ended", label: "Ended", icon: "history", add: false as const };
@@ -904,6 +904,7 @@ function dueCard(w: World, terms: Term[], c: CoordinationView, ctx?: Context): N
 function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView, c: CoordinationView = NO_COORDINATION, balances: BalancesView = NO_BALANCES): Row {
 	const labels = subjects.thing;
 	const arrangementLabels = subjects.arrangement;
+	const others = linkChoices(arrangementLabels, a.id);
 	const kind = w.arrangementKindOf(a);
 	const roles = kind.roles;
 	const facts = arrangementFacts(a, roles, tasks.available);
@@ -939,12 +940,12 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 			ui.form("arrangement", {
 				appearance: "inline",
 				facts,
-				values: { name: a.name, kind: kind.name, ...slots.values, starts: a.starts, renews: a.renews, ends: a.ends, replaces: a.replaces === null ? "" : String(a.replaces), parent: a.parent === null ? "" : String(a.parent), notes: a.notes },
+				values: { name: a.name, kind: kind.name, ...slots.values, starts: a.starts, renews: a.renews, ends: a.ends, replaces: a.replaces === null ? "" : String(a.replaces), partOf: a.parent === null ? "" : String(a.parent), notes: a.notes },
 				fields: {
 					...slots.fields,
 					name: { heading: true, placeholder: w.title({ ...a, name: "" }, labels) },
-					replaces: { placeholder: "None", options: linkChoices(w, a.id) },
-					parent: { placeholder: "None", options: linkChoices(w, a.id) },
+					replaces: { placeholder: "None", options: others },
+					partOf: { placeholder: "None", options: others },
 					notes: { markdown: true, placeholder: "Policy number, terms, who to call" },
 				},
 			}),
@@ -996,7 +997,8 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 	});
 }
 
-function arrangementDialog(w: World, d: ArrangementDraft) {
+function arrangementDialog(w: World, d: ArrangementDraft, arrangementLabels: Map<number, string>) {
+	const links = linkChoices(arrangementLabels);
 	const kind = d.kind ? w.arrangementKind(d.kind) : undefined;
 	// A kind typed as a new name has a new kind's roles until it's saved; no kind, no roles.
 	const roles = kind?.roles ?? (d.newKind ? World.NEW_ROLES : []);
@@ -1008,8 +1010,8 @@ function arrangementDialog(w: World, d: ArrangementDraft) {
 			...errorText(d.error),
 			ui.form("arrangement-draft", {
 				facts: roleFacts(roles),
-				values: { name: d.name, kind: kind?.name ?? d.newKind, ...slots.values, starts: d.starts, renews: d.renews, ends: d.ends, remind: daysOf(d.remind), replaces: d.replaces, parent: d.parent, notes: d.notes },
-				fields: { name: { placeholder: "Optional: Car insurance, policy HM-2231…", autofocus: true }, kind: { placeholder: "Choose a kind…" }, ...slots.fields, remind: remindField("it ends"), replaces: { placeholder: "None", options: linkChoices(w) }, parent: { placeholder: "None", options: linkChoices(w) }, notes: { markdown: true, rows: 3 } },
+				values: { name: d.name, kind: kind?.name ?? d.newKind, ...slots.values, starts: d.starts, renews: d.renews, ends: d.ends, remind: daysOf(d.remind), replaces: d.replaces, partOf: d.parent, notes: d.notes },
+				fields: { name: { placeholder: "Optional: Car insurance, policy HM-2231…", autofocus: true }, kind: { placeholder: "Choose a kind…" }, ...slots.fields, remind: remindField("it ends"), replaces: { placeholder: "None", options: links }, partOf: { placeholder: "None", options: links }, notes: { markdown: true, rows: 3 } },
 			}),
 		],
 	});
@@ -1310,7 +1312,7 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 					: { title: "No arrangements yet", description: "Who insures, owns, employs or cares for what: your car insurance, your doctor, your lease.", icon: "link" },
 			},
 		],
-		...(draft?.dialog === "arrangement-new" && { dialog: arrangementDialog(w, draft) }),
+		...(draft?.dialog === "arrangement-new" && { dialog: arrangementDialog(w, draft, subjects.arrangement) }),
 		...(draft?.dialog === "kind-change" && { dialog: kindChangeDialog(w, draft) }),
 		...(draft?.dialog === "assignment-edit" && { dialog: assignmentDialog(w, draft) }),
 		...(draft?.dialog === "assignment-new" && { dialog: assignmentNewDialog(w, draft) }),

@@ -110,3 +110,15 @@ test("each kind of arrangement names its roles in order, with what they take: a 
 	expect(host.vocabularies["arrangement-kind-names"].find((e) => e.label === "Lease")!.describe).toBe("Roles: Landlord, Renter, Leased (what it's about)");
 	expect(host.rejected).toEqual([]);
 });
+
+test("a role goes by its name: no default role is named as another field of an arrangement is, by id or label", () => {
+	// An agent passes a field by its id or its label, and a role's field is labelled with the role's name:
+	// a role named as another field's id (Parent, when Part of was `parent`) would set that field instead.
+	const slot = /^(role|share)\d$/;
+	for (const form of ["arrangement", "arrangement-draft"]) {
+		const fields = Object.entries((d.forms as Record<string, { fields: Record<string, { label?: string }> }>)[form].fields).filter(([id]) => !slot.test(id));
+		const taken = new Set(fields.flatMap(([id, f]) => [id, f.label ?? id]).map((s) => s.toLowerCase()));
+		const clashes = DEFAULT_ARRANGEMENT_KINDS.flatMap((k) => k.roles.filter((r) => taken.has(r.name.toLowerCase())).map((r) => `${k.name}: ${r.name}`));
+		expect([form, clashes]).toEqual([form, []]);
+	}
+});

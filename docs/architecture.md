@@ -1183,10 +1183,19 @@ vocabulary gives each kind of arrangement with its roles in order and what each 
 (`rolesWords`: "Roles: Insurer (takes Organization), Insured (what it's about), Policyholder
 (takes Person or Organization)"), which is what an agent needs to choose a kind and fill its
 roles; a role field is labelled by its role, and an agent may pass it by that name (`{"Insurer":
-…}`) or as `role1`…. The Missing filters (Screens, above) answer "what haven't we covered": things
+…}`) or as `role1`…. ToolBelt takes a field by its id as well as its label, so no other field of
+an arrangement's forms has a default role's name as its id or label (Part of is `partOf`, not
+`parent`: Parent is a role), and `test/map.test.ts` fails one that does. The Missing filters (Screens, above) answer "what haven't we covered": things
 in no arrangement, arrangements without terms, dates or someone in a role. A row a step makes
 can't be named by a later step of the same batch, so a setup goes in passes: people and things,
 then arrangements, then terms.
+
+ToolBelt prepares each step of a batch on a copy of the screen and reads the copy shortly after
+the plugin answers, so a slow redraw can leave a later step without the last value it was given
+(ToolBelt 0.52.0; the step is then refused and the steps before it stay done). World keeps that
+redraw short: a screen's render waits for OnTrack and Money first and reads its draft after the
+last wait, a field typed in a dialog redraws only that dialog's screen, and the labels Replaces
+and Part of offer are read once a page.
 
 **One change for one thing said.** Add to role takes a role, who and the days together; Remind
 me before sets a reminder as the term, arrangement or document is added (Reminders, above).

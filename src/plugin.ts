@@ -435,7 +435,8 @@ export function world(options: Options = {}): PluginDefinition {
 					const at = ROLE_SLOTS.includes(field) ? ROLE_SLOTS.indexOf(field) : SHARE_SLOTS.indexOf(field);
 					roles[at] = ROLE_SLOTS.includes(field) ? involvedOf(value).map((thing) => ({ thing, share: null })) : partiesOf(value);
 					set({ roles: Array.from(roles, (r) => r ?? []) });
-			} else if ((ARRANGEMENT_TEXT as readonly string[]).includes(field) || field === "replaces" || field === "parent") set({ [field]: text });
+			} else if ((ARRANGEMENT_TEXT as readonly string[]).includes(field) || field === "replaces") set({ [field]: text });
+			else if (field === "partOf") set({ parent: text });
 			else if (field === "remind") set({ remind: typedDays(value) });
 			else return false;
 		} else if (d.dialog === "assignment-new") {
@@ -534,7 +535,8 @@ export function world(options: Options = {}): PluginDefinition {
 			if (field === "to") set({ to: text });
 			else return false;
 		} else return false;
-		ctx.invalidate();
+		// A draft is one screen's: only that screen is drawn again, so the answer isn't kept waiting behind the others.
+		ctx.invalidate(k.slice(0, k.indexOf("\n")));
 	}
 
 	/** Runs a dialog's change on its draft: closes it when it works, shows why in it when refused. */
@@ -883,16 +885,31 @@ export function world(options: Options = {}): PluginDefinition {
 			model?.store.close();
 			model = undefined;
 		},
+		// What other plugins say is asked first; the draft and World's own data are read after the last
+		// wait, as the page is drawn. A render sent after an event was handled then always shows it: one
+		// already waiting when a dialog's field changes isn't sent without that field (ToolBelt takes a
+		// render that follows an agent's event for the screen as it is after it).
 		render: {
-			[surface(THINGS)]: async (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), await tasksView(ctx), await moneyView(ctx, "subject", w().things().map((t) => t.id)), await coordination(ctx, false)),
+			[surface(THINGS)]: async (ctx, view) => {
+				const tasks = await tasksView(ctx);
+				const money = await moneyView(ctx, "subject", w().things().map((t) => t.id));
+				const c = await coordination(ctx, false);
+				return thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), tasks, money, c);
+			},
 			[surface(ARRANGEMENTS)]: async (ctx, view) => {
 				const k = key(surface(ARRANGEMENTS), view.instance);
 				const ids = w().arrangements().map((a) => a.id);
+				const tasks = await tasksView(ctx);
 				// Money's two answers come together: neither waits for the other.
 				const [spent, held] = await Promise.all([moneyView(ctx, "context", ids), balances.current(ctx, ids.map(String))]);
-				return arrangementsPage(w(), view, ctx, drafts.get(k), await tasksView(ctx), spent, { ...(await coordination(ctx, true)), ...(view.instance === PERSON && { revealed: revealed.get(k) ?? new Set<number>() }) }, held);
+				const c = await coordination(ctx, true);
+				return arrangementsPage(w(), view, ctx, drafts.get(k), tasks, spent, { ...c, ...(view.instance === PERSON && { revealed: revealed.get(k) ?? new Set<number>() }) }, held);
 			},
-			[surface(EVENTS)]: async (ctx, view) => eventsPage(w(), view, ctx, drafts.get(key(surface(EVENTS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().events().map((h) => h.id))),
+			[surface(EVENTS)]: async (ctx, view) => {
+				const tasks = await tasksView(ctx);
+				const money = await moneyView(ctx, "context", w().events().map((h) => h.id));
+				return eventsPage(w(), view, ctx, drafts.get(key(surface(EVENTS), view.instance)), tasks, money);
+			},
 			[surface(SETTINGS)]: (ctx, view) => settingsPage(w(), ctx, drafts.get(key(surface(SETTINGS), view.instance))),
 		},
 		onClose(s, _ctx, { instance }) {
@@ -1482,7 +1499,7 @@ export function world(options: Options = {}): PluginDefinition {
 							}
 							return changeKind(a.id, (kind ?? arrangementKindFrom(value, true)!).id, false, ctx);
 						}
-						if (field === "replaces" || field === "parent") return done(guard(() => w().changeArrangement(a.id, { [field]: idOrNull(value) })));
+						if (field === "replaces" || field === "partOf") return done(guard(() => w().changeArrangement(a.id, { [field === "partOf" ? "parent" : field]: idOrNull(value) })));
 						const slot = ROLE_SLOTS.indexOf(field);
 						const shared = SHARE_SLOTS.indexOf(field);
 						if (slot >= 0 || shared >= 0) {

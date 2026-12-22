@@ -487,7 +487,8 @@ export const ui = declarePlugin({
 				renews: { label: "Renews", type: "datetime", time: false, describe: "When it next renews or comes up for renewal." },
 				ends: { label: "Ends", type: "datetime", time: false, describe: "When it ends or ended; after that it shows under Ended." },
 				replaces: { label: "Replaces", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one replaces (last year's policy, the lease before)") },
-				parent: { label: "Part of", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one is part of (a rider of a policy, a plan of a contract)") },
+				// Not `parent`: a field goes by its id as well as its label, and Parent is a role's name (Parent and child).
+				partOf: { label: "Part of", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one is part of (a rider of a policy, a plan of a contract)") },
 				notes: { label: "Notes", type: "textarea" },
 			},
 		},
@@ -502,7 +503,7 @@ export const ui = declarePlugin({
 				ends: { label: "Ends", type: "datetime", time: false },
 				remind: REMIND("it ends (it needs Ends)"),
 				replaces: { label: "Replaces", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one replaces") },
-				parent: { label: "Part of", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one is part of") },
+				partOf: { label: "Part of", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one is part of") },
 				notes: { label: "Notes", type: "textarea" },
 			},
 		},
