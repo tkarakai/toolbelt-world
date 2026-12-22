@@ -1113,7 +1113,8 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 	const values = Object.fromEntries(shown.map((f) => [key(f), valueOf(f)]));
 	/** How a field is drawn, beyond what its declaration says. */
 	const drawn = (f: TermField): Partial<Field> & Record<string, unknown> => {
-		if (f.type === "role") return { options: [...(f.none ? [{ value: "0", label: f.none }] : []), ...roles.slice(0, count).map((r, i) => ({ value: String(i + 1), label: r.name }))] };
+		// A role slot is every type's, declared under a template: its label here is this type's ("Pays", "Lender").
+		if (f.type === "role") return { label: f.label, options: [...(f.none ? [{ value: "0", label: f.none }] : []), ...roles.slice(0, count).map((r, i) => ({ value: String(i + 1), label: r.name }))] };
 		// The one term it can name is in its label ("Repays Loan"); several are its choices, by name.
 		if (f.type === "term") return named(f).length === 1 ? { label: `${f.label} ${named(f)[0].name}` } : { options: [{ value: "0", label: f.none! }, ...named(f).map((t, i, all) => ({ value: String(i + 1), label: refLabel(t, all) }))] };
 		if (f.type === "recurrence") {

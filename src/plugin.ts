@@ -4,7 +4,7 @@
 // returns, so there's never pending work.
 import { dataDir, DECLARED_LIMITS, HUES, InvalidInput, LIMITS, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord } from "@toolbelt/sdk";
 import { join } from "node:path";
-import { ARRANGEMENTS, bindIcons, bindLists, EVENTS, ROLE_SLOTS, SETTINGS, SHARE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
+import { ARRANGEMENTS, bindIcons, bindLists, EVENTS, ROLE_SLOTS, rolesWords, SETTINGS, SHARE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { ARRANGEMENT, ARRANGEMENT_KIND, EVENT, ICONS, isHue, isParticipation, KIND, listWords, MAX_ROLES, MEASUREMENT, parseShare, shareWords, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType, type Term } from "./model";
 import { preferences, readAmount, readNumber, setPreferences } from "./format";
@@ -780,7 +780,7 @@ export function world(options: Options = {}): PluginDefinition {
 			bindLists({
 				things: () => [...world.labels()].map(([id, label]) => ({ id: String(id), label })),
 				kinds: () => world.kinds().map((k) => ({ id: String(k.id), label: k.name })),
-				arrangementKinds: () => world.arrangementKinds().map((k) => ({ id: String(k.id), label: k.name })),
+				arrangementKinds: () => world.arrangementKinds().map((k) => ({ id: String(k.id), label: k.name, describe: rolesWords(k, (id) => world.kind(id)?.name) })),
 				arrangements: () => [...world.arrangementLabels()].map(([id, label]) => ({ id: String(id), label })),
 				// The newest events, as many as a vocabulary entry's values hold.
 				events: () => [...world.eventLabels(world.events().slice(0, DECLARED_LIMITS.values))].map(([id, label]) => ({ id: String(id), label })),

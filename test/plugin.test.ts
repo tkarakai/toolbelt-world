@@ -1173,8 +1173,8 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 		type: ["Type", "commitment-schedule"],
 		name: ["Name", ""],
 		notes: ["Notes", ""],
-		debtor3: ["Pays", "2"],
-		creditor3: ["Receives", "1"],
+		roleA3: ["Pays", "2"],
+		roleB3: ["Receives", "1"],
 		variable: ["Fixed or variable", "fixed"],
 		amount: ["Amount", null],
 		recurrence: ["Repeats", { freq: "monthly", interval: 1 }],
@@ -1183,7 +1183,7 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 		graceDays: ["Late after", null],
 		lateFee: ["Late fee", ""],
 	});
-	const pays = dialog.children.find((n: any) => n.type === "form" && n.fields.some((f: any) => f.id === "debtor3")).fields[0];
+	const pays = dialog.children.find((n: any) => n.type === "form" && n.fields.some((f: any) => f.id === "roleA3")).fields[0];
 	expect(pays.options).toEqual([
 		{ value: "1", label: "Landlord" },
 		{ value: "2", label: "Tenant" },
@@ -1212,7 +1212,7 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 	expect([amountKind.type, amountKind.appearance, amountKind.options.map((o: any) => o.label)]).toEqual(["select", "segmented", ["Fixed", "Variable"]]);
 	await event(A, "field", { form: "term-fields", field: "variable", value: "variable" });
 	expect(tree(A).dialog.facts.variable).toBe(true);
-	expect(Object.keys(dialogFields())).toEqual(["type", "name", "debtor3", "creditor3", "variable", "estimate", "recurrence", "due", "autopay", "graceDays", "lateFee", "notes"]);
+	expect(Object.keys(dialogFields())).toEqual(["type", "name", "roleA3", "roleB3", "variable", "estimate", "recurrence", "due", "autopay", "graceDays", "lateFee", "notes"]);
 	await event(A, "field", { form: "term-fields", field: "recurrence", value: null });
 	await event(A, "field", { form: "term-head", field: "name", value: "Repairs" });
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
@@ -1269,7 +1269,7 @@ test("a term's Edit corrects the period in effect on a day; Change from a date a
 	// Change from a date: the fields in effect that day, until one is changed.
 	await event(A, "change-term", { rowId: lease.id, item: item.id });
 	expect(tree(A).dialog).toMatchObject({ id: "term-change", title: "Change Rent from a date", facts: { mode: "change" } });
-	expect(Object.keys(dialogFields())).toEqual(["from", "debtor3", "creditor3", "variable", "amount", "recurrence", "due", "autopay", "graceDays", "lateFee"]);
+	expect(Object.keys(dialogFields())).toEqual(["from", "roleA3", "roleB3", "variable", "amount", "recurrence", "due", "autopay", "graceDays", "lateFee"]);
 	expect((await event(A, "save-term-change", { dialog: "term-change" })).error).toContain("Say from when it changes.");
 	await event(A, "field", { form: "term-head", field: "from", value: "2028-03-01" });
 	expect(dialogFields().amount).toEqual(["Amount", { minor: 215_000, currency: "EUR" }]);
@@ -1311,8 +1311,8 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 		type: ["Type", "deposit"],
 		name: ["Name", ""],
 		notes: ["Notes", ""],
-		depositHolder3: ["Held by", "1"],
-		depositPayer3: ["Paid by", "2"],
+		roleA3: ["Held by", "1"],
+		roleB3: ["Paid by", "2"],
 		depositAmount: ["Amount", null],
 		refundable: ["Refundable", true],
 		depositDue: ["Due", "2027-01-01"],
@@ -1365,8 +1365,8 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	expect([dialogField("loanMonths"), dialogField("maturity")?.label]).toEqual([undefined, "Matures"]);
 	await event(A, "field", { form: "term-fields", field: "principal", value: { minor: 25_000_000, currency: "USD" } });
 	await event(A, "field", { form: "term-fields", field: "maturity", value: "2037-01-01" });
-	await event(A, "field", { form: "term-fields", field: "loanLender3", value: "1" });
-	await event(A, "field", { form: "term-fields", field: "loanBorrower3", value: "2" });
+	await event(A, "field", { form: "term-fields", field: "roleA3", value: "1" });
+	await event(A, "field", { form: "term-fields", field: "roleB3", value: "2" });
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
 	// A billing rate: hourly, invoiced monthly, net 30 to start with.
 	expect((await addTerm("billing-rate", { billingAmount: { minor: 9_500, currency: "USD" } })).error).toBeUndefined();
@@ -1434,15 +1434,15 @@ test("an interest rate follows what it's on: Savings offers APY and balances, Bo
 	expect(dialogField("rateOn")).toMatchObject({ label: "Interest on", type: "select", appearance: "segmented", options: [{ value: "savings", label: "Savings" }, { value: "borrowing", label: "Borrowing" }] });
 	expect(dialogField("quoted").options.map((o: any) => o.label)).toEqual(["APR", "Nominal"]);
 	expect([dialogField("quotedSavings"), dialogField("rateBalanceFrom"), dialogField("compounding").value]).toEqual([undefined, undefined, "monthly"]);
-	expect([dialogField("rateDebtor2").value, dialogField("rateDebtor2").description, dialogField("rateCreditor2").description]).toEqual(["2", "The borrower or cardholder, who is charged it.", "The lender or the card's issuer."]);
+	expect([dialogField("roleA2").value, dialogField("roleA2").description, dialogField("roleB2").description]).toEqual(["2", "The borrower or cardholder, who is charged it.", "The lender or the card's issuer."]);
 	await event(A, "dialog-close", { dialog: "term-new" });
 	// Anywhere else (an account) it starts on savings: the bank pays, quoted as APY, compounding daily, on balances it may name.
 	await openTerm("Everyday account", "interest-rate");
 	expect(tree(A).dialog.facts.rateOn).toBe("savings");
 	expect(dialogField("quoted")).toBeUndefined();
 	expect([dialogField("quotedSavings").label, dialogField("quotedSavings").value, dialogField("quotedSavings").options.map((o: any) => o.label)]).toEqual(["Quoted as", "apy", ["APY", "Nominal"]]);
-	expect([dialogField("rateDebtor2").value, dialogField("rateCreditor2").value, dialogField("compounding").value]).toEqual(["1", "2", "daily"]);
-	expect([dialogField("rateDebtor2").description, dialogField("rateCreditor2").description]).toEqual(["The bank, which pays the interest.", "The account holder, who earns it."]);
+	expect([dialogField("roleA2").value, dialogField("roleB2").value, dialogField("compounding").value]).toEqual(["1", "2", "daily"]);
+	expect([dialogField("roleA2").description, dialogField("roleB2").description]).toEqual(["The bank, which pays the interest.", "The account holder, who earns it."]);
 	expect(dialogField("compounding").options.map((o: any) => o.label)).toEqual(["Daily", "Monthly", "Quarterly", "Annually", "Simple"]);
 	expect([dialogField("rateBalanceFrom").label, dialogField("rateBalanceTo").label, dialogField("rateBalanceFrom").placeholder]).toEqual(["On balances from", "Up to", "Optional"]);
 	await setField("rate", 4);
@@ -1454,7 +1454,7 @@ test("an interest rate follows what it's on: Savings offers APY and balances, Bo
 	await setField("rateBalanceTo", { minor: 5_000_000, currency: "USD" });
 	// Switching back and forth starts each kind from its own: nothing of the other's is kept.
 	await setField("rateOn", "borrowing");
-	expect([dialogField("quoted").value, dialogField("compounding").value, dialogField("rateDebtor2").value]).toEqual(["apr", "monthly", "2"]);
+	expect([dialogField("quoted").value, dialogField("compounding").value, dialogField("roleA2").value]).toEqual(["apr", "monthly", "2"]);
 	await setField("rateOn", "savings");
 	expect([dialogField("quotedSavings").value, dialogField("rateBalanceFrom").value, dialogField("rateBalanceTo").value]).toEqual(["apy", null, null]);
 	await setField("rateBalanceFrom", { minor: 1_000_000, currency: "USD" });
@@ -1467,7 +1467,7 @@ test("an interest rate follows what it's on: Savings offers APY and balances, Bo
 	// Edit only shows and hides: on borrowing the balances go, Quoted as takes that kind's first, the rest stays.
 	await event(A, "edit-term", { rowId: row(A, "Everyday account").id, item: termsOf("Everyday account")[0].id });
 	await setField("rateOn", "borrowing");
-	expect([dialogField("quoted").value, dialogField("compounding").value, dialogField("rateDebtor2").value, dialogField("rateBalanceFrom")]).toEqual(["apr", "none", "1", undefined]);
+	expect([dialogField("quoted").value, dialogField("compounding").value, dialogField("roleA2").value, dialogField("rateBalanceFrom")]).toEqual(["apr", "none", "1", undefined]);
 	await setField("rateOn", "savings");
 	expect([dialogField("quotedSavings").value, dialogField("rateBalanceFrom").value]).toEqual(["apy", { minor: 1_000_000, currency: "USD" }]);
 	await event(A, "dialog-close", { dialog: "term-edit" });
@@ -1494,13 +1494,13 @@ test("a schedule repays the arrangement's loan: a switch for one, a choice among
 	expect(tree(A).dialog.facts).toMatchObject({ loans: "1" });
 	expect(dialogField("repaysOne")).toMatchObject({ type: "switch", label: "Repays Loan", value: false });
 	expect(dialogField("escrow")).toBeUndefined();
-	expect([dialogField("debtor4").value, dialogField("creditor4").value]).toEqual(["2", "1"]);
+	expect([dialogField("roleA4").value, dialogField("roleB4").value]).toEqual(["2", "1"]);
 	await setField("repaysOne", true);
 	expect(tree(A).dialog.facts.repays).toBe(true);
 	// A loan's payments go to its servicer when the arrangement has one; without Repays, to the lender again.
-	expect(dialogField("creditor4").value).toBe("3");
+	expect(dialogField("roleB4").value).toBe("3");
 	await setField("repaysOne", false);
-	expect(dialogField("creditor4").value).toBe("1");
+	expect(dialogField("roleB4").value).toBe("1");
 	await setField("repaysOne", true);
 	expect(dialogField("escrow")).toMatchObject({ type: "money", label: "Escrow included", placeholder: "Optional", description: "The part of each payment kept for taxes and insurance." });
 	// No rate yet: nothing to work out.
@@ -1512,7 +1512,7 @@ test("a schedule repays the arrangement's loan: a switch for one, a choice among
 	});
 	await openTerm("Birch mortgage", "commitment-schedule");
 	await setField("repaysOne", true);
-	expect(dialogField("creditor4").value).toBe("3");
+	expect(dialogField("roleB4").value).toBe("3");
 	// $320,000 over 25 years at 4.6%: said under Amount, and put in it while it's empty.
 	expect([dialogField("amount").value, dialogField("amount").description]).toEqual([{ minor: 179_688, currency: "USD" }, "Principal and interest come to about $1,796.88 a month."]);
 	// Escrow goes on top, while the amount is still the one worked out.
@@ -1593,8 +1593,8 @@ test("a loan with a balloon says how much; a credit line reads with its days and
 		type: ["Type", "credit-line"],
 		name: ["Name", ""],
 		notes: ["Notes", ""],
-		creditGrantor2: ["Granted by", "1"],
-		creditHolder2: ["Held by", "2"],
+		roleA2: ["Granted by", "1"],
+		roleB2: ["Held by", "2"],
 		creditLimit: ["Limit", null],
 		cashLimit: ["Cash advance limit", null],
 		statementDay: ["Statement closes on day", null],
@@ -1775,7 +1775,7 @@ test("a new type's Edit and Change from a date work as a schedule's: by its own 
 	});
 	const item = termItems()[0];
 	await event(A, "edit-term", { rowId: row(A, "Oak lease").id, item: item.id });
-	expect(dialogFields()).toMatchObject({ depositHolder3: ["Held by", "1"], depositPayer3: ["Paid by", "2"], depositAmount: ["Amount", { minor: 400_000, currency: "EUR" }] });
+	expect(dialogFields()).toMatchObject({ roleA3: ["Held by", "1"], roleB3: ["Paid by", "2"], depositAmount: ["Amount", { minor: 400_000, currency: "EUR" }] });
 	// The amount's field carries its currency: the term's, offered first.
 	expect(dialogField("depositAmount")).toMatchObject({ type: "money", currency: "EUR", placeholder: "4,000" });
 	expect(dialogField("depositAmount").currencies[0]).toBe("EUR");
