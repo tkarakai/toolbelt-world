@@ -7,6 +7,7 @@ import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
 import { listWords, MAX_ROLES, PARTICIPATIONS, type Arrangement, type RoleTemplate, type Thing } from "./model";
 import { formId, IDENTIFIER, IDENTIFIER_NAMES, ROLE_SLOTS as TERM_ROLE_SLOTS, roleFieldId, TERM_REF_FIELDS, TERM_REF_MAX, termRefFieldId, TERM_TYPES, type TermField, type TermType } from "./terms";
 import { shareWords } from "./format";
+import { REMINDED_TERMS } from "./occurrences";
 
 /** The screens, by manifest id, and their surfaces. */
 export const THINGS = "things";
@@ -48,7 +49,7 @@ const SHARE = (n: number) =>
 	n
 		? `Its ${ORDINALS[n]} role when it carries shares, as share1.`
 		: 'Its first role when it carries shares, in place of role1: the same tags, each with its share as a percentage ("60%"), or no value when it isn\'t known. Shares in a role add up to at most 100% at a time. A share changed from one percentage to another ends the old one yesterday and holds from today.';
-const LINK = (what: string) => `${what}, by the person's words for it (Vocabulary "arrangements"), or "" for none.`;
+const LINK = (what: string) => `${what}, or "" for none.`;
 
 /** A thing's facts, which its row's actions depend on. A true-or-false fact left out is false. */
 export const thingFacts = (t: Pick<Thing, "archived">, self: boolean, tasks = false): Facts => ({ ...(t.archived && { archived: true }), ...(self && { self: true }), ...(tasks && { tasks: true }) });
@@ -74,6 +75,12 @@ const ROLE_FACTS = Object.fromEntries(
 	]),
 );
 
+/** A reminder set in the step that adds what it's about: the days before, or none. */
+const REMIND = (before: string) => ({
+	label: "Remind me before",
+	type: "number" as const,
+	describe: `Days before ${before} that World makes a task in OnTrack, 0 (on the day) to 366; empty: no reminder. Set it here rather than in a second step. Remind me… in Reminders changes it later.`,
+});
 /** What reminders are, for agents. */
 const REMINDERS = "What World can remind the person of with a task in OnTrack: a commitment schedule's due dates, a deposit's payment and return, a service interval's due points, an arrangement's last day to cancel, last day to give notice and end, a document's expiry. An item's Remind me… turns it on or off and sets the days before; World makes one task per deadline, never twice.";
 
@@ -360,6 +367,8 @@ export const ui = declarePlugin({
 		"open-linked": { effect: "view", agent: false, label: "Open", on: "details:arrangements", icon: "arrow-up-right" },
 		"confirm-kind-change": { effect: "destructive", describe: "The Change kind dialog's Change: moves the arrangement to the kind chosen; those with no role of the same name there leave it." },
 		"edit-assignment": { effect: "view", label: "Edit dates", on: "items:assignments", opens: "assignment-edit", icon: "calendar", describe: "Corrects when someone or something was in a role, and its share where the role carries shares. It opens the Edit dates dialog, whose Save changes them." },
+		"add-assignment": { effect: "view", label: "Add to role…", on: "details:arrangements", opens: "assignment-new", icon: "user-plus", describe: "Adds someone or something to a role with its dates: one who joined on a day, or was in it before. It opens the Add to role dialog, whose Add adds it. A role's own field adds from today only." },
+		"save-new-assignment": { effect: "write", describe: "The Add to role dialog's Add: adds it to the role with those dates." },
 		"save-assignment": { effect: "write", describe: "The Edit dates dialog's Save: changes the dates." },
 		"delete-assignment": { effect: "destructive", label: "Delete", on: "items:assignments", confirm: "Delete this for good, as a mistake? To say it ended, set its Until date instead.", icon: "trash-2", tone: "destructive", describe: "Deletes it as a mistake; ending it (Until) keeps it in the arrangement's past." },
 		"add-term": { effect: "view", label: "Add term", on: "details:arrangements", opens: "term-new", icon: "plus", describe: "Adds a typed term: pass Type, then that type's fields, each role by its name (Tenant). It opens the Add term dialog, whose Save adds it." },
@@ -417,6 +426,15 @@ export const ui = declarePlugin({
 		"task-new": { title: "Make a task", forms: ["task-draft"], submit: ["save-task"] },
 		reminder: { title: "{title}", forms: ["reminder-draft"], submit: ["save-reminder"], facts: { active: { describe: "The reminder is on: field days shows." } } },
 		"assignment-edit": { title: "{title}", forms: ["assignment-draft"], submit: ["save-assignment"], facts: { shares: { describe: "Its role carries shares: field share shows." } } },
+		"assignment-new": {
+			title: "Add to role",
+			forms: ["assignment-new-draft"],
+			submit: ["save-new-assignment"],
+			facts: {
+				roles: { values: ROLE_COUNTS.map((n) => ({ value: String(n), label: `${n} roles` })), describe: "How many roles the arrangement's kind has: the Role field for that many shows (into3 for three)." },
+				shares: { describe: "The role chosen carries shares: field share shows." },
+			},
+		},
 		"term-new": { title: "Add term", forms: ["term-head", "term-fields", "term-notes"], submit: ["save-term"], facts: TERM_DIALOG_FACTS },
 		"term-edit": { title: "Edit {name}", forms: ["term-head", "term-fields", "term-notes"], submit: ["save-term-edit"], facts: TERM_DIALOG_FACTS },
 		"term-change": { title: "Change {name} from a date", forms: ["term-head", "term-fields", "term-notes"], submit: ["save-term-change"], facts: TERM_DIALOG_FACTS },
@@ -468,8 +486,8 @@ export const ui = declarePlugin({
 				starts: { label: "Starts", type: "datetime", time: false },
 				renews: { label: "Renews", type: "datetime", time: false, describe: "When it next renews or comes up for renewal." },
 				ends: { label: "Ends", type: "datetime", time: false, describe: "When it ends or ended; after that it shows under Ended." },
-				replaces: { label: "Replaces", type: "combobox", options: { vocabulary: "arrangements" }, describe: LINK("The arrangement this one replaces (last year's policy, the lease before)") },
-				parent: { label: "Part of", type: "combobox", options: { vocabulary: "arrangements" }, describe: LINK("The arrangement this one is part of (a rider of a policy, a plan of a contract)") },
+				replaces: { label: "Replaces", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one replaces (last year's policy, the lease before)") },
+				parent: { label: "Part of", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one is part of (a rider of a policy, a plan of a contract)") },
 				notes: { label: "Notes", type: "textarea" },
 			},
 		},
@@ -482,8 +500,9 @@ export const ui = declarePlugin({
 				starts: { label: "Starts", type: "datetime", time: false },
 				renews: { label: "Renews", type: "datetime", time: false },
 				ends: { label: "Ends", type: "datetime", time: false },
-				replaces: { label: "Replaces", type: "combobox", options: { vocabulary: "arrangements" }, describe: LINK("The arrangement this one replaces") },
-				parent: { label: "Part of", type: "combobox", options: { vocabulary: "arrangements" }, describe: LINK("The arrangement this one is part of") },
+				remind: REMIND("it ends (it needs Ends)"),
+				replaces: { label: "Replaces", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one replaces") },
+				parent: { label: "Part of", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one is part of") },
 				notes: { label: "Notes", type: "textarea" },
 			},
 		},
@@ -493,6 +512,27 @@ export const ui = declarePlugin({
 				from: { label: "From", type: "datetime", time: false, describe: "Its first day in the role; empty: from the arrangement's start." },
 						to: { label: "Until", type: "datetime", time: false, describe: "Its last day in the role; empty: still." },
 						share: { label: "Share", type: "number", when: { shares: true }, describe: "Its share of the role as a percentage, from 0 to 100 with at most two decimals (60 or 33.33), or empty when it isn't known. Shares in a role add up to at most 100% at a time." },
+					},
+				},
+				"assignment-new-draft": {
+					effect: "view",
+					fields: {
+						...Object.fromEntries(
+							ROLE_COUNTS.map((n) => [
+								`into${n}`,
+								{
+									label: "Role",
+									type: "select" as const,
+									options: ROLE_COUNTS.slice(0, n).map((i) => ({ value: String(i), label: `{role${i}}` })),
+									when: { roles: String(n) },
+									describe: n === 1 ? `The role it comes into: pass it as Role. ${ROLE_BY} Its first role unless set.` : "As into1.",
+								},
+							]),
+						),
+						who: { label: "Who or what", type: "combobox" as const, options: { rows: THINGS }, required: true, describe: "The person, thing or place, of a kind the role takes; Me is the person. It must be in World already (New adds it)." },
+						from: { label: "From", type: "datetime" as const, time: false, describe: "Its first day in the role: today unless set; empty: from the arrangement's start." },
+						to: { label: "Until", type: "datetime" as const, time: false, describe: "Its last day in the role, for one who left; empty: still." },
+						share: { label: "Share", type: "number" as const, when: { shares: true }, describe: "Its share of the role as a percentage, as Edit dates takes it." },
 					},
 				},
 				// A term's dialogs: its name and notes (and type, when new), then its type's fields.
@@ -508,7 +548,13 @@ export const ui = declarePlugin({
 				},
 				"term-fields": { effect: "view", fields: TERM_FIELDS as Record<string, never> },
 				// Notes last, below what the term says: the dialog reads top down as the term does.
-				"term-notes": { effect: "view", fields: { notes: { label: "Notes", type: "textarea", when: { mode: ["new", "edit"] } } } },
+				"term-notes": {
+					effect: "view",
+					fields: {
+						remind: { ...REMIND("each due date (a renewal: its last day to cancel; a notice period: the last day to give notice)"), when: { mode: "new", termType: [...REMINDED_TERMS] } },
+						notes: { label: "Notes", type: "textarea", when: { mode: ["new", "edit"] } },
+					},
+				},
 		event: {
 			effect: "write",
 			fields: {
@@ -543,6 +589,7 @@ export const ui = declarePlugin({
 				path: { label: "File", type: "text", describe: "The file's full path on the person's Mac (/Users/…/policy.pdf or ~/Documents/policy.pdf). World links to it where it is and never copies it." },
 				title: { label: "Title", type: "text", describe: "What to call it (Car insurance policy); the file's name unless set." },
 				expires: { label: "Expires", type: "datetime", time: false, describe: "When what it proves runs out (a passport, a policy, a warranty), if it does." },
+				remind: REMIND("it expires (it needs Expires)"),
 				notes: { label: "Notes", type: "textarea" },
 			},
 		},
@@ -581,7 +628,6 @@ export const ui = declarePlugin({
 		"kind-flags": { describe: "The kinds a role takes", entries: () => lists.kinds().map((k) => ({ ...k, flag: true })) },
 		"arrangement-kinds": { describe: "The person's kinds of arrangement, in their order", entries: () => lists.arrangementKinds().map(({ id, label }) => ({ id, label })) },
 		"arrangement-kind-names": { describe: "An arrangement's kind, by name, each with its roles in order (role1, role2…): one of the person's kinds of arrangement, or a new name, which adds it", entries: () => lists.arrangementKinds().map((k) => ({ id: k.label, label: k.label, ...(k.describe && { describe: k.describe }) })) },
-		arrangements: { describe: "The arrangements in World, by how they read", entries: () => lists.arrangements() },
 		"icon-tag": { describe: "The icons a kind can show, as the tag icon, by label", entries: () => [{ id: "icon", label: "Icon", values: iconValues }] },
 	},
 });

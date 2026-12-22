@@ -1004,6 +1004,27 @@ export class World {
 		return this.store.change<ArrangementState>(ARRANGEMENT, id, checked, this.now());
 	}
 
+	/**
+	 * Puts a thing in a role with the days it holds, as Add to role does: someone who joined or left
+	 * on a known day, or was in it before. `from` empty is from the arrangement's start, `to` empty
+	 * still. The same thing can't be in the same role twice on a day.
+	 */
+	addAssignment(id: number, roleId: number, thing: number, more: { from?: string; to?: string; share?: number | null } = {}) {
+		const a = this.arrangement(id);
+		if (!a) throw new Invalid("That arrangement is no longer here.");
+		const role = this.roles(a).find((r) => r.id === roleId);
+		if (!role) throw new Invalid("That role is no longer here.");
+		this.checkFits(role, thing);
+		const from = checkDate(more.from ?? "", "From");
+		const to = checkDate(more.to ?? "", "Until");
+		const meets = (s: Assignment) => (!s.to || !from || s.to >= from) && (!to || !s.from || s.from <= to);
+		if (a.assignments.some((s) => s.role === roleId && s.thing === thing && meets(s))) throw new Invalid(`${this.thing(thing)!.name} is ${role.name} on those days already: Edit dates changes when.`);
+		const next: Assignment = { id: Math.max(0, ...a.assignments.map((s) => s.id)) + 1, role: roleId, thing, from, to, added: this.today(), ...(role.shares && typeof more.share === "number" && { share: more.share }) };
+		const checked = this.checkArrangement(id, { assignments: [...a.assignments, next] });
+		this.checkShares(this.roles(a), checked.assignments!);
+		return this.store.change<ArrangementState>(ARRANGEMENT, id, checked, this.now());
+	}
+
 	/** Corrects when a thing was in a role (`from`, `to`) and its share (null: none recorded). */
 	changeAssignment(id: number, assignment: number, patch: Partial<Pick<Assignment, "from" | "to">> & { share?: number | null }) {
 		const a = this.arrangement(id);

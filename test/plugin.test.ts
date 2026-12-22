@@ -338,6 +338,7 @@ test("New arrangement starts empty, its name first; its kind brings its roles; S
 		["starts", ""],
 		["renews", ""],
 		["ends", ""],
+		["remind", null],
 		["replaces", ""],
 		["parent", ""],
 		["notes", ""],
@@ -460,6 +461,75 @@ test("an arrangement's people's dates are edited in a dialog; who was before is 
 	expect(mine).toMatchObject({ meta: "Jul 1, 2023 – Jun 30, 2024", titleStyle: { color: "muted" } });
 	await event(A, "delete-assignment", { list: "assignments", item: people.items[1].id, rowId: id });
 	expect(nodeIn(lease().pane, "card", "Dates & history").children[0].items.map((i: any) => i.title)).toEqual(["Harbor Mutual"]);
+});
+
+test("Add to role puts someone in a role with its days in one step: who joined on a day, or was in it before", async () => {
+	await start((w) => {
+		insured(w);
+		w.addThing({ name: "Sam Rivera", kind: kindId(w, "Person") });
+		w.addThing({ name: "Robin Vale", kind: kindId(w, "Person") });
+	});
+	const insurance = () => row(A, "Harbor Mutual insures Blue hatchback");
+	const id = insurance().id;
+	const history = () => nodeIn(table(A).rows.find((r: any) => r.id === id).pane, "card", "Dates & history");
+	expect(history().actions.map((a: any) => a.label)).toEqual(["Add to role…"]);
+	await event(A, "add-assignment", { rowId: id });
+	const dialog = () => tree(A).dialog;
+	const fields = () => nodeIn(dialog().children, "form").fields;
+	expect(dialog()).toMatchObject({ id: "assignment-new", title: "Add to role", facts: { roles: "3" } });
+	// Its first role unless another is chosen; from its start while the arrangement is new today (from today otherwise).
+	expect(fields().map((f: any) => [f.id, f.label, f.value])).toEqual([
+		["into3", "Role", "1"],
+		["who", "Who or what", ""],
+		["from", "From", ""],
+		["to", "Until", ""],
+	]);
+	expect(fields()[0].options.map((o: any) => o.label)).toEqual(["Insurer", "Insured", "Policyholder"]);
+	// Who is offered is what the role takes: an Insurer is an organization.
+	expect(fields()[1].options.map((o: any) => o.label)).toEqual(["Harbor Mutual"]);
+	expect((await event(A, "save-new-assignment", { dialog: "assignment-new" })).error).toContain("Choose who or what is Insurer.");
+	await event(A, "field", { form: "assignment-new-draft", field: "into3", value: "3" });
+	expect(fields()[1].options.map((o: any) => o.label)).toEqual(["Me", "Harbor Mutual", "Sam Rivera", "Robin Vale"]);
+	const sam = fields()[1].options.find((o: any) => o.label === "Sam Rivera").value;
+	const robin = fields()[1].options.find((o: any) => o.label === "Robin Vale").value;
+	await event(A, "field", { form: "assignment-new-draft", field: "who", value: sam });
+	await event(A, "field", { form: "assignment-new-draft", field: "from", value: "2025-03-01" });
+	const added = await event(A, "save-new-assignment", { dialog: "assignment-new" });
+	expect(added.error).toBeUndefined();
+	expect(added.records).toEqual([{ row: id, field: "Policyholder", to: "Sam Rivera: 2025-03-01 – still" }]);
+	expect(dialog()).toBeUndefined();
+	// One who was in it before: with both days, in the past.
+	await event(A, "add-assignment", { rowId: id });
+	await event(A, "field", { form: "assignment-new-draft", field: "into3", value: "3" });
+	await event(A, "field", { form: "assignment-new-draft", field: "who", value: robin });
+	await event(A, "field", { form: "assignment-new-draft", field: "from", value: "2022-01-01" });
+	await event(A, "field", { form: "assignment-new-draft", field: "to", value: "2025-02-28" });
+	expect((await event(A, "save-new-assignment", { dialog: "assignment-new" })).error).toBeUndefined();
+	expect(history().children[0].items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
+		["Harbor Mutual", "Insurer", undefined],
+		["Blue hatchback", "Insured", undefined],
+		["Sam Rivera", "Policyholder", "Since Mar 1, 2025"],
+		["Robin Vale", "Policyholder", "Jan 1, 2022 – Feb 28, 2025"],
+	]);
+	expect(titles(A)).toContain("Harbor Mutual insures Blue hatchback");
+	// The same one twice on a day is refused, saying what to do; another stretch of days isn't.
+	await event(A, "add-assignment", { rowId: id });
+	await event(A, "field", { form: "assignment-new-draft", field: "into3", value: "3" });
+	await event(A, "field", { form: "assignment-new-draft", field: "who", value: sam });
+	expect((await event(A, "save-new-assignment", { dialog: "assignment-new" })).error).toContain("Sam Rivera is Policyholder on those days already: Edit dates changes when.");
+	await event(A, "field", { form: "assignment-new-draft", field: "from", value: "2020-01-01" });
+	await event(A, "field", { form: "assignment-new-draft", field: "to", value: "2020-12-31" });
+	expect((await event(A, "save-new-assignment", { dialog: "assignment-new" })).error).toBeUndefined();
+	// A kind the role doesn't take is refused in World's words.
+	expect(() => withWorld((w) => w.addAssignment(Number(id), w.roles(w.arrangement(Number(id))!)[0].id, Number(sam)))).toThrow("Insurer takes organization: Sam Rivera is person.");
+	// A role that carries shares takes the share with it.
+	const own = row(A, "I own Blue hatchback").id;
+	await event(A, "add-assignment", { rowId: own });
+	expect(dialog().facts).toEqual({ roles: "2", shares: true });
+	await event(A, "field", { form: "assignment-new-draft", field: "who", value: sam });
+	await event(A, "field", { form: "assignment-new-draft", field: "share", value: 40 });
+	expect((await event(A, "save-new-assignment", { dialog: "assignment-new" })).records).toEqual([{ row: own, field: "Owner", to: "Sam Rivera: start – still, 40%" }]);
+	expect(titles(A)).toContain("Sam Rivera and I own Blue hatchback");
 });
 
 test("with collapsible cards, Dates & history starts closed", async () => {
@@ -1212,6 +1282,7 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 	expect(dialogFields()).toEqual({
 		type: ["Type", "commitment-schedule"],
 		name: ["Name", ""],
+		remind: ["Remind me before", null],
 		notes: ["Notes", ""],
 		roleA3: ["Pays", "2"],
 		roleB3: ["Receives", "1"],
@@ -1252,7 +1323,7 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 	expect([amountKind.type, amountKind.appearance, amountKind.options.map((o: any) => o.label)]).toEqual(["select", "segmented", ["Fixed", "Variable"]]);
 	await event(A, "field", { form: "term-fields", field: "variable", value: "variable" });
 	expect(tree(A).dialog.facts.variable).toBe(true);
-	expect(Object.keys(dialogFields())).toEqual(["type", "name", "roleA3", "roleB3", "variable", "estimate", "recurrence", "due", "autopay", "graceDays", "lateFee", "notes"]);
+	expect(Object.keys(dialogFields())).toEqual(["type", "name", "roleA3", "roleB3", "variable", "estimate", "recurrence", "due", "autopay", "graceDays", "lateFee", "remind", "notes"]);
 	await event(A, "field", { form: "term-fields", field: "recurrence", value: null });
 	await event(A, "field", { form: "term-head", field: "name", value: "Repairs" });
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
@@ -1350,6 +1421,7 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	expect(dialogFields()).toEqual({
 		type: ["Type", "deposit"],
 		name: ["Name", ""],
+		remind: ["Remind me before", null],
 		notes: ["Notes", ""],
 		roleA3: ["Held by", "1"],
 		roleB3: ["Paid by", "2"],
@@ -1374,12 +1446,12 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
 	await event(A, "field", { form: "term-head", field: "type", value: "renewal" });
 	expect(tree(A).dialog.facts).toMatchObject({ termType: "renewal", autoRenews: true });
-	expect(Object.keys(dialogFields())).toEqual(["type", "name", "autoRenews", "renewalMonths", "renewalUnit", "cancelNotice", "cancelNoticeUnit", "notes"]);
+	expect(Object.keys(dialogFields())).toEqual(["type", "name", "autoRenews", "renewalMonths", "renewalUnit", "cancelNotice", "cancelNoticeUnit", "remind", "notes"]);
 	// It renews for a year to start with: a number with months or years beside it.
 	expect([dialogField("renewalMonths").value, dialogField("renewalUnit").value, dialogField("renewalUnit").options.map((o: any) => o.label)]).toEqual([1, "years", ["Months", "Years"]]);
 	await event(A, "field", { form: "term-fields", field: "autoRenews", value: false });
 	expect(tree(A).dialog.facts.autoRenews).toBeUndefined();
-	expect(Object.keys(dialogFields())).toEqual(["type", "name", "autoRenews", "renewalMonths", "renewalUnit", "notes"]);
+	expect(Object.keys(dialogFields())).toEqual(["type", "name", "autoRenews", "renewalMonths", "renewalUnit", "remind", "notes"]);
 	await event(A, "field", { form: "term-fields", field: "autoRenews", value: true });
 	await event(A, "field", { form: "term-fields", field: "cancelNotice", value: 60 });
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();

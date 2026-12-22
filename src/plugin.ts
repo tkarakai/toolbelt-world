@@ -15,12 +15,14 @@ import { Money, type As } from "./money";
 import { ACCOUNTS, Balances } from "./balances";
 import { changedSubjects, occurrenceStates, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
 import { MONEY_START_MS, Obligations, OBLIGATIONS } from "./obligations";
-import { DEPOSIT, fromMoneyKey, isPayment, OCCURRENCE_TERMS, occurrencesNow, SCHEDULE, SERVICE, termOccurrences, type Occurrence } from "./occurrences";
-import { DEFAULT_DAYS, REMINDER, REMINDER_CHECK_MS, ReminderRunner, reminderOf, reminders, setReminder, type ReminderFor } from "./reminders";
+import { DEPOSIT, fromMoneyKey, isPayment, OCCURRENCE_TERMS, occurrencesNow, SCHEDULE, SERVICE, termOccurrences, termReminder, type Occurrence } from "./occurrences";
+import { DEFAULT_DAYS, MAX_DAYS, REMINDER, REMINDER_CHECK_MS, ReminderRunner, reminderOf, reminders, setReminder, type ReminderFor } from "./reminders";
 import { shiftDate } from "./terms";
 import { renewalDates } from "./facets";
 import { draftLoanPayment, NO_COORDINATION, type CoordinationView, type ReminderDraft } from "./ui";
-import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, eventDraft, eventsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingDraftIn, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type DraftParty, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView, type TermDraft } from "./ui";
+import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, eventDraft, eventsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingDraftIn, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type AssignmentNewDraft, type Days, type Draft, type DraftParty, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView, type TermDraft } from "./ui";
+
+const NEEDS_EXPIRES = "A reminder counts back from Expires: set when it expires, or leave Remind me before empty.";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
 export type Opener = (path: string, reveal: boolean) => void;
@@ -320,6 +322,15 @@ export function world(options: Options = {}): PluginDefinition {
 		}
 	}
 
+	/** A Remind me before field's days: null for none (empty), else a whole number of days. */
+	function remindDays(value: Days): number | null {
+		const typed = guard(() => readNumber(value, "Remind me before", 0));
+		if (typed === null) return null;
+		if (!Number.isInteger(typed) || typed < 0 || typed > MAX_DAYS) throw new InvalidInput(`Remind me before: a whole number of days from 0 to ${MAX_DAYS}, or empty for no reminder.`);
+		return typed;
+	}
+	const typedDays = (value: unknown): Days => (typeof value === "number" || value === null ? value : String(value ?? ""));
+
 	/** Make a task's Save: makes the task in OnTrack; a refusal shows in the dialog. */
 	async function saveTask(k: string, ctx: Context) {
 		const d = drafts.get(k);
@@ -407,6 +418,7 @@ export function world(options: Options = {}): PluginDefinition {
 			else return false;
 		} else if (d.dialog === "document-new" || d.dialog === "document-edit") {
 			if (["path", "title", "expires", "notes"].includes(field)) set({ [field]: text });
+			else if (field === "remind") set({ remind: typedDays(value) });
 			else return false;
 		} else if (d.dialog === "task-new") {
 			if (field === "title" || field === "due" || field === "notes") set({ [field]: text });
@@ -424,6 +436,16 @@ export function world(options: Options = {}): PluginDefinition {
 					roles[at] = ROLE_SLOTS.includes(field) ? involvedOf(value).map((thing) => ({ thing, share: null })) : partiesOf(value);
 					set({ roles: Array.from(roles, (r) => r ?? []) });
 			} else if ((ARRANGEMENT_TEXT as readonly string[]).includes(field) || field === "replaces" || field === "parent") set({ [field]: text });
+			else if (field === "remind") set({ remind: typedDays(value) });
+			else return false;
+		} else if (d.dialog === "assignment-new") {
+			if (/^into[1-9]$/.test(field)) {
+				const a = w().arrangement(d.arrangement);
+				const at = Number(text);
+				if (!a || !Number.isInteger(at) || at < 1 || at > w().roles(a).length) throw new InvalidInput("Choose one of its roles.");
+				set({ role: at });
+			} else if (field === "who" || field === "from" || field === "to") set({ [field]: text });
+			else if (field === "share") set({ share: typeof value === "number" || value === null ? value : text });
 			else return false;
 		} else if (d.dialog === "assignment-edit") {
 			if (field === "from" || field === "to") set({ [field]: text });
@@ -443,6 +465,7 @@ export function world(options: Options = {}): PluginDefinition {
 				if (!type) throw new InvalidInput("Choose one of the types of term.");
 				if (type.id !== d.type) set({ type: type.id, raw: type.initial(roles, defaultCurrency(), a.starts || localDate(now()), hasTerm(a.id)), touched: false, filled: undefined });
 			} else if (field === "name" || field === "notes") set({ [field]: text });
+			else if (field === "remind" && d.dialog === "term-new") set({ remind: typedDays(value) });
 			// A number or ID's name: one of the common ones, or any other.
 			else if (field === "idName") set({ name: text });
 			else if (field === "at" && d.dialog === "term-edit" && term) {
@@ -919,7 +942,8 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				case "edit-document": {
 					const d = documentOf(payload?.rowId, payload?.item);
-					drafts.set(k, documentDraft(d.thing, d, w().shownPath(d)));
+					const on = reminderOf(w(), d.id, "expires");
+					drafts.set(k, documentDraft(d.thing, d, w().shownPath(d), on?.active ? on.days : null));
 					ctx.invalidate();
 					return;
 				}
@@ -1002,7 +1026,14 @@ export function world(options: Options = {}): PluginDefinition {
 						if (d.dialog !== "arrangement-new") throw new Error("unreachable");
 						const kind = d.kind ? w().arrangementKind(d.kind) : d.newKind ? arrangementKindFrom(d.newKind, true) : undefined;
 						if (!kind) throw new InvalidInput("Choose its kind.");
-						const a = w().addArrangement({ kind: kind.id, parties: d.roles.map((ps) => ps.map((p) => ({ thing: p.thing, share: p.share }))), name: d.name, starts: d.starts, renews: d.renews, ends: d.ends, notes: d.notes, replaces: idOrNull(d.replaces), parent: idOrNull(d.parent) });
+						const remind = remindDays(d.remind);
+						if (remind !== null && !d.ends.trim()) throw new InvalidInput("A reminder counts back from Ends: set when it ends, or leave Remind me before empty.");
+						const a = w().store.transaction(() => {
+							const made = w().addArrangement({ kind: kind.id, parties: d.roles.map((ps) => ps.map((p) => ({ thing: p.thing, share: p.share }))), name: d.name, starts: d.starts, renews: d.renews, ends: d.ends, notes: d.notes, replaces: idOrNull(d.replaces), parent: idOrNull(d.parent) });
+							if (remind !== null) setReminder(w(), made.id, "ends", true, remind);
+							return made;
+						});
+						if (remind !== null) void runner.run(ctx);
 						return { id: a.id, title: w().title(a) };
 					});
 				case "save-event":
@@ -1024,7 +1055,14 @@ export function world(options: Options = {}): PluginDefinition {
 					if (drafts.get(k)?.dialog !== "document-new") return false;
 					return save(k, instance, null, ctx, (d) => {
 						if (d.dialog !== "document-new") throw new Error("unreachable");
-						const doc = w().addDocument({ thing: d.thing, path: d.path, title: d.title, expires: d.expires, notes: d.notes });
+						const remind = remindDays(d.remind);
+						if (remind !== null && !d.expires.trim()) throw new InvalidInput(NEEDS_EXPIRES);
+						const doc = w().store.transaction(() => {
+							const made = w().addDocument({ thing: d.thing, path: d.path, title: d.title, expires: d.expires, notes: d.notes });
+							if (remind !== null) setReminder(w(), made.id, "expires", true, remind);
+							return made;
+						});
+						if (remind !== null) void runner.run(ctx);
 						return { id: doc.id, title: doc.title, record: { row: String(doc.thing), field: "Document", to: docWords(doc) } };
 					});
 				case "save-document-edit": {
@@ -1035,12 +1073,26 @@ export function world(options: Options = {}): PluginDefinition {
 						if (!doc) throw new InvalidInput("That document is no longer here.");
 						// A path left as shown stays as it is (World's own sample files are shown, not kept, that way).
 						const path = draft.path.trim() === w().shownPath(doc) ? {} : { path: draft.path };
-						const changed = guard(() => w().changeDocument(doc.id, { ...path, title: draft.title, expires: draft.expires, notes: draft.notes }));
+						// Its reminder changes only when Remind me does: on with those days, or off when emptied.
+						const remind = remindDays(draft.remind);
+						const reminds = remind !== (draft.reminded ?? null);
+						if (reminds && remind !== null && !draft.expires.trim()) throw new InvalidInput(NEEDS_EXPIRES);
+						const changed = guard(() =>
+							w().store.transaction(() => {
+								const made = w().changeDocument(doc.id, { ...path, title: draft.title, expires: draft.expires, notes: draft.notes });
+								if (made && reminds) setReminder(w(), doc.id, "expires", remind !== null, remind ?? draft.reminded ?? DEFAULT_DAYS.expires);
+								return made;
+							}),
+						);
 						if (!changed) throw new InvalidInput("That document is no longer here.");
 						drafts.delete(k);
 						if (changed.before !== changed.after) ctx.recorded({ row: String(draft.thing), field: "Document", from: docWords(changed.before), to: docWords(changed.after) });
+						if (reminds) {
+							ctx.toast(remind === null ? `Reminder off: ${changed.after.title}` : `Reminder on: ${changed.after.title}`, "success");
+							void runner.run(ctx);
+						}
 						ctx.invalidate();
-						return changed.before === changed.after ? { unchanged: true } : undefined;
+						return changed.before === changed.after && !reminds ? { unchanged: true } : undefined;
 					} catch (e) {
 						if (e instanceof InvalidInput) {
 							drafts.set(k, { ...draft, error: e.message });
@@ -1119,6 +1171,27 @@ export function world(options: Options = {}): PluginDefinition {
 					ctx.invalidate();
 					return;
 				}
+				case "add-assignment": {
+					const a = arrangementOf(payload?.rowId);
+					if (!w().roles(a).length) throw new InvalidInput("Its kind has no roles: add one in Settings.");
+					// As a role's own field does: from today, or from its start while the arrangement is new today.
+					const today = localDate(now());
+					drafts.set(k, { dialog: "assignment-new", arrangement: a.id, role: 1, who: "", from: localDate(a.created) === today ? "" : today, to: "", share: null });
+					ctx.invalidate();
+					return;
+				}
+				case "save-new-assignment":
+					return inDialog(k, (d): d is AssignmentNewDraft => d.dialog === "assignment-new", ctx, (d) => {
+						const a = w().arrangement(d.arrangement);
+						const role = a && w().roles(a)[d.role - 1];
+						if (!a || !role) throw new InvalidInput("That role is no longer here.");
+						const thing = Number(d.who);
+						if (!d.who || !w().thing(thing)) throw new InvalidInput(`Choose who or what is ${role.name}.`);
+						const changed = w().addAssignment(a.id, role.id, thing, { from: d.from, to: d.to, ...(role.shares && { share: parseShare(d.share) }) });
+						const x = changed!.after.assignments.at(-1)!;
+						ctx.recorded({ row: String(a.id), field: role.name, to: `${thingName(thing)}: ${x.from || "start"} – ${x.to || "still"}${x.share !== undefined ? `, ${shareWords(x.share)}` : ""}` });
+						ctx.toast(`Added ${thingName(thing)} as ${role.name}`, "success");
+					});
 				case "save-assignment":
 					return inDialog(k, (d): d is AssignmentDraft => d.dialog === "assignment-edit", ctx, (d) => {
 						const a = w().arrangement(d.arrangement);
@@ -1164,7 +1237,15 @@ export function world(options: Options = {}): PluginDefinition {
 					if (drafts.get(k)?.dialog !== "term-new") return false;
 					return save(k, instance, null, ctx, (d) => {
 						if (d.dialog !== "term-new") throw new Error("unreachable");
-						const t = w().addTerm({ arrangement: d.arrangement, type: d.type, name: d.name, notes: d.notes, fields: termFieldsOf(d) });
+						const kind = termReminder(d.type);
+						const remind = kind ? remindDays(d.remind ?? null) : null;
+						const t = w().store.transaction(() => {
+							const made = w().addTerm({ arrangement: d.arrangement, type: d.type, name: d.name, notes: d.notes, fields: termFieldsOf(d) });
+							// Its own due dates, or its arrangement's deadline (the last day to cancel, to give notice).
+							if (kind && remind !== null) setReminder(w(), kind === "occurrences" ? made.id : made.arrangement, kind, true, remind);
+							return made;
+						});
+						if (remind !== null) void runner.run(ctx);
 						return { id: t.id, title: t.name, record: termRecord(t.arrangement, undefined, w().termWords(t), t) };
 					});
 				case "save-term-edit":
