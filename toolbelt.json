@@ -88,6 +88,11 @@
         "id": "obligations",
         "api": "1.0",
         "purpose": "Say whether each payment your arrangements' terms ask for (rent, premiums, a deposit) is paid, in the drawer and for reminder tasks. World sends Money only the payments' keys."
+      },
+      {
+        "id": "accounts",
+        "api": "1.0",
+        "purpose": "Show in an arrangement's drawer the balance of each financial account you linked to it in Money (a bank account, a card, a loan). World sends Money only the ids of its arrangements."
       }
     ]
   },
