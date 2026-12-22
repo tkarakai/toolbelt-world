@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.7.0 — 2026-12-22
 - **Terms for real accounts, cards and mortgages.** Two new types of term and more to say in the others:
   - **Number or ID**: an account, routing, policy, loan or member number, its name picked from the common ones or typed. One you hide shows as its last four characters ("··6031") on screen, in history, to agents and to other plugins; **Show**, **Hide** and **Copy** on its line are yours alone, and what you show stays on that screen until you hide it or leave.
   - **Credit line**: a card's, a HELOC's or an overdraft's limit, cash advance limit, the days its statement closes and its payment is due, and the minimum payment. Its payments are a commitment schedule of their own.
