@@ -120,8 +120,9 @@ changes it.
 - **Balances**: link a financial account to an arrangement in Money (its Arrangement in World:
   your checking account to the Bank account arrangement, a card to the Credit card one) and,
   once World is allowed to use Money's accounts (Settings → Plugins → Services), the
-  arrangement's drawer starts with its **Balance**: each linked account's balance, with what's
-  cleared when that differs, opening in Money. A change in Money shows within a moment.
+  arrangement's drawer starts with its **Balance**: the account's balance as a large figure,
+  with what's cleared under it, and a button to open it in Money. Several
+  linked accounts are listed each with its balance, never added up. A change in Money shows within a moment.
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
   change asks you first.
 

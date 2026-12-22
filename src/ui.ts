@@ -551,21 +551,48 @@ const ACCOUNT_KINDS: Record<string, { label: string; icon: string }> = {
 const accountKind = (a: LinkedAccount) => ACCOUNT_KINDS[a.kind] ?? { label: "Account", icon: "coins" };
 
 /**
- * The balances of the financial accounts linked to an arrangement in Money, each opening in Money.
- * Nothing until Money has answered, and nothing for an arrangement no account is linked to; when
+ * The balances of the financial accounts linked to an arrangement in Money, which open in Money: one
+ * account as figures, several as a list, never added up. Nothing until Money has answered, and nothing for an arrangement no account is linked to; when
  * the person could allow Money's `accounts` but hasn't, the Money card says so (`balancesReason`).
  */
 function balancesCard(view: BalancesView, id: number, ctx: Context): Node[] {
 	const accounts = view.available ? view.linked.get(String(id)) : undefined;
 	if (!view.available || !accounts?.length) return [];
-	const one = accounts.length === 1 ? accounts[0] : undefined;
+	const opens = ctx.capabilities.has("navigate.plugins");
+	const errors: Node[] = view.error ? [{ type: "text", text: view.error, tone: "muted" }] : [];
+	const about = (a: LinkedAccount) => [accountKind(a).label, a.chart, a.archived ? "Archived" : ""].filter(Boolean).join(" · ");
+	if (accounts.length === 1) {
+		// One account, the usual case: its balance as one figure, the drawer's width to itself (a
+		// mortgage's six figures don't fit two to a row), what's cleared under it.
+		const a = accounts[0];
+		return [
+			{
+				type: "card",
+				id: "balances",
+				title: "Balance",
+				...(ctx.capabilities.has("ui.card-icon") && { icon: accountKind(a).icon }),
+				description: a.name,
+				// The card's own button opens it in Money (`navigate.plugins`).
+				...(opens && { actions: [ui.action("open-money-account")] }),
+				children: [
+					{
+						type: "stats",
+						items: [{ label: "Balance", value: typed.money(a.balance, a.currency), hint: `${a.cleared === a.balance ? "All cleared" : `Cleared ${moneyWords(a.cleared, a.currency)}`} · ${about(a)}` }],
+					},
+					...errors,
+				],
+			},
+		];
+	}
+	// Several (a loan and its escrow account, an old account and its replacement): each on its own
+	// line, never added up, as they may be different things or currencies.
 	return [
 		{
 			type: "card",
 			id: "balances",
-			title: one ? "Balance" : "Balances",
+			title: "Balances",
 			...(ctx.capabilities.has("ui.card-icon") && { icon: accountKind(accounts[0]).icon }),
-			description: one ? moneyWords(one.balance, one.currency) : plural(accounts.length, "linked account"),
+			description: plural(accounts.length, "linked account"),
 			children: [
 				{
 					type: "list",
@@ -579,9 +606,9 @@ function balancesCard(view: BalancesView, id: number, ctx: Context): Node[] {
 						meta: typed.money(a.balance, a.currency),
 					})),
 					// Clicking one opens it in Money (`navigate.plugins`).
-					...(ctx.capabilities.has("ui.list-open") && ctx.capabilities.has("navigate.plugins") && { open: ui.action("open-money-account") }),
+					...(ctx.capabilities.has("ui.list-open") && opens && { open: ui.action("open-money-account") }),
 				},
-				...(view.error ? [{ type: "text" as const, text: view.error, tone: "muted" as const }] : []),
+				...errors,
 			],
 		},
 	];

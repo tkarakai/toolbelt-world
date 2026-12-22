@@ -873,13 +873,14 @@ test("Balance card: the accounts linked to an arrangement in Money with their ba
 	const insurance = row(A, "Car insurance");
 	const balance = card(insurance, "Balance");
 	expect(insurance.pane.findIndex((n: any) => n === balance)).toBe(1);
-	expect([balance.icon, balance.description]).toEqual(["landmark", "€3,987.01"]);
-	expect(balance.children[0].items.map((i: any) => [i.title, i.subtitle, i.icon, i.meta])).toEqual([["Everyday checking", "Checking · Cleared €3,000.00 · Personal", "landmark", "€3,987.01"]]);
+	// One account: its balance as one figure, what's cleared under it; the card names the account.
+	expect([balance.icon, balance.description]).toEqual(["landmark", "Everyday checking"]);
+	expect(balance.children[0]).toEqual({ type: "stats", items: [{ label: "Balance", value: "€3,987.01", hint: "Cleared €3,000.00 · Checking · Personal" }] });
 	// An arrangement nothing is linked to has no card.
 	expect(tree(A).children[0].rows.filter((r: any) => r.pane.some((n: any) => n.id === "balances")).map((r: any) => r.cells.title.text)).toEqual(["Car insurance"]);
-	// One opens where Money shows it; the provider is whoever serves `accounts` now.
-	expect(balance.children[0].open).toMatchObject({ id: "open-money-account" });
-	const opened = await host!.event(A, "open-money-account", { rowId: String(ids.insurance), item: "0" });
+	// The card's button opens it where Money shows it; the provider is whoever serves `accounts` now.
+	expect(balance.actions).toMatchObject([{ id: "open-money-account" }]);
+	const opened = await host!.event(A, "open-money-account", { rowId: String(ids.insurance) });
 	expect(opened.error).toBeUndefined();
 	expect(opened.navigations).toEqual([{ screen: "accounts", select: "7", plugin: "fake-provider" }]);
 	expect((await host!.event(A, "open-money-account", { rowId: String(ids.insurance), item: "3" })).error).toContain("Money can't show that account");
@@ -895,10 +896,21 @@ test("Balance card: the accounts linked to an arrangement in Money with their ba
 		["Everyday checking", "Checking · Personal", "€3,967.01"],
 		["Visa card", "Credit card · Cleared -€200.00 · Personal", "-€245.20"],
 	]);
+	// Never added up, and each line opens its own account.
+	expect(both.children.map((c: any) => c.type)).toEqual(["list"]);
+	expect(both.actions).toBeUndefined();
+	expect(both.children[0].open).toMatchObject({ id: "open-money-account" });
+	expect((await host!.event(A, "open-money-account", { rowId: String(ids.insurance), item: "1" })).navigations).toEqual([{ screen: "accounts", select: "8", plugin: "fake-provider" }]);
 	// Renders without a change don't ask again.
 	const asked = calls.length;
 	await host!.open(A);
 	expect(calls).toHaveLength(asked);
+	// The card unlinked: one account again, all of it cleared.
+	linked[String(ids.insurance)] = [account(7, "Everyday checking", "checking", 396_701)];
+	await host!.serviceChange("accounts", { ids: [String(ids.insurance)] });
+	await host!.idle();
+	await host!.open(A);
+	expect(card(row(A, "Car insurance"), "Balance").children[0].items).toEqual([{ label: "Balance", value: "€3,967.01", hint: "All cleared · Checking · Personal" }]);
 });
 
 test("Balance card: not allowed, the Money card says how to allow it; without Money or when it fails, no card", async () => {

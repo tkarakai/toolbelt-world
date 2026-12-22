@@ -1039,14 +1039,25 @@ until Money says some changed (`onServiceChange("accounts")`, by arrangement id 
 without `services.changes`, for `MONEY_FRESH_MS` (30 s) and until the screen comes back into view.
 A change of the service's state drops them; a failed call is asked again at the next render.
 
-An arrangement with linked accounts shows **Balance** ("Balances" for more than one) first in its
-drawer, right after its fields: in the header, the balance of a single account (its amount as
-text) or how many are linked; then each account, in Money's order, with its kind ("Checking",
-"Credit card"; "Account" for a kind World doesn't know) and its icon, "Cleared …" when not
-everything is cleared, its chart of accounts and "Archived" for one the person archived, and its
-balance on the right (typed money). With `ui.card-icon` the card has the first account's icon.
-With `ui.list-open` and `navigate.plugins`, clicking one opens it in Money (`open-money-account`:
-`ctx.navigate(screen, { plugin: <the provider>, select })`). An arrangement nothing is linked to,
+An arrangement with linked accounts shows a card first in its drawer, right after its fields.
+Balances are never added up: linked accounts may be different things (a loan and its escrow
+account) or in different currencies. A kind reads "Checking", "Credit card" and so on ("Account"
+for a kind World doesn't know), each with its icon; with `ui.card-icon` the card has the (first)
+account's icon. Both forms open an account with `open-money-account`, which navigates with
+`ctx.navigate(screen, { plugin: <the provider>, select })`.
+
+- **One account** (the usual case): **Balance**, with the account's name as its description and
+  one figure (`stats`), Balance (typed money). It is alone so it gets the drawer's width: a
+  mortgage's "-$255,598.63" doesn't fit two to a row in a 340 px drawer. Its hint says "Cleared …"
+  (or "All cleared"), then the kind, the chart of accounts and "Archived" for one the person
+  archived. With `navigate.plugins` the card's button, Open in Money, opens it (no `item`: the
+  only account).
+- **Several**: **Balances**, "N linked accounts" as its description, then a list of the accounts
+  in Money's order: the name, a subtitle with the kind, "Cleared …" when it differs, the chart and
+  "Archived", and the balance on the right (typed money). With `ui.list-open` and
+  `navigate.plugins`, clicking one opens it (`item`: its index).
+
+An arrangement nothing is linked to,
 one Money hasn't answered for yet, a failed first call, no Money and older hosts show no card.
 While World isn't allowed to use `accounts` yet, the arrangement's Money card ends with ToolBelt's
 reason (a Money card holding only that line when `attributions` shows nothing). World records

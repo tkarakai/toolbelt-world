@@ -1356,8 +1356,10 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				}
 				case "open-money-account": {
-					// Where Money shows the linked account; the provider is whoever serves `accounts` now.
-					const account = typeof payload?.rowId === "string" && typeof payload?.item === "string" ? balances.account(payload.rowId, Number(payload.item)) : undefined;
+					// Where Money shows the linked account; the provider is whoever serves `accounts` now. A
+					// list's line names its account; the card's button, shown for a single account, doesn't.
+					const index = payload?.item === undefined ? 0 : typeof payload.item === "string" ? Number(payload.item) : NaN;
+					const account = typeof payload?.rowId === "string" ? balances.account(payload.rowId, index) : undefined;
 					const s = ctx.services.state(ACCOUNTS);
 					if (!account || s.state !== "available") throw new InvalidInput("Money can't show that account from here: open it in Money.");
 					ctx.navigate(account.screen, { plugin: s.provider.id, select: account.select });
