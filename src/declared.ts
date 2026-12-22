@@ -17,6 +17,16 @@ export const SETTINGS = "settings";
 export const surface = (screen: string) => `screen:${screen}`;
 /** The Archive filter's one option. */
 export const ARCHIVED = "yes";
+/**
+ * The Missing filters' options: what a thing or an arrangement doesn't say yet. They are what an
+ * agent (or the person) asks about next while setting World up; a filter's counts say how many.
+ */
+export const THING_MISSING = [{ value: "arrangement", label: "An arrangement" }];
+export const ARRANGEMENT_MISSING = [
+	{ value: "terms", label: "Terms" },
+	{ value: "dates", label: "Dates" },
+	{ value: "role", label: "Someone in a role" },
+];
 
 /** An arrangement's role slots: its roles' pill fields, `role1` to `role6`, each shown while it has that many roles. */
 export const ROLE_SLOTS = Array.from({ length: MAX_ROLES }, (_, i) => `role${i + 1}`);
@@ -255,10 +265,11 @@ export const ui = declarePlugin({
 	purpose: "The people, things and places in your life (your car, your home, your doctor), with notes, the arrangements between them and what happened to them. Tasks live in OnTrack.",
 	surfaces: {
 		[surface(THINGS)]: {
-			purpose: "Every person, thing and place, grouped by kind; one's drawer edits its name, kind and notes and lists its arrangements, documents, measurements and what happened to it.",
+			purpose: "Every person, thing and place, by kind; a drawer edits its name, kind and notes and lists its arrangements, documents, measurements and events. Filter Missing: those in no arrangement yet.",
 			filters: {
 				kind: { label: "Kind", options: { vocabulary: "kinds" } },
 				archived: { label: "Archive", options: [{ value: ARCHIVED, label: "Archived" }] },
+				missing: { label: "Missing", options: THING_MISSING },
 			},
 			tables: {
 				things: {
@@ -278,8 +289,8 @@ export const ui = declarePlugin({
 			},
 		},
 		[surface(ARRANGEMENTS)]: {
-			purpose: "Arrangements: continuing relationships between people and things (who insures, owns or cares for what), with who fills its kind's roles, its dates, and what it replaces or is part of.",
-			filters: { kind: { label: "Kind", options: { vocabulary: "arrangement-kinds" } } },
+			purpose: "Continuing relationships between people and things (who insures, owns or is family to whom): who is in its kind's roles, its dates and terms. Filter Missing: what one doesn't say yet.",
+			filters: { kind: { label: "Kind", options: { vocabulary: "arrangement-kinds" } }, missing: { label: "Missing", options: ARRANGEMENT_MISSING } },
 			tables: {
 				arrangements: {
 					row: "An arrangement, titled by its own name or how it reads (Harbor Mutual insures Blue hatchback).",

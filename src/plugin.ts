@@ -767,8 +767,8 @@ export function world(options: Options = {}): PluginDefinition {
 			pollTasks(ctx);
 		},
 		views: {
-			[surface(THINGS)]: { search: true, filters: { kind: [], archived: [] } },
-			[surface(ARRANGEMENTS)]: { search: true, filters: { kind: [] } },
+			[surface(THINGS)]: { search: true, filters: { kind: [], archived: [], missing: [] } },
+			[surface(ARRANGEMENTS)]: { search: true, filters: { kind: [], missing: [] } },
 			[surface(EVENTS)]: { search: true },
 			[surface(SETTINGS)]: {},
 		},

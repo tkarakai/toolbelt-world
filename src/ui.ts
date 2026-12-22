@@ -5,7 +5,7 @@
 import { typed, type Context, type Facts, type Field, type Hue, type Node, type Row, type Segment, type Tag, type TagCatalog, type TagKey, type TextValue, type View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
 
-import { ARCHIVED, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, termCountFact, THINGS, thingFacts, ui } from "./declared";
+import { ARCHIVED, ARRANGEMENT_MISSING, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, termCountFact, THINGS, thingFacts, ui } from "./declared";
 import { NO_MONEY, type As, type MoneyView } from "./money";
 import { NO_BALANCES, type BalancesView, type LinkedAccount } from "./balances";
 import type { Task } from "./services";
@@ -341,12 +341,23 @@ export function matches(t: Thing, kindName: string, search: string, self = false
 	return words(search).every((w) => text.includes(w));
 }
 
-/** The things a view shows: its search and filters applied. Without the Archive filter, archived ones are left out. */
+/** The things in an arrangement, whenever: the rest are what the Missing filter shows. */
+const arranged = (w: World) => new Set(w.arrangements().flatMap((a) => a.assignments.map((s) => s.thing)));
+/** The things a view shows: its search and filters applied. Without the Archive filter, archived ones are left out; Missing keeps those in no arrangement. */
 export function visible(w: World, things: Thing[], view: Pick<View, "search" | "filters">): Thing[] {
 	const kinds = view.filters.kind ?? [];
 	const archived = (view.filters.archived ?? []).includes(ARCHIVED);
+	const inOne = (view.filters.missing ?? []).includes("arrangement") ? arranged(w) : undefined;
 	const self = w.selfId();
-	return things.filter((t) => t.archived === archived && (!kinds.length || kinds.includes(String(t.kind))) && matches(t, w.kindOf(t).name, view.search, t.id === self));
+	return things.filter((t) => t.archived === archived && (!kinds.length || kinds.includes(String(t.kind))) && !inOne?.has(t.id) && matches(t, w.kindOf(t).name, view.search, t.id === self));
+}
+/**
+ * What an arrangement doesn't say yet (the Missing filter's options): no terms, no date at all, or
+ * a role of its kind nobody is in now. One that has ended misses nothing: the past needn't be filled in.
+ */
+export function arrangementMissing(w: World, a: Arrangement, withTerms: Set<number>): string[] {
+	if (w.ended(a)) return [];
+	return [withTerms.has(a.id) ? "" : "terms", a.starts || a.renews || a.ends ? "" : "dates", w.roles(a).some((r) => !w.inRole(a, r.id).length) ? "role" : ""].filter(Boolean);
 }
 
 /** When a thing was in a role, in words: "Since Mar 3, 2021", "Until …", "Mar 3, 2021 – Feb 1, 2025", or "". */
@@ -678,13 +689,15 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 	const at = (t: Thing) => kindOrder.get(t.kind) ?? kinds.length;
 	const shown = visible(w, all, view).sort((a, b) => at(a) - at(b) || Number(b.id === self) - Number(a.id === self) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id - b.id);
 	const archived = (view.filters.archived ?? []).includes(ARCHIVED);
-	const filtered = !!view.search.trim() || !!(view.filters.kind ?? []).length;
+	const filtered = !!view.search.trim() || !!(view.filters.kind ?? []).length || !!(view.filters.missing ?? []).length;
+	const inOne = arranged(w);
+	const missing = { arrangement: { count: all.filter((t) => t.archived === archived && !inOne.has(t.id)).length } };
 	const counts = Object.fromEntries(kinds.map((k) => [String(k.id), { count: all.filter((t) => t.kind === k.id && t.archived === archived).length }]));
 	return {
 		type: "page",
 		search: { placeholder: "Search people & things" },
 		actions: ui.toolbar(THINGS),
-		filters: [ui.filter(THINGS, "kind", { options: counts }), ui.filter(THINGS, "archived")],
+		filters: [ui.filter(THINGS, "kind", { options: counts }), ui.filter(THINGS, "archived"), ui.filter(THINGS, "missing", { options: missing })],
 		summary: plural(shown.length, archived ? "archived" : "thing", archived ? "archived" : "things"),
 		children: [
 			{
@@ -1214,16 +1227,21 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 	const order = new Map(kinds.map((k, i) => [k.id, i]));
 	const at = (a: Arrangement) => order.get(a.kind) ?? kinds.length;
 	const chosen = view.filters.kind ?? [];
+	// Missing: those that lack any of what is chosen.
+	const lacking = view.filters.missing ?? [];
+	const withTerms = new Set(w.terms().map((t) => t.arrangement));
+	const lacks = new Map(all.map((a) => [a.id, arrangementMissing(w, a, withTerms)]));
 	const shown = all
-		.filter((a) => (!chosen.length || chosen.includes(String(a.kind))) && arrangementMatches(w, a, labels, view.search))
+		.filter((a) => (!chosen.length || chosen.includes(String(a.kind))) && (!lacking.length || lacks.get(a.id)!.some((m) => lacking.includes(m))) && arrangementMatches(w, a, labels, view.search))
 		.sort((x, y) => Number(w.ended(x)) - Number(w.ended(y)) || at(x) - at(y) || w.title(x, labels).localeCompare(w.title(y, labels)) || x.id - y.id);
 	const counts = Object.fromEntries(kinds.map((k) => [String(k.id), { count: all.filter((a) => a.kind === k.id).length }]));
-	const filtered = !!view.search.trim() || !!chosen.length;
+	const filtered = !!view.search.trim() || !!chosen.length || !!lacking.length;
+	const missing = Object.fromEntries(ARRANGEMENT_MISSING.map((m) => [m.value, { count: all.filter((a) => lacks.get(a.id)!.includes(m.value)).length }]));
 	return {
 		type: "page",
 		search: { placeholder: "Search arrangements" },
 		actions: ui.toolbar(ARRANGEMENTS),
-		filters: [ui.filter(ARRANGEMENTS, "kind", { options: counts })],
+		filters: [ui.filter(ARRANGEMENTS, "kind", { options: counts }), ui.filter(ARRANGEMENTS, "missing", { options: missing })],
 		summary: plural(shown.length, "arrangement"),
 		children: [
 			{

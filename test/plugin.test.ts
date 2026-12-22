@@ -224,6 +224,46 @@ function insured(w: World) {
 	w.addArrangement({ kind: akindId(w, "Lease"), parties: [[insurer.id], [me]], ends: "2025-01-31" });
 }
 
+test("Missing shows what isn't said yet: things in no arrangement; arrangements without terms, dates or someone in a role", async () => {
+	await start((w) => {
+		insured(w);
+		w.addThing({ name: "Pepper", kind: kindId(w, "Pet") });
+		w.addThing({ name: "Old phone", kind: kindId(w, "Device"), archived: true });
+		const insurance = w.arrangements().find((a) => a.renews)!;
+		w.addTerm({ arrangement: insurance.id, type: "renewal", fields: { autoRenews: true, months: 12, cancelNotice: 30 } });
+		// Complete: both roles filled, a date and a term.
+		const ownership = w.arrangements().find((a) => a.starts === "2021-05-14")!;
+		w.addTerm({ arrangement: ownership.id, type: "identifier", fields: { value: "VIN 123", hidden: false } });
+	});
+	// People & things: Pepper is in no arrangement; the archived phone isn't counted until the Archive filter.
+	const missingT = () => tree().filters.find((f: any) => f.id === "missing");
+	expect(missingT()).toMatchObject({ label: "Missing", options: [{ value: "arrangement", label: "An arrangement", count: 1 }] });
+	expect(titles()).toEqual(["Me", "Harbor Mutual", "Blue hatchback", "Pepper"]);
+	await host!.setView(T, PERSON, { filters: { missing: ["arrangement"] } });
+	expect(titles()).toEqual(["Pepper"]);
+	await host!.setView(T, PERSON, { filters: { missing: ["arrangement"], archived: ["yes"] } });
+	expect([titles(), missingT().options[0].count]).toEqual([["Old phone"], 1]);
+	// Arrangements: the insurance has no Policyholder; the ended lease misses nothing.
+	const missingA = () => tree(A).filters.find((f: any) => f.id === "missing");
+	expect(missingA().options).toEqual([
+		{ value: "terms", label: "Terms", count: 0 },
+		{ value: "dates", label: "Dates", count: 0 },
+		{ value: "role", label: "Someone in a role", count: 1 },
+	]);
+	await host!.setView(A, PERSON, { filters: { missing: ["role"] } });
+	expect(titles(A)).toEqual(["Harbor Mutual insures Blue hatchback"]);
+	// One without terms or dates shows under either; several chosen show those that lack any of them.
+	withWorld((w) => w.addArrangement({ kind: akindId(w, "Care"), parties: [[w.things().find((t) => t.name === "Harbor Mutual")!.id], [w.selfId()]] }));
+	await host!.setView(A, PERSON, { filters: { missing: ["terms"] } });
+	expect(titles(A)).toEqual(["Harbor Mutual cares for me"]);
+	expect(missingA().options.map((o: any) => o.count)).toEqual([1, 1, 1]);
+	await host!.setView(A, PERSON, { filters: { missing: ["dates", "role"] } });
+	expect(titles(A)).toEqual(["Harbor Mutual insures Blue hatchback", "Harbor Mutual cares for me"]);
+	// With a filter and nothing to show, the table says nothing matches.
+	await host!.setView(A, PERSON, { search: "nobody", filters: { missing: ["terms"] } });
+	expect(table(A).empty.title).toBe("Nothing matches");
+});
+
 test("an empty Arrangements screen says what arrangements are", async () => {
 	await start();
 	expect(table(A).empty.title).toBe("No arrangements yet");
