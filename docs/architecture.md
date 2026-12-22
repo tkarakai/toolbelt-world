@@ -35,7 +35,7 @@ event returns, so `prepare` always answers ready.
 
 | Table | Columns |
 | --- | --- |
-| `meta` | `key`, `value`: `schema`, the data schema (6), checked on open; `self`, Me's id; `seeded`, set once the default kinds are made |
+| `meta` | `key`, `value`: `schema`, the data schema (7), checked on open; `self`, Me's id; `seeded`, set once the default kinds are made |
 | `record` | `id` (one AUTOINCREMENT sequence: a deleted record's id is never given to another, of any type), `type` (`kind`, `arrangement-kind`, `thing`, `arrangement`, `term`, `event`, `measurement`, `document`, `reminder`), `created` (epoch ms) |
 | `revision` | `record`, `rev` (1, 2, …), `state` (JSON), `valid_from`, `recorded_at` |
 
@@ -107,6 +107,15 @@ interval and a reminder) and `world-0.6.0-own-kinds.sqlite` (the same, with the 
 kind named "bank account" and their own "servicer" role on Loan), both made by World 0.6.0's own
 code, are what the tests and `verify-package.ts` upgrade from schema 5.
 
+**Schema 6 → 7** (World 0.7.0 → the next version; older databases take it last, in the same
+transaction): **Partnership**, **Parent and child** and **Family** (`KINDS_AT_7`) are added after
+the person's last kind of arrangement, each only when no kind has that name (without case), their
+roles taking the kind named Person when there is one (any kind otherwise). No other record
+changes. `test/fixtures/world-0.7.0.sqlite` (the sandbox's sample) and
+`world-0.7.0-own-kinds.sqlite` (the same, with the person's own kind named "family" and an
+arrangement of it), both made by World 0.7.0's own code, are what the tests and
+`verify-package.ts` upgrade from schema 6.
+
 ### Kinds
 
 `{ name, plural, color, icon, order }`: what a thing is. They are the person's: a new World
@@ -126,8 +135,10 @@ arrangement of it has. The defaults (`DEFAULT_ARRANGEMENT_KINDS`): Ownership (Ow
 (Insurer, Insured, Policyholder), Care, Service, Employment, Lease, Membership, Subscription,
 Warranty, Loan (Lender, Borrower, Servicer, which takes an organization, and Secured by, its
 subject: "lends to"), Bank account (Bank, an organization, and Account holder, a person or an
-organization: "holds an account for") and Credit card (Issuer, an organization, and Cardholder:
-"issues a card to"). A loan's servicer collects its payments and keeps its escrow account for the
+organization: "holds an account for"), Credit card (Issuer, an organization, and Cardholder:
+"issues a card to"), and three for who people are to each other, their roles taking people:
+Partnership (Partner: "are partners"), Parent and child (Parent, Child: "is a parent of") and
+Family (Relative: "are family"). A loan's servicer collects its payments and keeps its escrow account for the
 lender, so a mortgage's payments are "Borrower pays Servicer", and a servicing transfer is that
 role's assignments' dates. A role (`RoleTemplate`) is `{ id, name, participation, kinds, shares, owns, color? }`: its name, unique
 in the kind; whether it is a participant (someone taking part) or the subject (what it's about);
@@ -138,7 +149,9 @@ Owner, and a new role starts with both off. Nothing about money or owning is eve
 role's name: a consumer that wants the owners looks for `owns`. A role without one (the defaults, and
 roles from before colors) shows its kind's color, a subject slate (`roleColor`), until the
 person's first Save of the kind's dialog stores what its dot showed. At most six roles (`MAX_ROLES`). `verb` (at most 60
-characters) reads the arrangement as "{first role} {verb} {second role}". A new kind, from
+characters) reads the arrangement as "{first role} {verb} {second role}"; a kind with one role
+reads as what those in it are, once two are in it ("Sam and I are partners": `title`). Me alone as
+the subject takes the verb's first person ("I am a member of City Gym", `selfVerb`). A new kind, from
 Settings or typed as a new name, starts with Party (participant) and Subject (`World.NEW_ROLES`).
 Roles live only here: an arrangement points to its kind, and each assignment names a role by id,
 so renaming, reordering or adding a role (`addTemplate`, `changeTemplate`, `moveTemplate`) shows
@@ -199,6 +212,8 @@ share in the drawer (`setRole` with `{ thing, share }`) ends the assignment yest
 one today with the new share, unless World learned of the assignment today or it starts today or
 later (then it is a correction, made in place), and recording a share where there was none, or clearing one, changes
 it in place; Edit dates corrects an assignment's dates and share together (`changeAssignment`).
+Add to role adds an assignment with its days (`addAssignment`: someone who joined on a known day,
+or was in it before); the same thing can't be in the same role twice on a day.
 People write shares as "60", "60%", "33.33 %" or "0,5" (`parseShare`: at most two decimals, at
 most 100%). A role whose `shares` is turned off keeps its assignments' shares, but World neither
 shows nor counts nor answers them; turning it back on brings them back, checked.
@@ -481,6 +496,14 @@ while World asked OnTrack and hasn't kept its answer, `policy` whether the task 
 link policy. A reminder whose target is deleted stays and has no deadlines. "Reminders" below says
 how they become tasks.
 
+A reminder can be set in the step that adds what it's about, so it isn't a second change: the
+field **Remind me before** (`remind`, days; empty for none) in Add term for the types in
+`REMINDED_TERMS` (`termReminder`: a schedule's, a deposit's and a service interval's own
+occurrences; a renewal's `cancel-by` and a notice period's `notice-by`, which are the
+arrangement's), in New arrangement (`ends`; it needs Ends) and in Add document and Edit document
+(`expires`; it needs Expires; Edit shows the days of the reminder that is on, and emptying them
+turns it off). The record and its reminder are written in one transaction.
+
 A refused change throws `Invalid`, which the plugin turns into `InvalidInput` with the same
 words, so the person and agents read why.
 
@@ -502,6 +525,8 @@ icon; Me marked You), Kind (a tag in its color) and Updated, grouped by kind in 
 (`thingDraftIn`; a kind that's gone starts as New does). Search matches every word in
 the name, kind or notes, and "me" finds Me. Without the Archive filter,
 archived things are left out; with it, only they show. The Kind filter counts each kind.
+**Missing** (`missing`: An arrangement) shows the things in no arrangement, past ones counted: what
+a setup hasn't placed yet.
 
 - Row actions: Archive (A) or Unarchive, both revertible from History; Delete, which asks first
   and takes the thing out of its arrangements (a record each). Me offers neither.
@@ -532,7 +557,9 @@ Kind, Renews and Ends, grouped by kind in the person's order, ended ones last un
 arrangement of that kind with its role fields (`arrangementDraftIn`); Ended carries `add: false`.
 Events, grouped by month, has no +. Search
 matches how it reads (with and without its own name), its kind and its notes; the Kind filter
-counts each kind.
+counts each kind. **Missing** (`arrangementMissing`) shows those that don't say something yet:
+Terms (none), Dates (no Starts, Renews or Ends) or Someone in a role (a role nobody is in now);
+several chosen show those that lack any of them, and an ended arrangement misses nothing.
 
 - Row action: Delete, which asks first.
 - The drawer: the `arrangement` form: Name as the heading (its placeholder is how it reads
@@ -542,11 +569,15 @@ counts each kind.
   kind a typed name asks for), one tags field per role of
   its kind, labeled by it, with the things in it now as pills over the `involved` vocabulary (in a
   role that `shares`, each pill shows its share: "Me 60%"), Starts, Renews, Ends, Replaces and
-  Part of (choices over the `arrangements` vocabulary) and Notes. Then **Tasks** and **Terms**
+  Part of (choices among the other arrangements, declared as rows of the table: an agent names one
+by the person's words) and Notes. Then **Tasks** and **Terms**
   (`terms`): each term by its name, read in words over its whole timeline, with Edit, Change from
   a date and Delete (a number or ID's item starts with Show or Hide and Copy, on the person's own
   screen: "Number or ID terms" below); Add term (empty, the card says what terms are for). Then **Dates & history** (`dates`, collapsible and closed with `ui.collapsible-cards`):
-  every assignment, its role (with its share: "Owner · 60%") and dates, ended ones muted; Edit
+  every assignment, its role (with its share: "Owner · 60%") and dates, ended ones muted; **Add to
+  role…** (`add-assignment`) opens `assignment-new` (Role, one of the kind's; Who or what, among
+  the things the role takes; From, today unless the arrangement is new today; Until; Share in a
+  role that shares), whose Add (`save-new-assignment`) is one change; Edit
   dates opens `assignment-edit` ("Edit dates and share" in a role that shares, with Share),
   Delete removes a mistake, and with `ui.list-open` clicking one opens the thing (`open-party`).
   **Linked arrangements**:
@@ -624,10 +655,14 @@ offering 25%, 33.33%, 50%, 66.67%, 75% and 100% in the person's number format; a
 `parseShare`, and one without a share keeps the share it had. Edit dates and share's Share is the
 host's number field (0–100, two decimals, "%").
 The term dialogs' role pickers follow the same rule: a select's options must be its declared set,
-so each role field is declared once per number of roles (`debtor2`…`debtor6`, `rateDebtor2`…,
-`noticeBy2`…), its options the positions `1`…`N` labeled by the role names (`{role1}`…), after
-`"0"` for a field with `none` ("Either party"), shown while the fact `roles` is that number
-(`roleFieldId`). A field that names another term (a schedule's Repays) is declared the same way,
+so each role field is declared once per number of roles, its options the positions `1`…`N`
+labeled by the role names (`{role1}`…), after `"0"` for a field with `none` ("Either party"),
+shown while the fact `roles` is that number (`roleFieldId`). Every type's first and second
+required role share two slots, `roleA1`…`roleA6` and `roleB1`…`roleB6` (`ROLE_SLOTS` in
+`terms.ts`; `form: ROLE_A` or `ROLE_B` on the type's field), declared under a label template and
+drawn with the type's own label (Pays, Lender, Held by…), so the map carries twelve such fields
+rather than one set per type; a role field outside the slots keeps its own (`noticeBy1`…). Add to
+role's Role is declared the same way (`into1`…`into6`). A field that names another term (a schedule's Repays) is declared the same way,
 by how many such terms the arrangement has (the fact `loans`): a switch labeled "Repays {loan}"
 for one, a select of positions labeled `{loan1}`… after "No loan" for two to four.
 
@@ -1129,33 +1164,63 @@ The manifest declares `agent.access: "act"`. `declared.ts` is the map agents rea
 screens' only source of actions and forms; ToolBelt refuses a render that doesn't match it.
 Opening a New dialog is `view`; its Save is the one change, so adding a record costs one approval.
 Fields are set in drawers (`write` forms), each edit one approval unless the person allows more.
-The `things` vocabulary lists every thing by its label, and the person is Me. `involved` lists
-the same as flags, for an arrangement's roles; `involve-tag` and `about-tag` list things,
-arrangements and (for About) the newest 1,000 events by label, a key per type; an agent's value for
-a tags field replaces the list, so the descriptions say to name what stays too. `kinds` and
-`arrangement-kinds` list the kinds by id (for filters and moves), `kind-names` and
-`arrangement-kind-names` by name for the Kind comboboxes, `kind-flags` the kinds a role takes,
-`arrangements` every arrangement by its unique label (`arrangementLabels`) and `icon-tag` the
-icons by label. A vocabulary holds at most 500 entries (`DECLARED_LIMITS`), so the map names at most
-500 things. The New dialog's Name says that something to do about a thing is a task in
-OnTrack. Following a link between screens (`open-arrangement`, `open-party`, `open-event`,
-`open-involved`, `open-linked`) is the person's only.
-Deletes are `destructive` and always ask; Open and Show in Finder are `external`. A thing's
-documents and measurements are lists (`agent.lists`): agents run an item's action with row and
-item. An arrangement's `terms` are a list too: Add term opens `term-new` (its description lists
-the types by id, `TERM_TYPE_WORDS`, and the `term-types` vocabulary says what each is for: a
-declared description holds at most 1,000 characters), and an agent picks the type first, then the
-fields the type shows (role fields such as `debtorN`, `rateDebtorN` or `noticeByN` for the kind's N
-roles, as positions, `"0"` for either party; amounts as text in the currency's way, "2,000.50" in
-USD or "2.000,50" in EUR, or plain digits; choices by value; Repeats as a `Recurrence`; Repays as
-`repaysOne` or a position in `repaysN`); Edit,
-Change from a date and Delete are item actions. A number or ID reads as its mask to an agent
-wherever it's hidden; an agent may set `idValue` (the person approves it), and leaving the mask
-there keeps the number. Show, Hide and Copy are the person's only (`agent: false`). A role
-that shares is set with `shareN`, each pill's value its share ("60%"). Reminders are lists
-(`reminders` on Arrangements, `expiry-reminders` on People & things): Remind me… (`remind`, `view`)
-opens the dialog and its Save (`save-reminder`) is the one change. Opening an occurrence in Money
-or Events (`open-occurrence`) is the person's only.
+Deletes are `destructive` and always ask; Open and Show in Finder are `external`. Following a link
+between screens (`open-arrangement`, `open-party`, `open-event`, `open-involved`, `open-linked`)
+is the person's only.
+
+**What the map prints.** ToolBelt computes the map from the declaration and shortens it: a
+field's or a list's description to 400 characters, an action's to its first sentence and 110, a
+fact's, a vocabulary's and a vocabulary entry's to 200, a screen's purpose to
+`DECLARED_LIMITS.purpose`; of a vocabulary it prints the first 30 entries. What is cut never
+reaches an agent, so every description here fits, and `test/map.test.ts` fails one that doesn't.
+A rule that holds for several fields is said once, on the first, and the others point to it
+("As roleA1.").
+
+**Setting a World up from what the person says.** The map says where each thing goes: New's
+Name says to search first, that who someone is to the person is an arrangement, that a birthday
+goes in Notes and that something to do is a task in OnTrack. The `arrangement-kind-names`
+vocabulary gives each kind of arrangement with its roles in order and what each takes
+(`rolesWords`: "Roles: Insurer (takes Organization), Insured (what it's about), Policyholder
+(takes Person or Organization)"), which is what an agent needs to choose a kind and fill its
+roles; a role field is labelled by its role, and an agent may pass it by that name (`{"Insurer":
+…}`) or as `role1`…. The Missing filters (Screens, above) answer "what haven't we covered": things
+in no arrangement, arrangements without terms, dates or someone in a role. A row a step makes
+can't be named by a later step of the same batch, so a setup goes in passes: people and things,
+then arrangements, then terms.
+
+**One change for one thing said.** Add to role takes a role, who and the days together; Remind
+me before sets a reminder as the term, arrangement or document is added (Reminders, above).
+Replacing an arrangement is New arrangement with Replaces and the old one's Ends, two steps of one
+batch.
+
+**Vocabularies.** `involved` lists every thing by its label as flags, for an arrangement's roles,
+and the person is Me; `shared-involved` the same for a role that shares, each with its share;
+`involve-tag` and `about-tag` list things, arrangements and (for About) the newest events by
+label, a key per type. An agent's value for a tags field replaces the list, so the descriptions
+say to name what stays too. A declared tags field's keys must be its whole vocabulary, which is
+why things are entries here though the map prints only the first 30: an agent names any other by
+the person's words, and ToolBelt resolves it. `kinds` and `arrangement-kinds` list the kinds by id
+(for filters and moves), `kind-names` and `arrangement-kind-names` by name for the Kind
+comboboxes, `kind-flags` the kinds a role takes, `term-types` the types of term with what each is
+for, `quantities` the readings World has, and `icon-tag` the icons by label. Replaces, Part of and
+Add to role's Who take a row of a table (`options: { rows }`), named by the person's words and
+never listed.
+
+**Lists.** A thing's documents and measurements are lists (`agent.lists`): agents run an item's
+action with row and item. An arrangement's `terms` are a list too: Add term opens `term-new`, and
+an agent picks the type first (the `term-types` vocabulary says what each is for), then the fields
+the type shows: its roles as `roleA<N>` and `roleB<N>` for the kind's N roles (or by the label the
+dialog shows: Pays, Lender), positions or role names, `"0"` for either party in `noticeBy<N>`;
+amounts as text in the currency's way, "2,000.50" in USD or "2.000,50" in EUR, or plain digits;
+choices by value; Repeats as a `Recurrence`; Repays as `repaysOne` or a position in `repaysN`.
+Edit, Change from a date and Delete are item actions. A number or ID reads as its mask to an agent
+wherever it's hidden; an agent may set `idValue` (the person approves it), and its description
+says to pass a number only when the person gave it in the conversation; leaving the mask there
+keeps the number. Show, Hide and Copy are the person's only (`agent: false`). A role that shares
+is set with `shareN`, each pill's value its share ("60%"). Reminders are lists (`reminders` on
+Arrangements, `expiry-reminders` on People & things): Remind me… (`remind`, `view`) opens the
+dialog and its Save (`save-reminder`) is the one change. Opening an occurrence in Money or Events
+(`open-occurrence`) is the person's only.
 
 ## Tests
 
@@ -1184,7 +1249,11 @@ states and both times of every revision, a failure), the schema 4 fixture (recor
 reminder added after, a failure that leaves it at 4) and the two 0.6.0 fixtures (Loan's roles as
 one revision, the two kinds added, every other record and revision as it was, kept terms reading
 with their new fields empty, the person's own "bank account" kind and "servicer" role left alone,
-a renamed Loan or Lender left alone, a failure that leaves it at 5). `test/coordination.test.ts`: facets of each
+a renamed Loan or Lender left alone, a failure that leaves it at 5) and the two 0.7.0 fixtures (the
+three family kinds added and nothing else changed, the person's own "family" left without a twin,
+a renamed Person kind, a failure that leaves it at 6). `test/map.test.ts`: every description fits
+what ToolBelt's map prints, every vocabulary entry's too, and each kind of arrangement names its
+roles in order. `test/coordination.test.ts`: facets of each
 type within the SDK's limits (archived things and document dates, arrangement phases and dates with
 the last day to cancel, events), occurrence ids and Money's keys, `list`'s window and `get` of old,
 unknown and deleted ids, statuses from a fake `obligations` (settled, partly paid with progress,
@@ -1214,13 +1283,13 @@ arrangement Money says changed, not allowed in the Money card, a failure and abs
 fake host: every render is checked against the declaration (`host.rejected`) and every message
 against the host's validators (`host.invalid`); it covers the four screens (Settings with its two tables and their dialogs), their drawers, New
 dialogs and refusals, kind changes and role removals that ask first, Log an event from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
-Archive and its revert, deletes, links between screens, search and filters, the Terms card and its dialogs (Add term, Edit by
+Archive and its revert, deletes, links between screens, search and filters (Missing among them), Add to role, the Terms card and its dialogs (Add term, Edit by
 Period on, Change from a date, Delete), share pills and Edit dates' Share, the settings' share and
 owns switches, Add term for every type (fields a choice or a switch shows, either party, a reading's unit, money and number fields), an interest rate following Interest on (reset in Add term, only shown and hidden in Edit), a schedule repaying a loan (the switch, the choice among several, the payment worked out and filled, paid to the servicer, escrow, the loan deleted), a balloon loan, a credit line, a number or ID (its names, the mask, Show, Hide and Copy as the person's, sensitive records, an agent's Edit keeping the number), the smaller fields (a deposit's return, how notice is given and by when, a renewal in years, a yearly rate, a service counted from a day), a new type's Edit and Change from a date in euros (an agent's text, a currency picked in the field), a new term's currency by the newest term and the preferred one with each region's placeholder, the sandbox sample terms (a lease, a mortgage with its servicer, a car's services, a checking account and a credit card) and shares, the sample in miles and dollars or kilometres and euros and a live region change,
 measurements and documents (opening through an injected opener, the sandbox's refusal to open, the
 sample's relative paths), and hosts without `ui.history` or `ui.list-open`. `scripts/verify-package.ts` runs the built
 archive as ToolBelt does, adds a thing through events and checks `world.sqlite` keeps it, then runs
-`migrate.js` on copies of the 0.1.0, 0.4.0, schema 3, schema 4 and both 0.6.0 fixtures as ToolBelt's
+`migrate.js` on copies of the 0.1.0, 0.4.0, schema 3, schema 4, both 0.6.0 and both 0.7.0 fixtures as ToolBelt's
 migration request does, checking that no happening is left, that Loan has its Servicer and
-Secured by and that Bank account and Credit card are there once each, the person's own left as
-they made them.
+Secured by and that Bank account, Credit card, Partnership, Parent and child and Family are there
+once each, the person's own left as they made them.
