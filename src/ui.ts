@@ -928,9 +928,10 @@ const REPEAT_PRESETS = [
 /**
  * A term's dialogs: Add term, Edit and Change from a date. Their head (type, name, the period, notes)
  * then the type's fields, drawn from the registry (terms.ts): role fields list the arrangement's
- * roles by name. How it would read shows below as it's filled in.
+ * roles by name. The dialog starts with what kind of term it is: a box titled by the type, holding
+ * how the term would read as it's filled in, or what the type says until it reads.
  */
-function termDialog(w: World, d: TermDraft) {
+function termDialog(w: World, d: TermDraft, ctx: Context) {
 	const a = w.arrangement(d.arrangement);
 	const term = d.term ? w.term(d.term) : undefined;
 	const type = termType(d.type)!;
@@ -1009,6 +1010,8 @@ function termDialog(w: World, d: TermDraft) {
 		submit: { label: "Save" },
 		children: [
 			...errorText(d.error),
+			// Which type of term this is, first and apart from the fields: the type's name over how the term reads.
+			{ type: "card", id: "term-type", title: type.label, tone: "info", ...(ctx.capabilities.has("ui.card-boxed") && { boxed: true }), children: [reads ? { type: "text", text: `${reads}.` } : { type: "text", text: type.summary, tone: "muted" }] } satisfies Node,
 			...(about ? [{ type: "text", text: about, tone: "muted" } satisfies Node] : []),
 			ui.form("term-head", {
 				facts,
@@ -1022,7 +1025,6 @@ function termDialog(w: World, d: TermDraft) {
 			ui.form("term-fields", { facts, values, fields }),
 			ui.form("term-notes", { facts, values: mode !== "change" ? { notes: d.notes } : {}, fields: mode !== "change" ? { notes: { markdown: true, rows: 2, placeholder: "Anything else it says" } } : {} }),
 			...(count < rolesNeeded(type) ? [{ type: "text", text: `${type.label} names ${rolesNeeded(type) === 1 ? "one" : "two"} of the arrangement's roles: its kind has ${count === 1 ? "one" : "none"}. Add roles to its kind in Settings.`, tone: "warning" } satisfies Node] : []),
-			...(reads ? [{ type: "text", text: `Reads: ${reads}.`, tone: "muted" } satisfies Node] : []),
 		],
 	});
 }
@@ -1077,7 +1079,7 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 		...(draft?.dialog === "arrangement-new" && { dialog: arrangementDialog(w, draft) }),
 		...(draft?.dialog === "kind-change" && { dialog: kindChangeDialog(w, draft) }),
 		...(draft?.dialog === "assignment-edit" && { dialog: assignmentDialog(w, draft) }),
-		...((draft?.dialog === "term-new" || draft?.dialog === "term-edit" || draft?.dialog === "term-change") && { dialog: termDialog(w, draft) }),
+		...((draft?.dialog === "term-new" || draft?.dialog === "term-edit" || draft?.dialog === "term-change") && { dialog: termDialog(w, draft, ctx) }),
 		...(draft?.dialog === "event-new" && { dialog: eventDialog(draft, subjects, ctx) }),
 		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
 		...(draft?.dialog === "reminder" && { dialog: reminderDialog(draft) }),

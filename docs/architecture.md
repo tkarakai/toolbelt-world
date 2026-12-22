@@ -206,7 +206,8 @@ segment. The two ways a term changes keep World's two times apart:
 A new term (`addTerm`) has one segment, its revision valid from that segment's `from` (or null).
 
 **Types of term** (`TERM_TYPES`, a registry in code, not data: a new type needs no schema change,
-only an entry): each `TermType` has an `id`, a `label`, `fields` (`TermField`: id, label, a field
+only an entry): each `TermType` has an `id`, a `label`, a `summary` (what it says in one line, for
+its dialogs: "Who pays whom, how much and how often."), `fields` (`TermField`: id, label, a field
 type, and when it's shown: `when: { field, is }`, a switch's value or a choice's), `initial` (a new
 term's fields, given the kind's roles, the currency a new term starts with and the arrangement's
 start), `check` (refuses what doesn't hold and normalizes, so equal terms store equal bytes),
@@ -454,13 +455,16 @@ counts each kind.
 - New arrangement starts empty, Name first and no kind; choosing a kind shows its roles, and a
   Kind typed as a new name shows a new kind's roles and adds the kind on Save.
 - **The term dialogs** (`term-new` "Add term", `term-edit` "Edit Rent", `term-change` "Change Rent
-  from a date") share three forms. `term-head`: Type (new only, a select over `term-types`; changing
+  from a date") start with which type of term it is, since a title names only the term: a box
+  (the card `term-type`, tone `info`, `boxed` with `ui.card-boxed`) titled by the type's label,
+  holding how the whole term would read as it's filled in ("Tenants pay Landlord $2,000.00 monthly
+  from Jan 1, 2027."), or, until its fields make sense, the type's `summary` in muted text. A
+  refusal comes before it. They share three forms. `term-head`: Type (new only, a select over `term-types`; changing
   it starts its fields again from the type's `initial`), Name (new and edit), Period on
   (edit: the day whose period it corrects, today unless set; changing it loads that period) and
   From (edit: when that period starts; change: from when the new fields hold, which loads the
   fields in effect that day until one is changed). `term-fields`: the type's fields, each shown by
-  the facts `termType` and its `when`. `term-notes`: Notes (new and edit), below the fields; the
-  dialog ends with how the segment reads ("Reads: …"). Every switch
+  the facts `termType` and its `when`. `term-notes`: Notes (new and edit), below the fields. Every switch
   or choice another field depends on is a fact of the dialogs, named by its form id: a switch while
   it's on (`variable`, `autoRenews`), a choice always by a value (`rateType`, `loanTermBy`: the
   current type's value, another type's first option). A money field starts in the term's currency

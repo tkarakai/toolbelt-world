@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A term's dialog says what type of term it is, first.** Add term, Edit and Change from a date start with a tinted box named by the type (Commitment schedule, Interest rate, Loan…) that holds how the term reads as you fill it in: "Tenants pay Landlord $2,000.00 monthly from Jan 1, 2027." Until it reads, the box says what that type is for. Edit and Change from a date never showed the type before, and the sentence was the dialog's last line ("Reads: …").
 
 ## 0.6.0 — 2026-12-21
 - **Dates read shorter on screen.** A date within half a year of today drops its year ("Dec 28", "28 Dec" in Germany), and what's due shows its weekday ("Due Mon, Jan 4"): payments, tasks, a reminder's next task, documents' expiry, readings, arrangements' Renews and Ends, Money's lines and the Events table (whose months already say the year). Further dates keep their year. What World tells OnTrack and agents, term readings and card headers keep the full date.
