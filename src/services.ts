@@ -7,14 +7,14 @@ import { InvalidInput, ServiceCallError, type Context, type LinkPolicy, type Rec
 import { ARRANGEMENTS, EVENTS, SUBJECT_TYPES, THINGS } from "./declared";
 import { arrangementFacets, eventFacets, occurrenceFacets, thingFacets } from "./facets";
 import { DATES, type Arrangement, type Document, type Event, type Thing, type World } from "./model";
-import { moneyKey, occurrenceOf, occurrencesNow, parseOccurrenceId, SCHEDULE, type Occurrence } from "./occurrences";
+import { DEPOSIT, depositOccurrences, isPayment, moneyKey, occurrenceOf, occurrencesNow, parseOccurrenceId, type Occurrence } from "./occurrences";
 import { NO_PAID, type PaidView } from "./obligations";
 import { termType } from "./terms";
 import { Invalid, stable } from "./store";
 import { matches } from "./ui";
 
 /** The API World provides `subjects` at. */
-export const SUBJECTS_API = "1.7.0";
+export const SUBJECTS_API = "1.8.0";
 export const SUBJECTS_LIMIT = 500;
 /** The types a subject can be (1.1; `occurrence` 1.7); 1.0 callers only ever see things. */
 export const TYPES = ["thing", "arrangement", "event", "occurrence"] as const;
@@ -72,9 +72,16 @@ export type RoleRef = { role: string; roleLabel: string; things: string[] };
  * don't know; each type's fields are in docs/architecture.md), name, notes, how it reads, and
  * its complete timeline: segments in order, each from `from` ("" for the first: from its start)
  * until `until` (the first day it no longer holds; "" for the last), with its type's fields. A
- * field that names a role is a `RoleRef`, or null for a role field with none (a notice by either party).
+ * field that names a role is a `RoleRef`, or null for a role field with none (a notice by either party);
+ * one that names another term of the arrangement (1.8: a schedule's `repays`) is a `TermRef`, or null.
+ * A number or ID the person hides (1.8) answers its mask, never its value. A deposit (1.8) also
+ * answers its money as `flows`: its payment and its return, each with the occurrence's date.
  */
-export type TermDetail = { id: string; type: string; typeLabel: string; name: string; notes: string; reads: string; timeline: { from: string; until: string; fields: Record<string, unknown> }[] };
+export type TermDetail = { id: string; type: string; typeLabel: string; name: string; notes: string; reads: string; timeline: { from: string; until: string; fields: Record<string, unknown> }[]; flows?: Flow[] };
+/** Another term of the arrangement, as a term's field names it (1.8): its id and its name now. */
+export type TermRef = { term: string; name: string };
+/** Money a deposit moves (1.8): on `date`, `from` one role `to` another, `amount` minor units of `currency`, named as its occurrence is ("Deposit", "Deposit return"). */
+export type Flow = { date: string; from: RoleRef | null; to: RoleRef | null; amount: number; currency: string; name: string };
 /** An arrangement with its roles, shares and terms (1.4, `arrangements`). */
 export type ArrangementDetail = { id: string; name: string; label: string; kind: string; kindLabel: string; starts: string; renews: string; ends: string; ended: boolean; screen: string; roles: RoleDetail[]; terms: TermDetail[]; facets: RecordFacets };
 
@@ -158,7 +165,7 @@ function subjectsOf(world: World) {
 			name: o.label,
 			label: where ? `${o.label} (${where})` : o.label,
 			kind: o.type,
-			kindLabel: o.type === SCHEDULE ? "Payment due" : "Service due",
+			kindLabel: isPayment(o) ? "Payment due" : "Service due",
 			icon: termType(o.type)?.icon ?? "receipt",
 			archived: false,
 			self: false,
@@ -170,13 +177,15 @@ function subjectsOf(world: World) {
 			facets,
 		};
 	};
-	/** What's coming up, soonest first: renewals and ends of the arrangements, expiries of the documents. */
+	/** What's coming up, soonest first: renewals, last days to give notice and ends of the arrangements, expiries of the documents. */
 	const dates = (arrangements: Arrangement[], documents: { title: string; expires: string }[], labels: Map<number, string>): SubjectDate[] => {
 		const today = world.today();
 		const out: SubjectDate[] = [];
 		for (const a of arrangements) {
 			const title = world.title(a, labels);
 			for (const d of DATES) if (d !== "starts" && a[d] && a[d] >= today) out.push({ what: `${title} ${d === "renews" ? "renews" : "ends"}`, date: a[d] });
+			const notice = world.noticeBy(a);
+			if (notice && notice.date >= today) out.push({ what: `Give notice on ${title}`, date: notice.date });
 		}
 		for (const d of documents) if (d.expires && d.expires >= today) out.push({ what: `${d.title} expires`, date: d.expires });
 				return out.sort((x, y) => x.date.localeCompare(y.date) || x.what.localeCompare(y.what));
@@ -199,10 +208,18 @@ function subjectsOf(world: World) {
 					const type = termType(t.type);
 					if (!type || (types && !types.includes(t.type))) return [];
 					const roleFields = new Set(type.fields.filter((f) => f.type === "role").map((f) => f.id));
+					const termFields = new Set(type.fields.filter((f) => f.type === "term").map((f) => f.id));
 					const ref = (id: unknown): RoleRef | null => {
 						const r = kind.roles.find((x) => x.id === id);
 						return r ? { role: String(r.id), roleLabel: r.name, things: world.inRole(a, r.id).map(String) } : null;
 					};
+					const named = (id: unknown): TermRef | null => {
+						const other = typeof id === "number" ? world.term(id) : undefined;
+						return other ? { term: String(other.id), name: other.name } : null;
+					};
+					// What a type answers isn't always what it keeps: a hidden number's value stays in World.
+					const answered = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(type.answer ? type.answer(fields) : fields).map(([k, v]) => [k, roleFields.has(k) ? ref(v) : termFields.has(k) ? named(v) : v]));
+					const flows = t.type === DEPOSIT ? depositOccurrences(world, t, a).map((o): Flow => ({ date: o.date, from: ref(o.pays), to: ref(o.receives), amount: o.amount ?? 0, currency: o.currency ?? "", name: o.label })) : undefined;
 					return [
 						{
 							id: String(t.id),
@@ -211,7 +228,8 @@ function subjectsOf(world: World) {
 							name: t.name,
 							notes: t.notes,
 							reads: world.timelineWords(t),
-							timeline: t.timeline.map((s) => ({ from: s.from, until: s.until, fields: Object.fromEntries(Object.entries(s.fields).map(([k, v]) => [k, roleFields.has(k) ? ref(v) : v])) })),
+							timeline: t.timeline.map((s) => ({ from: s.from, until: s.until, fields: answered(s.fields) })),
+							...(flows && { flows }),
 						},
 					];
 				});
@@ -254,7 +272,8 @@ export function subjectAnswers(world: World): Map<string, string> {
 	for (const a of arrangements) out.set(String(a.id), stable({ ...arrangementSubject(a, labels, arrangementLabels), dates: dates([a], [], labels), notes: a.notes, parties: a.assignments.map((x) => labels.get(x.thing) ?? ""), detail: arrangementDetail(a, labels, arrangementLabels) }));
 	for (const h of world.events()) out.set(String(h.id), stable({ ...eventSubject(h, eventLabels), notes: h.notes }));
 	// Occurrences (1.7), as World alone answers them: whether Money says they're paid is Money's to signal.
-	for (const o of occurrencesNow(world)) out.set(o.id, stable(o));
+	// What a payment asks for and who pays it are its arrangement's answer (its terms), not its own.
+	for (const o of occurrencesNow(world)) out.set(o.id, stable({ id: o.id, term: o.term, type: o.type, arrangement: o.arrangement, date: o.date, label: o.label, termName: o.termName, done: o.done, lateAfter: o.lateAfter }));
 	return out;
 }
 
@@ -264,15 +283,15 @@ export function changedSubjects(before: Map<string, string>, after: Map<string, 
 	return [...ids].filter((id) => before.get(id) !== after.get(id));
 }
 
-/** What `subjects` needs of Money: whether schedule occurrences are paid, by Money's keys. */
+/** What `subjects` needs of Money: whether payments' occurrences are paid, by Money's keys. */
 export type PaidSource = (ctx: Context, keys: string[]) => Promise<PaidView>;
 
-/** The facets of some occurrences: a schedule's ask Money for theirs, at once. */
+/** The facets of some occurrences: payments ask Money for theirs, at once. */
 export async function occurrenceStates(world: World, list: Occurrence[], ctx: Context, paid?: PaidSource) {
-	const keys = list.filter((o) => o.type === SCHEDULE).map((o) => moneyKey(o.term, o.date));
+	const keys = list.filter(isPayment).map((o) => moneyKey(o.term, o.date));
 	const money = keys.length && paid ? await paid(ctx, keys) : undefined;
 	const today = world.today();
-	return new Map(list.map((o) => [o.id, occurrenceFacets(o, today, o.type === SCHEDULE ? (money ?? NO_PAID) : undefined, moneyKey(o.term, o.date))]));
+	return new Map(list.map((o) => [o.id, occurrenceFacets(o, today, isPayment(o) ? (money ?? NO_PAID) : undefined, moneyKey(o.term, o.date))]));
 }
 
 /** The subjects service, over the running plugin's World; `paid` asks Money whether schedule occurrences are paid. */

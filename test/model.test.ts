@@ -64,7 +64,41 @@ test("a new World starts with kinds and kinds of arrangement, once, in order, an
 	w.store.close();
 	w = new World(new Store(join(dir, "world.sqlite")));
 	expect(w.kinds()).toHaveLength(7);
-	expect(w.arrangementKinds()).toHaveLength(10);
+	expect(w.arrangementKinds()).toHaveLength(12);
+});
+
+test("a new World's Loan has a servicer and what secures it; Bank account and Credit card are kinds of arrangement", () => {
+	const org = kindId(w, "Organization");
+	const person = kindId(w, "Person");
+	expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Bank account", "Credit card"]);
+	expect(w.arrangementKindNamed("Loan")!.roles.map((r) => [r.id, r.name, r.participation, r.kinds])).toEqual([
+		[1, "Lender", "participant", []],
+		[2, "Borrower", "participant", []],
+		[3, "Servicer", "participant", [org]],
+		[4, "Secured by", "subject", []],
+	]);
+	const account = w.arrangementKindNamed("bank account")!;
+	expect([account.verb, account.color, account.icon]).toEqual(["holds an account for", "lime", "wallet"]);
+	expect(account.roles).toEqual([
+		{ id: 1, name: "Bank", participation: "participant", kinds: [org], shares: false, owns: false },
+		{ id: 2, name: "Account holder", participation: "participant", kinds: [person, org], shares: false, owns: false },
+	]);
+	const card = w.arrangementKindNamed("Credit card")!;
+	expect([card.verb, card.color, card.icon]).toEqual(["issues a card to", "pink", "credit-card"]);
+	expect(card.roles.map((r) => [r.name, r.participation, r.kinds, r.shares, r.owns])).toEqual([
+		["Issuer", "participant", [org], false, false],
+		["Cardholder", "participant", [person, org], false, false],
+	]);
+	// Each default kind has a color and an icon of its own, among the kinds of arrangement and the kinds of thing alike.
+	const all = [...w.kinds(), ...w.arrangementKinds()];
+	for (const k of [account, card]) {
+		expect(all.filter((x) => x.color === k.color)).toHaveLength(1);
+		expect(all.filter((x) => x.icon === k.icon)).toHaveLength(1);
+	}
+	// They read as English does.
+	const bank = w.addThing({ name: "Harbor Bank", kind: org }).id;
+	expect(w.title(w.addArrangement({ kind: account.id, parties: [[bank], [w.selfId()]] }))).toBe("Harbor Bank holds an account for me");
+	expect(w.title(w.addArrangement({ kind: card.id, parties: [[bank], [w.selfId()]] }))).toBe("Harbor Bank issues a card to me");
 });
 
 test("kinds are the person's: added with a free color, renamed, reordered, deleted by moving their things", () => {
@@ -114,7 +148,7 @@ test("kinds of arrangement are the person's: verb, roles to start from, and dele
 	const gone = w.deleteArrangementKind(club.id, loan.id)!;
 	expect(gone.moved.map((x) => x.id)).toEqual([a.id]);
 	// Its roles are its new kind's: Loan has no Member, so Me leaves it.
-	expect(w.roles(w.arrangement(a.id)!).map((r) => r.name)).toEqual(["Lender", "Borrower"]);
+	expect(w.roles(w.arrangement(a.id)!).map((r) => r.name)).toEqual(["Lender", "Borrower", "Servicer", "Secured by"]);
 	expect(w.arrangement(a.id)!.kind).toBe(loan.id);
 	expect(w.arrangement(a.id)!.assignments).toEqual([]);
 });
@@ -211,12 +245,12 @@ test("a role's pills: added today come in from its start; taken out end yesterda
 test("a kind's roles are every arrangement's: added, renamed, removed with who was in them", () => {
 	const me = w.selfId();
 	const car = w.addThing({ name: "Car", kind: kindId(w, "Vehicle") }).id;
-	const kind = akindId(w, "Loan");
+	const kind = akindId(w, "Subscription");
 	const one = w.addArrangement({ kind, parties: [[], [me]] });
 	const two = w.addArrangement({ kind, parties: [[], [me]] });
 	// Added to the kind: both have it, nobody in it yet.
 	w.addTemplate(kind, { name: "Collateral", participation: "subject", kinds: [] });
-	expect(w.roles(w.arrangement(one.id)!).map((r) => r.name)).toEqual(["Lender", "Borrower", "Collateral"]);
+	expect(w.roles(w.arrangement(one.id)!).map((r) => r.name)).toEqual(["Subscriber", "Provider", "Collateral"]);
 	w.setRole(one.id, 3, [car]);
 	w.changeTemplate(kind, 3, { name: "Security" });
 	expect(w.rolesOf(w.arrangement(one.id)!, car)[0].role).toMatchObject({ name: "Security", participation: "subject" });
@@ -227,7 +261,7 @@ test("a kind's roles are every arrangement's: added, renamed, removed with who w
 	const removed = w.removeTemplate(kind, 3);
 	expect(removed.touched.map((a) => a.id)).toEqual([one.id]);
 	expect(w.arrangement(one.id)!.assignments.map((s) => s.thing)).toEqual([me]);
-	expect(w.roles(w.arrangement(two.id)!).map((r) => r.name)).toEqual(["Lender", "Borrower"]);
+	expect(w.roles(w.arrangement(two.id)!).map((r) => r.name)).toEqual(["Subscriber", "Provider"]);
 });
 
 test("changing an arrangement's kind moves each to the role of the same name, and asks before anyone leaves", () => {

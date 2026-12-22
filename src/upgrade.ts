@@ -10,10 +10,15 @@
 // Terms are a new type of record: there are none to upgrade. Schema 3 → 4: the records schemas 1–3
 // called happenings are events (`type` "event"); their revisions keep their states, which have
 // the same fields. Schema 4 → 5: reminders ("Remind me when…") are a new type of record, kept from
-// then on; nothing older changes. Every revision is rewritten into the new shape: what was true and
-// when stays as it was.
+// then on; nothing older changes. Schema 5 (World 0.5.0–0.6.0) → 6: the kind of arrangement named
+// Loan, as World seeded it (Lender and Borrower, and no role named Servicer or Secured by), gets a
+// revision adding those two roles, as a new World has them; and the kinds Bank account and Credit
+// card are added after the person's last kind, each only when no kind of arrangement has that name
+// (in any case). A person's own kinds are left as they are. Terms keep their fields: what a type
+// has added since reads with its older value (`TermType.added`), without a rewrite. Every revision
+// rewritten is rewritten into the new shape: what was true and when stays as it was.
 import { Database } from "bun:sqlite";
-import { ARRANGEMENT, ARRANGEMENT_KIND, DEFAULT_ARRANGEMENT_KINDS, EVENT, DEFAULT_KINDS, KIND, localDate, THING, type ArrangementState, type KindState, type RoleTemplate } from "./model";
+import { ARRANGEMENT, ARRANGEMENT_KIND, DEFAULT_ARRANGEMENT_KINDS, EVENT, DEFAULT_KINDS, KIND, localDate, MAX_ROLES, THING, type ArrangementKindState, type ArrangementState, type KindState, type RoleTemplate } from "./model";
 import { SCHEMA, stable } from "./store";
 
 /** Schema 1's kinds, by value: the default they became. */
@@ -33,6 +38,13 @@ const OLD_TYPES: Record<string, { kind: string; a: string; b: string }> = {
 	other: { kind: "Other", a: "First party", b: "Second party" },
 };
 
+/** What schema 6 added to the kinds of arrangement a World starts with: two roles of Loan, and two kinds. */
+const LOAN = "Loan";
+const LOAN_ROLES_AT_6 = ["Servicer", "Secured by"];
+const KINDS_AT_6 = ["Bank account", "Credit card"];
+/** The kinds of arrangement schemas 2–5 started with: today's without what schema 6 added, which its own step adds to every World alike. */
+const ARRANGEMENT_KINDS_AT_2 = DEFAULT_ARRANGEMENT_KINDS.filter((k) => !KINDS_AT_6.includes(k.name)).map((k) => (k.name === LOAN ? { ...k, roles: k.roles.filter((r) => !LOAN_ROLES_AT_6.includes(r.name)) } : k));
+
 type Revision = { record: number; rev: number; state: string; created: number };
 /** A schema 2 role: no shares yet. */
 type Role2 = Omit<RoleTemplate, "shares" | "owns">;
@@ -46,12 +58,13 @@ export function upgrade(file: string, now = Date.now()): number {
 	try {
 		const schema = Number(db.query<{ value: string }, []>("select value from meta where key = 'schema'").get()?.value ?? SCHEMA);
 		if (schema === SCHEMA) return schema;
-		if (![1, 2, 3, 4].includes(schema)) throw new Error(`world.sqlite has data schema ${schema}; this version upgrades 1, 2, 3 and 4 to ${SCHEMA}`);
+		if (![1, 2, 3, 4, 5].includes(schema)) throw new Error(`world.sqlite has data schema ${schema}; this version upgrades 1, 2, 3, 4 and 5 to ${SCHEMA}`);
 		db.transaction(() => {
 			if (schema === 1) upgrade1to2(db, now);
 			if (schema <= 2) upgrade2to3(db, now);
 			if (schema <= 3) upgrade3to4(db);
-			upgrade4to5(db);
+			if (schema <= 4) upgrade4to5(db);
+			upgrade5to6(db, now);
 		})();
 		return schema;
 	} finally {
@@ -87,7 +100,7 @@ function upgrade1to2(db: Database, now: number) {
 	// their kind's roles by id. A role whose kinds a 0.1.0 arrangement's thing doesn't fit takes
 	// any kind instead, so nothing is lost.
 	const typeRows = [
-		...DEFAULT_ARRANGEMENT_KINDS,
+		...ARRANGEMENT_KINDS_AT_2,
 		...(usedTypes.has("other") ? [{ name: "Other", verb: "", color: "stone" as const, icon: "link", roles: [{ name: "First party", participation: "participant" as const }, { name: "Second party", participation: "participant" as const }] }] : []),
 	];
 	const rolesOf = new Map<string, Role2[]>(typeRows.map((k) => [k.name, k.roles.map((r, j) => ({ id: j + 1, name: r.name, participation: r.participation, kinds: ("kinds" in r ? (r.kinds ?? []) : []).map((n) => kinds.get(n)!) }))]));
@@ -158,5 +171,45 @@ function upgrade3to4(db: Database) {
 function upgrade4to5(db: Database) {
 	// Reminders are records of a new type (`reminder`): a schema 4 database has none, and nothing else changes.
 	if (db.query<{ n: number }, []>("select count(*) as n from record where type = 'reminder'").get()!.n) throw new Error("world.sqlite at data schema 4 already has reminders");
+	db.run("update meta set value = '5' where key = 'schema'");
+}
+
+function upgrade5to6(db: Database, now: number) {
+	// Each kind as it is now: its newest revision.
+	const current = (type: string) =>
+		db
+			.query<{ record: number; rev: number; state: string }, [string]>("select v.record, v.rev, v.state from revision v join record r on r.id = v.record where r.type = ? and v.rev = (select max(rev) from revision where record = v.record) order by v.record")
+			.all(type)
+			.map((r) => ({ record: r.record, rev: r.rev, state: JSON.parse(r.state) }));
+	const thingKinds = new Map(current(KIND).map((k) => [String((k.state as KindState).name).toLowerCase(), k.record]));
+	const kinds = current(ARRANGEMENT_KIND) as { record: number; rev: number; state: ArrangementKindState }[];
+	const named = (roles: RoleTemplate[], name: string) => roles.some((r) => r.name.toLowerCase() === name.toLowerCase());
+	const role = (id: number, r: (typeof DEFAULT_ARRANGEMENT_KINDS)[number]["roles"][number]): RoleTemplate => ({
+		id,
+		name: r.name,
+		participation: r.participation,
+		// A kind it takes that the person deleted or renamed is left out: the role then takes any.
+		kinds: (r.kinds ?? []).flatMap((n) => thingKinds.get(n.toLowerCase()) ?? []),
+		shares: r.shares ?? false,
+		owns: r.owns ?? false,
+	});
+	// Loan, as World seeded it, gets its Servicer and Secured by roles: a new revision, recorded now.
+	const loan = DEFAULT_ARRANGEMENT_KINDS.find((k) => k.name === LOAN)!;
+	const added = loan.roles.filter((r) => LOAN_ROLES_AT_6.includes(r.name));
+	for (const k of kinds) {
+		const roles = k.state.roles;
+		if (k.state.name.toLowerCase() !== LOAN.toLowerCase() || !named(roles, "Lender") || !named(roles, "Borrower")) continue;
+		if (added.some((r) => named(roles, r.name)) || roles.length + added.length > MAX_ROLES) continue;
+		const next = Math.max(0, ...roles.map((r) => r.id)) + 1;
+		db.run("insert into revision(record, rev, state, valid_from, recorded_at) values (?, ?, ?, null, ?)", [k.record, k.rev + 1, stable({ ...k.state, roles: [...roles, ...added.map((r, i) => role(next + i, r))] }), now]);
+	}
+	// Bank account and Credit card, after the person's last kind: only where no kind has that name.
+	let order = Math.max(0, ...kinds.map((k) => k.state.order));
+	for (const k of DEFAULT_ARRANGEMENT_KINDS.filter((x) => KINDS_AT_6.includes(x.name))) {
+		if (kinds.some((x) => x.state.name.toLowerCase() === k.name.toLowerCase())) continue;
+		const state: ArrangementKindState = { name: k.name, verb: k.verb, color: k.color, icon: k.icon, order: ++order, roles: k.roles.map((r, j) => role(j + 1, r)) };
+		const id = Number(db.run("insert into record(type, created) values (?, ?)", [ARRANGEMENT_KIND, now]).lastInsertRowid);
+		db.run("insert into revision(record, rev, state, valid_from, recorded_at) values (?, 1, ?, null, ?)", [id, stable(state), now]);
+	}
 	db.run("update meta set value = ? where key = 'schema'", [String(SCHEMA)]);
 }

@@ -5,14 +5,15 @@
 import { typed, type Context, type Facts, type Field, type Hue, type Node, type Row, type Segment, type Tag, type TagCatalog, type TagKey, type TextValue, type View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
 
-import { ARCHIVED, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, THINGS, thingFacts, ui } from "./declared";
+import { ARCHIVED, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, termCountFact, THINGS, thingFacts, ui } from "./declared";
 import { NO_MONEY, type As, type MoneyView } from "./money";
 import type { Task } from "./services";
 import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
-import { currencyChoices, daysBetween, decimalsOf, nearStyle, numberWords, preferences, suggestedUnits } from "./format";
-import { formId, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, switchValue, TERM_FACT_CHOICES, termType, type RawFields } from "./terms";
-import { renewalDates, type OccurrenceState } from "./facets";
-import { OCCURRENCE_TERMS, parseOccurrenceId, SERVICE, shortMonth, type Occurrence } from "./occurrences";
+import { currencyChoices, daysBetween, decimalsOf, moneyWords, nearDateWords, nearStyle, numberWords, preferences, suggestedUnits } from "./format";
+import { formId, IDENTIFIER, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, switchValue, TERM_FACT_CHOICES, TERM_REF_FIELDS, termRefFieldId, termRefs, termType, type RawFields, type TermField, type TermRef } from "./terms";
+import { parseRecurrence } from "@toolbelt/sdk";
+import { inGrace, renewalDates, type OccurrenceState } from "./facets";
+import { DEPOSIT, depositOccurrences, isPayment, OCCURRENCE_TERMS, parseOccurrenceId, SCHEDULE, SERVICE, shortMonth, type Occurrence } from "./occurrences";
 import { nextDeadline, reminderWords, type Reminder, type ReminderFor } from "./reminders";
 import { shiftDate } from "./terms";
 
@@ -37,9 +38,11 @@ export type AssignmentDraft = { dialog: "assignment-edit"; arrangement: number; 
 /**
  * A term's dialogs' draft: Add term (`term-new`), Edit (`term-edit`: corrects the segment `segment`,
  * the one in effect on `at`) and Change from a date (`term-change`: new fields from `from`). `raw`
- * holds its type's fields as the form sends them; `touched` once the person changed one.
+ * holds its type's fields as the form sends them; `touched` once the person changed one;
+ * `filled`: the amount World put in a new schedule's Amount from the loan it repays (minor units),
+ * while the person hasn't typed another.
  */
-export type TermDraft = { dialog: "term-new" | "term-edit" | "term-change"; arrangement: number; term?: number; type: string; name: string; notes: string; at: string; from: string; segment: number; raw: RawFields; touched: boolean; error?: string };
+export type TermDraft = { dialog: "term-new" | "term-edit" | "term-change"; arrangement: number; term?: number; type: string; name: string; notes: string; at: string; from: string; segment: number; raw: RawFields; touched: boolean; filled?: number; error?: string };
 /** The kind dialog's draft: a new kind, or the kind `id` being edited, until Save. */
 export type KindDraft = { dialog: "kind"; id?: number; name: string; plural: string; color: Hue; icon: string; error?: string };
 /** A role in the kind of arrangement dialog: `key` keeps it through renames and moves; `id` is the kind's role it edits (none: new). */
@@ -54,14 +57,16 @@ export type Draft = ThingDraft | ArrangementDraft | EventDraft | MeasurementDraf
 
 /**
  * What the drawers show of occurrences and reminders: each term's recent and next occurrences with
- * their state, the reminders kept, whether OnTrack's tasks can be used (and take link policies), and
- * what the last reminder run couldn't do.
+ * their state, the reminders kept, whether OnTrack's tasks can be used (and take link policies),
+ * what the last reminder run couldn't do, and, on the person's own screen only, the terms whose
+ * hidden number they chose to show there (`revealed`: without it, a screen offers no Show or Copy).
  */
 export type CoordinationView = {
 	occurrences: Map<number, { o: Occurrence; state: OccurrenceState }[]>;
 	reminders: Reminder[];
 	tasks: { available: boolean; reason?: string; policies: boolean };
 	problem?: string;
+	revealed?: ReadonlySet<number>;
 };
 export const NO_COORDINATION: CoordinationView = { occurrences: new Map(), reminders: [], tasks: { available: false, policies: false } };
 
@@ -82,7 +87,10 @@ const nearDate = (date: string, today: string, weekday = false) => typed.date(da
 /** A term's icon: its type's, wherever a term shows. */
 export const termIcon = (type: string) => termType(type)?.icon ?? "receipt";
 
-/** An occurrence's status as a pill, readable at a glance: Settled, Done, Overdue, Due today, Due in 5 days, Upcoming. */
+/** What a payment past its due date but still on time says: "Due, late after Dec 16". */
+const GRACE = "Due, late after";
+
+/** An occurrence's status as a pill, readable at a glance: Settled, Done, Overdue, Due today, Due in 5 days, Upcoming; "Due, late after Dec 16" within its days of grace. */
 export function occurrencePill(o: Occurrence, s: OccurrenceState, today: string): Tag {
 	const state = s.status.state;
 	if (state === "succeeded") return { text: o.type === SERVICE ? "Done" : "Settled", color: "success", icon: "check" };
@@ -91,8 +99,12 @@ export function occurrencePill(o: Occurrence, s: OccurrenceState, today: string)
 	const n = daysBetween(today, o.date);
 	// Still asking Money (it's starting, or its answer is on its way): not overdue until it says so.
 	if (n < 0 && s.checking) return { text: "Checking", color: "muted", tooltip: "Asking Money whether it was paid" };
+	// Past its due date and within its days of grace: still on time, whatever Money knows.
+	if (inGrace(o, today)) return { text: `${GRACE} ${nearDateWords(o.lateAfter!, today)}`, color: "warning" };
 	// Without Money nothing says whether a past one was paid: it's unconfirmed, not overdue.
 	if (n < 0 && s.unconfirmed) return { text: "Not confirmed", color: "muted", tooltip: `${s.unconfirmed}, so World can't tell whether it was paid` };
+	// Money's books don't have it (it was due before they start, or it was deleted there): nothing says it's unpaid.
+	if (n < 0 && s.absent) return { text: "Not in Money", color: "muted", tooltip: "Money's books don't have this payment, so World can't tell whether it was paid" };
 	if (n < 0) return { text: "Overdue", color: "danger" };
 	if (n === 0) return { text: "Due today", color: "warning" };
 	if (n === 1) return { text: "Due tomorrow", color: "warning" };
@@ -112,16 +124,11 @@ function occurrenceLine(o: Occurrence, s: OccurrenceState, today: string): TextV
 	return why ? typed.text`Due ${due} · ${why}` : typed.text`Due ${due}`;
 }
 
-/** What a schedule's occurrence asks for: the amount (or estimate) of the period it falls in, in its currency. */
-function occurrenceAmount(w: World, o: Occurrence): TextValue | undefined {
-	const t = w.term(o.term);
-	if (!t || o.type === SERVICE) return undefined;
-	const seg = t.timeline[w.segmentOn(t.timeline, o.date)];
-	const f = seg?.fields;
-	const minor = typeof f?.amount === "number" ? f.amount : typeof f?.estimate === "number" ? f.estimate : undefined;
-	if (minor === undefined || typeof f?.currency !== "string") return undefined;
-	const amount = typed.money(minor, f.currency);
-	return f.variable ? typed.text`≈ ${amount}` : amount;
+/** What a payment's occurrence asks for: its amount, or about how much (a variable schedule's estimate), in its currency. */
+function occurrenceAmount(o: Occurrence): TextValue | undefined {
+	if (!isPayment(o) || !o.currency) return undefined;
+	if (o.amount !== undefined) return typed.money(o.amount, o.currency);
+	return o.estimate !== undefined ? typed.text`≈ ${typed.money(o.estimate, o.currency)}` : undefined;
 }
 
 /** An occurrence's name on screen: its period as a typed month ("Rent, Jan 2027"), which agents read with its date; any other name as it is. */
@@ -173,18 +180,22 @@ function reminderItem({ id, title, date, subtitle, on, icon }: ReminderItem, pil
 	};
 }
 
-/** An arrangement's reminders: one per schedule or interval term, its last day to cancel and its end. */
+/** An arrangement's reminders: one per schedule, deposit (with money due) or interval term, its last day to cancel, its last day to give notice and its end. */
 function remindersCard(w: World, a: Arrangement, c: CoordinationView, ctx?: Context): Node[] {
 	const pill = !!ctx?.capabilities.has("ui.cell-suffix");
 	const mine = (target: number, kind: ReminderFor) => c.reminders.find((r) => r.target === target && r.for === kind);
 	const items: ReminderItem[] = [
 		...w
 			.termsOf(a.id)
-			.filter((t) => (OCCURRENCE_TERMS as readonly string[]).includes(t.type))
+			.filter((t) => (OCCURRENCE_TERMS as readonly string[]).includes(t.type) && (t.type !== DEPOSIT || depositOccurrences(w, t, a).length > 0))
 			.map((t) => ({ id: `term:${t.id}`, title: t.name, subtitle: reminderLine(w, mine(t.id, "occurrences"), t.type === SERVICE, pill), on: !!mine(t.id, "occurrences")?.active, icon: termIcon(t.type) })),
 		...(() => {
 			const { cancelBy } = renewalDates(w, a);
 			return cancelBy ? [{ id: "cancel-by", title: pill ? "Cancel by" : "Last day to cancel", date: cancelBy, subtitle: reminderLine(w, mine(a.id, "cancel-by"), false, pill), on: !!mine(a.id, "cancel-by")?.active, icon: termIcon("renewal") }] : [];
+		})(),
+		...(() => {
+			const notice = w.noticeBy(a);
+			return notice && notice.date >= w.today() ? [{ id: "notice-by", title: pill ? "Give notice by" : "Last day to give notice", date: notice.date, subtitle: reminderLine(w, mine(a.id, "notice-by"), false, pill), on: !!mine(a.id, "notice-by")?.active, icon: termIcon("notice-period") }] : [];
 		})(),
 		...(a.ends && a.ends >= w.today() ? [{ id: "ends", title: "Ends", date: a.ends, subtitle: reminderLine(w, mine(a.id, "ends"), false, pill), on: !!mine(a.id, "ends")?.active, icon: "calendar-x" }] : []),
 	];
@@ -683,11 +694,22 @@ function roleSlots(roles: { name: string; shares: boolean }[], parties: DraftPar
 const partiesNow = (w: World, a: Arrangement, role: { id: number }): DraftParty[] =>
 	w.inRole(a, role.id).map((thing) => ({ thing, share: a.assignments.find((s) => s.role === role.id && s.thing === thing && w.current(s))?.share ?? null }));
 
+/**
+ * A term's actions in the Terms list. A number or ID adds the person's own: Copy, and, for one they
+ * hide, Show or Hide (what's shown stays on this screen).
+ */
+function termActions(w: World, t: Term, revealed: boolean, person: boolean) {
+	const type = termType(t.type);
+	const hidden = !!type?.hides?.(t.timeline[w.currentSegment(t)].fields);
+	return [...(person && type === IDENTIFIER ? [...(hidden ? [ui.action(revealed ? "hide-term" : "show-term")] : []), ui.action("copy-term")] : []), ui.action("edit-term"), ui.action("change-term"), ui.action("delete-term")];
+}
+
 /** An arrangement's terms: each in words, with Add term, and each item's Edit, Change from a date and Delete. */
 function termsCard(w: World, a: Arrangement, c: CoordinationView = NO_COORDINATION, ctx?: Context): Node[] {
 	const terms = w.termsOf(a.id);
-	if (!terms.length) return [{ type: "card", id: "terms", title: "Terms", actions: [ui.action("add-term")], children: [{ type: "text", text: "What it says in numbers and dates: rent, a premium, a salary.", tone: "muted" }] }];
+	if (!terms.length) return [{ type: "card", id: "terms", title: "Terms", actions: [ui.action("add-term")], children: [{ type: "text", text: "What it says in numbers and dates: rent, a premium, a rate, an account number.", tone: "muted" }] }];
 	const collapsible = !!ctx?.capabilities.has("ui.collapsible-cards");
+	const revealed = (t: Term) => !!c.revealed?.has(t.id);
 	return [
 		{
 			type: "card",
@@ -696,28 +718,29 @@ function termsCard(w: World, a: Arrangement, c: CoordinationView = NO_COORDINATI
 			actions: [ui.action("add-term")],
 			children: [
 				// Each term in a few words (a list's subtitle is one line); "In words" below has them in full.
-				{ type: "list", id: "terms", of: "terms", items: terms.map((t) => ({ id: String(t.id), title: t.name, subtitle: w.termBrief(t), icon: termIcon(t.type), actions: ui.itemActions("terms") })) },
+				{ type: "list", id: "terms", of: "terms", items: terms.map((t) => ({ id: String(t.id), title: t.name, subtitle: w.termBrief(t, revealed(t)), icon: termIcon(t.type), actions: termActions(w, t, revealed(t), !!c.revealed) })) },
 				// Without collapsible cards the full readings follow in this card.
-				...(collapsible ? [] : termReadings(w, terms)),
+				...(collapsible ? [] : termReadings(w, terms, revealed)),
 			],
 		},
-		...(collapsible ? [{ type: "card", id: "term-words", title: "In words", collapsible: true, description: "Each term in full, with what's next", children: termReadings(w, terms) } satisfies Node] : []),
+		...(collapsible ? [{ type: "card", id: "term-words", title: "In words", collapsible: true, description: "Each term in full, with what's next", children: termReadings(w, terms, revealed) } satisfies Node] : []),
 		...dueCard(w, terms, c, ctx),
 	];
 }
 
 /** Each term's reading in full, with what comes next: "Rent: Tenants pay Landlord $2,000.00 monthly from Jan 1, 2026. Next due Jan 1, 2027." */
-function termReadings(w: World, terms: Term[]): Node[] {
+function termReadings(w: World, terms: Term[], revealed: (t: Term) => boolean = () => false): Node[] {
 	return terms.map((t): Node => {
 		const next = w.termNext(t);
-		return { type: "text", text: next ? `${w.termWords(t)}. ${next}` : w.termWords(t), tone: "muted" };
+		const words = w.termWords(t, revealed(t));
+		return { type: "text", text: next ? `${words}. ${next}` : words, tone: "muted" };
 	});
 }
 
 const PILL_SEGMENT: Record<string, Segment> = { success: { color: "green" }, danger: { color: "red" }, warning: { color: "amber" }, info: { color: "blue" }, muted: { hollow: true } };
 
 /**
- * Due dates: each schedule's and interval's recent and next occurrences, oldest first, with whether
+ * Due dates: each schedule's, deposit's and interval's recent and next occurrences, oldest first, with whether
  * they're paid or done; one opens in Money, or its event. Its header sums them up while it's closed.
  */
 function dueCard(w: World, terms: Term[], c: CoordinationView, ctx?: Context): Node[] {
@@ -727,9 +750,11 @@ function dueCard(w: World, terms: Term[], c: CoordinationView, ctx?: Context): N
 	const suffix = !!ctx?.capabilities.has("ui.cell-suffix");
 	const pills = occurrences.map(({ o, state }) => occurrencePill(o, state, today));
 	const overdue = pills.filter((p) => p.color === "danger").length;
-	const soon = pills.filter((p) => p.color === "warning").length;
+	// Past due but within its days of grace: due now, not yet late.
+	const grace = pills.filter((p) => p.text.startsWith(GRACE)).length;
+	const soon = pills.filter((p) => p.color === "warning").length - grace;
 	const next = occurrences.find(({ o, state }) => state.status.state === "open" && o.date >= today);
-	const words = [overdue ? `${overdue} overdue` : "", soon ? `${soon} due this week` : "", next ? `next ${dateWords(next.o.date)}` : ""].filter(Boolean);
+	const words = [overdue ? `${overdue} overdue` : "", grace ? `${grace} due now` : "", soon ? `${soon} due this week` : "", next ? `next ${dateWords(next.o.date)}` : ""].filter(Boolean);
 	const services = occurrences.every(({ o }) => o.type === SERVICE);
 	const payments = occurrences.every(({ o }) => o.type !== SERVICE);
 	return [
@@ -739,17 +764,18 @@ function dueCard(w: World, terms: Term[], c: CoordinationView, ctx?: Context): N
 			title: payments ? "Payments" : services ? "Services" : "Due dates",
 			...(ctx?.capabilities.has("ui.card-segments") && { segments: pills.map((p) => PILL_SEGMENT[String(p.color)] ?? {}) }),
 			description: words.join(" · ") || (pills.every((p) => p.color === "success") ? "All settled" : `${occurrences.length} recent and next`),
-			...(overdue ? { descriptionTone: "danger" as const } : soon ? { descriptionTone: "warning" as const } : {}),
+			...(overdue ? { descriptionTone: "danger" as const } : soon || grace ? { descriptionTone: "warning" as const } : {}),
 			children: [
 				{
 					type: "list",
 					id: "occurrences",
 					// The term's name with its status as a pill (with `ui.cell-suffix`), when it's due below, and what it asks for on the right.
 					items: occurrences.map(({ o, state }, i) => {
-						const amount = occurrenceAmount(w, o);
+						const amount = occurrenceAmount(o);
 						return {
 							id: o.id,
-							title: suffix ? o.termName : o.label,
+							// A schedule's go by its name (the line below says which); a deposit's two by their own ("Deposit return").
+							title: suffix && o.type !== DEPOSIT ? o.termName : o.label,
 							...(suffix ? { suffix: pills[i], subtitle: occurrenceLine(o, state, today) } : { subtitle: occurrenceWords(o, state) }),
 							// The pill says how it stands, so the icon says what is due: its term's type. Without pills the icon is the status.
 							icon: suffix ? termIcon(o.type) : occurrenceIcon(state, today, o.date),
@@ -933,6 +959,21 @@ const REPEAT_PRESETS = [
 ];
 
 /**
+ * What a new schedule that repays a loan would pay each month in principal and interest: when its
+ * Repays names a loan, it's a fixed amount due monthly, and the loan with the arrangement's rate on
+ * borrowing say (`World.loanPayment`). Add term says so under Amount, and fills it in.
+ */
+export function draftLoanPayment(w: World, d: TermDraft): { payment: number; currency: string } | undefined {
+	const type = termType(d.type);
+	const field = type?.fields.find((f) => f.type === "term" && f.of === "loan");
+	if (d.dialog !== "term-new" || d.type !== SCHEDULE || !field || d.raw.variable === true) return undefined;
+	const loan = termRefs(field, w.termRefs(d.arrangement))[Number(d.raw[field.id]) - 1];
+	const rule = typeof d.raw.recurrence === "string" ? parseRecurrence(d.raw.recurrence) : (d.raw.recurrence as { freq?: string; interval?: number } | null | undefined);
+	if (!loan || !rule || rule.freq !== "monthly" || rule.interval !== 1) return undefined;
+	return w.loanPayment(loan.id);
+}
+
+/**
  * A term's dialogs: Add term, Edit and Change from a date. Their head (type, name, the period, notes)
  * then the type's fields, drawn from the registry (terms.ts): role fields list the arrangement's
  * roles by name. The dialog starts with what kind of term it is: a box titled by the type, holding
@@ -949,39 +990,73 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 	// A choice fact always has a value: another type's, which no field of this type depends on, its first.
 	const deps = type.fields.filter((f) => type.fields.some((x) => x.when?.field === f.id));
 	const choices = Object.fromEntries(TERM_FACT_CHOICES.map((f) => [formId(f), f.options![0].value]));
-	const facts = { mode, termType: type.id, roles: String(count), ...choices, ...Object.fromEntries(deps.flatMap((f) => (f.type === "switch" ? (d.raw[f.id] === true ? [[formId(f), true]] : []) : typeof d.raw[f.id] === "string" && d.raw[f.id] ? [[formId(f), d.raw[f.id]]] : []))) };
+	// The terms a field can name (a schedule's loan): the arrangement's others of that type, by position.
+	const refs = a ? w.termRefs(a.id).filter((t) => t.id !== d.term) : [];
+	const named = (f: TermField) => termRefs(f, refs);
+	const names = (f: TermField) => Number(d.raw[f.id]) >= 1 && Number(d.raw[f.id]) <= named(f).length;
+	// A choice among them says each by name; those that share a name also by what they hold ("Loan ($320,000.00 over 25 years, amortizing)").
+	const refLabel = (t: TermRef, all: TermRef[]) => {
+		const term = all.some((x) => x.id !== t.id && x.name.toLowerCase() === t.name.toLowerCase()) ? w.term(t.id) : undefined;
+		const brief = term ? w.termBrief(term) : "";
+		return brief ? `${t.name} (${brief})` : t.name;
+	};
+	const counts = Object.fromEntries(TERM_REF_FIELDS.map((f) => [termCountFact(f), String(named(f).length)]));
+	const facts = {
+		mode,
+		termType: type.id,
+		roles: String(count),
+		...choices,
+		...counts,
+		...Object.fromEntries(deps.flatMap((f) => (f.type === "switch" ? (d.raw[f.id] === true ? [[formId(f), true]] : []) : f.type === "term" ? (names(f) ? [[formId(f), true]] : []) : typeof d.raw[f.id] === "string" && d.raw[f.id] ? [[formId(f), d.raw[f.id]]] : []))),
+	};
 	// The currency isn't a field of its own: each money field carries it, with its picker beside the amount.
-	const shown = type.fields.filter((f) => f.type !== "currency" && fieldShown(type, f, d.raw));
-	const key = (f: (typeof type.fields)[number]) => (f.type === "role" ? roleFieldId(formId(f), count) : formId(f));
+	// A field that names another term shows only while the arrangement has one to name.
+	const shown = type.fields.filter((f) => f.type !== "currency" && fieldShown(type, f, d.raw) && (f.type !== "term" || named(f).length > 0));
+	const key = (f: TermField) => (f.type === "role" ? roleFieldId(formId(f), count) : f.type === "term" ? termRefFieldId(f, named(f).length) : formId(f));
 	const code = typeof d.raw.currency === "string" && d.raw.currency ? d.raw.currency : preferences().currency;
 	/** A field's value as its form field takes it: money as `{ minor, currency }` and numbers as numbers (null when empty or not one), the rest as kept. */
-	const valueOf = (f: (typeof type.fields)[number]) => {
+	const valueOf = (f: TermField) => {
 		const v = d.raw[f.id];
+		// One term to name: a switch. Several: their positions ("0" none).
+		if (f.type === "term") return named(f).length === 1 ? names(f) : names(f) ? String(v) : "0";
 		if (f.type === "money") return v && typeof v === "object" && "minor" in v ? { ...(v as object), currency: code } : null;
 		if (f.type === "number" || f.type === "decimal") return typeof v === "number" ? v : typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : null;
 		if (f.type === "switch") return switchValue(f, v === true);
 		return v ?? (f.type === "recurrence" ? null : "");
 	};
 	const values = Object.fromEntries(shown.map((f) => [key(f), valueOf(f)]));
+	/** How a field is drawn, beyond what its declaration says. */
+	const drawn = (f: TermField): Partial<Field> & Record<string, unknown> => {
+		if (f.type === "role") return { options: [...(f.none ? [{ value: "0", label: f.none }] : []), ...roles.slice(0, count).map((r, i) => ({ value: String(i + 1), label: r.name }))] };
+		// The one term it can name is in its label ("Repays Loan"); several are its choices, by name.
+		if (f.type === "term") return named(f).length === 1 ? { label: `${f.label} ${named(f)[0].name}` } : { options: [{ value: "0", label: f.none! }, ...named(f).map((t, i, all) => ({ value: String(i + 1), label: refLabel(t, all) }))] };
+		if (f.type === "recurrence") {
+			const anchor = f.anchor && d.raw[f.anchor];
+			return { presets: REPEAT_PRESETS, ...(typeof anchor === "string" && anchor && { anchor }), placeholder: f.none ?? "Once" };
+		}
+		// An amount in the term's currency, any other picked beside it; its placeholder an example in the person's way ("2,000").
+		if (f.type === "money") return { currency: code, currencies: currencyChoices(code), ...(f.example !== undefined ? { placeholder: numberWords(f.example) } : f.placeholder ? { placeholder: f.placeholder } : {}) };
+		// Numbers read by the person's region; a service's Every shows its reading's unit.
+		if (f.type === "number" || f.type === "decimal") {
+			const unit = f.id === "every" && typeof d.raw.unit === "string" && d.raw.unit ? d.raw.unit : f.unit;
+			return { decimals: f.decimals ?? 0, ...(f.min !== undefined && { min: f.min }), ...(f.max !== undefined && { max: f.max }), ...(unit && { unit }), ...(f.placeholder && { placeholder: f.placeholder }) };
+		}
+		// Two to four short choices side by side: a segmented control (a dropdown on older hosts).
+		if (f.segmented || f.segments) return { appearance: "segmented" };
+		// A unit World suggests follows the person's measurement system.
+		if (f.id === "unit" && type.id === "service-interval") return { placeholder: suggestedUnits().distance };
+		return f.placeholder ? { placeholder: f.placeholder } : {};
+	};
+	// What to know while filling a field in, under it: the type's words for these values, the field's own, and what a loan's payment comes to.
+	const hints = type.hints?.(d.raw) ?? {};
+	const pay = draftLoanPayment(w, d);
+	const hint = (f: TermField) => (f.id === "amount" && pay ? `Principal and interest come to about ${moneyWords(pay.payment, pay.currency)} a month.` : (hints[f.id] ?? f.hint));
 	const fields = Object.fromEntries(
 		shown.flatMap((f): [string, Partial<Field> & Record<string, unknown>][] => {
-			if (f.type === "role") return count ? [[key(f), { options: [...(f.none ? [{ value: "0", label: f.none }] : []), ...roles.slice(0, count).map((r, i) => ({ value: String(i + 1), label: r.name }))] }]] : [];
-			if (f.type === "recurrence") {
-				const anchor = f.anchor && d.raw[f.anchor];
-				return [[key(f), { presets: REPEAT_PRESETS, ...(typeof anchor === "string" && anchor && { anchor }), placeholder: f.none ?? "Once" }]];
-			}
-			// An amount in the term's currency, any other picked beside it; its placeholder an example in the person's way ("2,000").
-			if (f.type === "money") return [[key(f), { currency: code, currencies: currencyChoices(code), ...(f.example !== undefined ? { placeholder: numberWords(f.example) } : f.placeholder ? { placeholder: f.placeholder } : {}) }]];
-			// Numbers read by the person's region; a service's Every shows its reading's unit.
-			if (f.type === "number" || f.type === "decimal") {
-				const unit = f.id === "every" && typeof d.raw.unit === "string" && d.raw.unit ? d.raw.unit : f.unit;
-				return [[key(f), { decimals: f.decimals ?? 0, ...(f.min !== undefined && { min: f.min }), ...(f.max !== undefined && { max: f.max }), ...(unit && { unit }), ...(f.placeholder && { placeholder: f.placeholder }) }]];
-			}
-			// Two to four short choices side by side: a segmented control (a dropdown on older hosts).
-			if (f.segmented || f.segments) return [[key(f), { appearance: "segmented" }]];
-			// A unit World suggests follows the person's measurement system.
-			if (f.id === "unit" && type.id === "service-interval") return [[key(f), { placeholder: suggestedUnits().distance }]];
-			return f.placeholder ? [[key(f), { placeholder: f.placeholder }]] : [];
+			if (f.type === "role" && !count) return [];
+			const description = hint(f);
+			const props = { ...drawn(f), ...(description && { description }), ...(f.indent && { indent: true }) };
+			return Object.keys(props).length ? [[key(f), props]] : [];
 		}),
 	);
 	if (count) for (const f of type.fields.filter((x) => x.type === "role")) if (!values[key(f)]) delete values[key(f)];
@@ -990,7 +1065,7 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 	// change added from its day.
 	let reads = "";
 	try {
-		const fields = parseFields(type, d.raw, roles);
+		const fields = parseFields(type, d.raw, roles, refs);
 		const day = d.from.slice(0, 10);
 		const at = term && mode === "change" && day ? w.segmentOn(term.timeline, day) : -1;
 		const timeline =
@@ -1022,9 +1097,10 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 			...(about ? [{ type: "text", text: about, tone: "muted" } satisfies Node] : []),
 			ui.form("term-head", {
 				facts,
-				values: { ...(mode === "new" && { type: d.type }), ...(mode !== "change" && { name: d.name }), ...(mode === "edit" && { at: d.at }), ...(mode !== "new" && { from: d.from }) },
+				// A number or ID's name is one of the common ones, or any other: a field of its own.
+				values: { ...(mode === "new" && { type: d.type }), ...(mode !== "change" && { [type === IDENTIFIER ? "idName" : "name"]: d.name }), ...(mode === "edit" && { at: d.at }), ...(mode !== "new" && { from: d.from }) },
 				fields: {
-					...(mode !== "change" && { name: { placeholder: type.label, ...(mode === "new" && { autofocus: true }) } }),
+					...(mode !== "change" && (type === IDENTIFIER ? { idName: { placeholder: type.unnamed ?? type.label, ...(mode === "new" && { autofocus: true }) } } : { name: { placeholder: type.label, ...(mode === "new" && { autofocus: true }) } })),
 					...(mode === "edit" && { at: { placeholder: "Today" } }),
 					...(mode !== "new" && { from: { placeholder: mode === "edit" ? "From its start" : "Choose a day", ...(mode === "change" && { autofocus: true }) } }),
 				},

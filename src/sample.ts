@@ -15,7 +15,9 @@ export const SAMPLE: { name: string; kind: string; notes: string }[] = [
 	{ name: "Lakeside Clinic", kind: "Organization", notes: "Front desk: 555-0142." },
 	{ name: "Harbor Mutual Insurance", kind: "Organization", notes: "Home and car policies." },
 	{ name: "Northside Garage", kind: "Organization", notes: "Ask for Theo." },
-	{ name: "Cedar Bank", kind: "Organization", notes: "Mortgage servicer (fictional)." },
+	{ name: "Cedar Bank", kind: "Organization", notes: "Mortgage lender (fictional)." },
+	{ name: "Summit Loan Servicing", kind: "Organization", notes: "Collects the mortgage payments for Cedar Bank (fictional)." },
+	{ name: "Harbor Bank", kind: "Organization", notes: "Checking account and credit card (fictional)." },
 	{ name: "Maple Street house", kind: "Home", notes: "Furnace serviced every fall. Roof replaced 2019." },
 	{ name: "Blue hatchback", kind: "Vehicle", notes: "Oil change every 8,000 {km}. Winter tyres in the garage." },
 	{ name: "Pepper", kind: "Pet", notes: "Cat. Vaccinations at Northside Vet." },
@@ -45,18 +47,22 @@ export const SAMPLE_ARRANGEMENTS: { kind: string; parties: SampleParty[][]; name
 		notes: "Sam owns half since 2023 (fictional).",
 	},
 	{ kind: "Ownership", parties: [[{ name: "Me", share: 100 }], ["Harbor View flat"]], starts: "2019-04-01" },
-	{ kind: "Lease", parties: [["Me"], ["Jordan Lee", "Priya Shah"], ["Harbor View flat"]], name: "Harbor View lease", starts: "2026-01-01", renews: "2027-12-31", notes: "Two-year lease; rent reviewed each March (fictional)." },
+	{ kind: "Lease", parties: [["Me"], ["Jordan Lee", "Priya Shah"], ["Harbor View flat"]], name: "Harbor View lease", starts: "2026-01-01", renews: "2027-12-31", ends: "2028-12-31", notes: "Two-year lease that can renew for one more year; rent reviewed each March (fictional)." },
 	{ kind: "Insurance", parties: [["Harbor Mutual Insurance"], ["Blue hatchback"], ["Me"]], name: "Car insurance 2025", starts: "2025-03-01", ends: "2026-02-28", notes: "Policy HM-2231-A, last year's." },
 	{ kind: "Insurance", parties: [["Harbor Mutual Insurance"], ["Blue hatchback"], ["Me"]], name: "Car insurance", starts: "2026-03-01", renews: "2027-03-01", notes: "Policy HM-2231-B.", replaces: "Car insurance 2025" },
 	{ kind: "Insurance", parties: [["Harbor Mutual Insurance"], ["Maple Street house"], ["Me", "Sam Rivera"]], name: "Home insurance", renews: "2027-09-01" },
 	{ kind: "Care", parties: [["Dr. Mira Okafor", "Lakeside Clinic"], ["Me"]], starts: "2020-01-10" },
 	{ kind: "Service", parties: [["Northside Garage"], ["Blue hatchback"]], name: "Car servicing", starts: "2021-05-14" },
-	{ kind: "Loan", parties: [["Cedar Bank"], ["Me", "Sam Rivera"]], name: "Maple Street mortgage", starts: "2018-09-01", ends: "2043-09-01", notes: "Refinanced to a variable rate in 2023 (fictional)." },
+	// A mortgage: the bank that lent, the two who borrowed, the company that collects the payments, and the house that secures it.
+	{ kind: "Loan", parties: [["Cedar Bank"], ["Me", "Sam Rivera"], ["Summit Loan Servicing"], ["Maple Street house"]], name: "Maple Street mortgage", starts: "2018-09-01", ends: "2043-09-01", notes: "Refinanced to a variable rate in 2023 (fictional)." },
+	{ kind: "Bank account", parties: [["Harbor Bank"], ["Me"]], name: "Checking account", starts: "2019-06-03" },
+	{ kind: "Credit card", parties: [["Harbor Bank"], ["Me"]], name: "Harbor Rewards card", starts: "2022-02-10" },
 ];
 
 /**
  * Terms of the arrangements, by the arrangement's name: role fields by the role's name (null for
- * none), amounts in minor units, and each change of its timeline with the day it holds from.
+ * none), a field that names another term by that term's name (a payment's loan), amounts in minor
+ * units, and each change of its timeline with the day it holds from.
  */
 export const SAMPLE_TERMS: { arrangement: string; name: string; type: string; timeline: { from: string; fields: Record<string, unknown> }[] }[] = [
 	// A lease: its rent (rising on Mar 1, 2027) and utilities, its deposit, notice and renewal.
@@ -70,24 +76,47 @@ export const SAMPLE_TERMS: { arrangement: string; name: string; type: string; ti
 		],
 	},
 	{ arrangement: "Harbor View lease", name: "Utilities", type: "commitment-schedule", timeline: [{ from: "", fields: { debtor: "Tenant", creditor: "Landlord", variable: true, amount: null, estimate: 15_000, currency: CURRENCY, recurrence: { freq: "monthly", interval: 1 }, due: "2026-01-15" } }] },
-	{ arrangement: "Harbor View lease", name: "Deposit", type: "deposit", timeline: [{ from: "", fields: { holder: "Landlord", payer: "Tenant", amount: 400_000, currency: CURRENCY, refundable: true, due: "2026-01-01" } }] },
-	{ arrangement: "Harbor View lease", name: "Notice", type: "notice-period", timeline: [{ from: "", fields: { length: 2, unit: "months", by: null, purpose: "termination" } }] },
+	// The deposit comes back within 30 days of the lease's end: its payment and its return are both payments.
+	{ arrangement: "Harbor View lease", name: "Deposit", type: "deposit", timeline: [{ from: "", fields: { holder: "Landlord", payer: "Tenant", amount: 400_000, currency: CURRENCY, refundable: true, returnDays: 30, due: "2026-01-01" } }] },
+	{ arrangement: "Harbor View lease", name: "Notice", type: "notice-period", timeline: [{ from: "", fields: { length: 2, unit: "months", by: null, purpose: "termination", how: "in writing" } }] },
 	{ arrangement: "Harbor View lease", name: "Renewal", type: "renewal", timeline: [{ from: "", fields: { auto: true, months: 12, notice: 60, noticeUnit: "days" } }] },
 	{ arrangement: "Car insurance", name: "Premium", type: "commitment-schedule", timeline: [{ from: "", fields: { debtor: "Policyholder", creditor: "Insurer", variable: false, amount: 8_400, estimate: null, currency: CURRENCY, recurrence: { freq: "monthly", interval: 1 }, due: "2026-03-01" } }] },
-	// A mortgage: the loan, its payments, and its rate, fixed until a 2023 refinance made it variable.
-	{ arrangement: "Maple Street mortgage", name: "Loan", type: "loan", timeline: [{ from: "", fields: { lender: "Lender", borrower: "Borrower", principal: 32_000_000, currency: CURRENCY, disbursed: "2018-09-01", termBy: "months", months: 300, maturity: "", repayment: "amortizing" } }] },
-	{ arrangement: "Maple Street mortgage", name: "Payment", type: "commitment-schedule", timeline: [{ from: "", fields: { debtor: "Borrower", creditor: "Lender", variable: false, amount: 165_000, estimate: null, currency: CURRENCY, recurrence: { freq: "monthly", interval: 1 }, due: "2018-10-01" } }] },
+	// A mortgage: the loan, its payment (paid by itself to the servicer, part of it escrow, late after 15 days), and its
+	// rate, fixed until a 2023 refinance made it variable.
+	{ arrangement: "Maple Street mortgage", name: "Loan", type: "loan", timeline: [{ from: "", fields: { lender: "Lender", borrower: "Borrower", principal: 32_000_000, currency: CURRENCY, disbursed: "2018-09-01", termBy: "months", months: 300, maturity: "", repayment: "amortizing", balloon: null } }] },
+	{
+		arrangement: "Maple Street mortgage",
+		name: "Payment",
+		type: "commitment-schedule",
+		timeline: [{ from: "", fields: { debtor: "Borrower", creditor: "Servicer", repays: "Loan", variable: false, amount: 224_688, estimate: null, escrow: 45_000, currency: CURRENCY, recurrence: { freq: "monthly", interval: 1 }, due: "2018-10-01", autopay: true, graceDays: 15, lateFee: "5% of the payment" } }],
+	},
 	{
 		arrangement: "Maple Street mortgage",
 		name: "Interest",
 		type: "interest-rate",
 		timeline: [
-			{ from: "", fields: { debtor: "Borrower", creditor: "Lender", rate: "3.85", rateType: "fixed", index: "", quoted: "apr", compounding: "monthly" } },
-			{ from: "2023-09-01", fields: { debtor: "Borrower", creditor: "Lender", rate: "4.6", rateType: "variable", index: "12-month Euribor + 1.2%", quoted: "apr", compounding: "monthly" } },
+			{ from: "", fields: { on: "borrowing", debtor: "Borrower", creditor: "Lender", rate: "3.85", rateType: "fixed", index: "", quoted: "apr", compounding: "monthly" } },
+			{ from: "2023-09-01", fields: { on: "borrowing", debtor: "Borrower", creditor: "Lender", rate: "4.6", rateType: "variable", index: "12-month Euribor + 1.2%", quoted: "apr", compounding: "monthly" } },
 		],
 	},
 	// The car's service, every 12 months or 15,000 km (10,000 mi): its next due point counts from the last Car service.
-	{ arrangement: "Car servicing", name: "Servicing", type: "service-interval", timeline: [{ from: "", fields: { what: "Car service", recurrence: { freq: "monthly", interval: 12 }, quantity: "Odometer", every: 15_000, unit: "km", responsible: "Provider" } }] },
+	{ arrangement: "Car servicing", name: "Servicing", type: "service-interval", timeline: [{ from: "", fields: { what: "Car service", recurrence: { freq: "monthly", interval: 12 }, quantity: "Odometer", every: 15_000, unit: "km", from: "", responsible: "Provider" } }] },
+	// The timing belt was never changed: until it is, its interval counts from the day the car was bought.
+	{ arrangement: "Car servicing", name: "Timing belt", type: "service-interval", timeline: [{ from: "", fields: { what: "Timing belt", recurrence: { freq: "monthly", interval: 96 }, quantity: "Odometer", every: 150_000, unit: "km", from: "2021-05-14", responsible: "Provider" } }] },
+	// A checking account: what the bank pays on its balance, and its numbers (the account number hidden, the routing number not).
+	{
+		arrangement: "Checking account",
+		name: "Interest",
+		type: "interest-rate",
+		timeline: [{ from: "", fields: { on: "savings", debtor: "Bank", creditor: "Account holder", rate: "1.5", rateType: "variable", index: "", quoted: "apy", compounding: "daily", balanceFrom: 100_000, balanceTo: null, currency: CURRENCY } }],
+	},
+	{ arrangement: "Checking account", name: "Account number", type: "identifier", timeline: [{ from: "", fields: { value: "4417 2290 6031", hidden: true } }] },
+	{ arrangement: "Checking account", name: "Routing number", type: "identifier", timeline: [{ from: "", fields: { value: "000111222", hidden: false } }] },
+	// A credit card: its line, its two rates, and its payment, which changes every month.
+	{ arrangement: "Harbor Rewards card", name: "Credit line", type: "credit-line", timeline: [{ from: "", fields: { grantor: "Issuer", holder: "Cardholder", limit: 1_000_000, cashLimit: 200_000, currency: CURRENCY, statementDay: 25, dueDay: 20, minimum: "2% of the balance" } }] },
+	{ arrangement: "Harbor Rewards card", name: "Purchases", type: "interest-rate", timeline: [{ from: "", fields: { on: "borrowing", debtor: "Cardholder", creditor: "Issuer", rate: "21.99", rateType: "variable", index: "Prime + 13.49%", quoted: "apr", compounding: "daily" } }] },
+	{ arrangement: "Harbor Rewards card", name: "Cash advances", type: "interest-rate", timeline: [{ from: "", fields: { on: "borrowing", debtor: "Cardholder", creditor: "Issuer", rate: "26.99", rateType: "variable", index: "Prime + 18.49%", quoted: "apr", compounding: "daily" } }] },
+	{ arrangement: "Harbor Rewards card", name: "Payment", type: "commitment-schedule", timeline: [{ from: "", fields: { debtor: "Cardholder", creditor: "Issuer", variable: true, amount: null, estimate: 45_000, currency: CURRENCY, recurrence: { freq: "monthly", interval: 1 }, due: "2022-03-20" } }] },
 ];
 
 /** What happened to them, by how many days ago and who was involved, by name. */
@@ -123,6 +152,8 @@ export const SAMPLE_DOCUMENTS: { thing: string; title: string; file: string; tex
 	{ thing: "Pepper", title: "Vaccination certificate", file: "Pepper vaccinations.txt", text: "Rabies: valid three years (fictional).\n", expires: "2029-10-05" },
 ];
 
+/** The car's intervals in miles, as people write them: 15,000 km is 10,000 mi. */
+const INTERVAL_MILES: Record<number, number> = { 15_000: 10_000, 150_000: 100_000 };
 /** Kilometres in a mile, and pounds in a kilogram, for a sample in miles and pounds. */
 const KM_PER_MI = 1.609344;
 const LB_PER_KG = 2.2046226;
@@ -131,7 +162,7 @@ const LB_PER_KG = 2.2046226;
  * The sample as a profile with these preferences gets it: amounts in `currency` (the same numbers:
  * 2,000 a month is rent in dollars, euros or pounds alike), distances in miles where the person's
  * measurement system uses them (the odometer's readings and the car's service, rounded as people
- * write them: 15,000 km is 10,000 mi), weights in pounds in the US.
+ * write them: 15,000 km is 10,000 mi, 150,000 km is 100,000 mi), weights in pounds in the US.
  */
 export function sampleFor(currency: string, measurement: Measurement) {
 	const miles = measurement !== "metric";
@@ -150,7 +181,7 @@ export function sampleFor(currency: string, measurement: Measurement) {
 				fields: {
 					...seg.fields,
 					...(seg.fields.currency === CURRENCY && { currency }),
-					...(seg.fields.unit === "km" && { unit: km, every: miles ? 10_000 : seg.fields.every }),
+					...(seg.fields.unit === "km" && { unit: km, every: miles ? (INTERVAL_MILES[Number(seg.fields.every)] ?? seg.fields.every) : seg.fields.every }),
 				},
 			})),
 		})),

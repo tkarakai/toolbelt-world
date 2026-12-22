@@ -1,26 +1,27 @@
 // "Remind me when…": World coordinates the reminder tasks for everything that comes from an
 // arrangement's terms (docs/architecture.md, "Reminders"). The person switches a reminder on once for
-// a commitment schedule (each due date), a service interval (each due point), an arrangement's last
-// day to cancel or its end, or a document's expiry; World then makes one task in OnTrack per
+// a commitment schedule (each due date), a deposit (its payment and its return), a service interval
+// (each due point), an arrangement's last day to cancel, its last day to give notice or its end, or
+// a document's expiry; World then makes one task in OnTrack per
 // occurrence or deadline, `days` before it's due, about the occurrence, the arrangement or the thing,
 // with a link policy (`tasks` 1.3) so OnTrack settles, cancels and moves it as World's facets say.
 // Each task made is kept on the reminder, so none is made twice, across restarts too. Turning a
 // reminder off stops future tasks and leaves the ones made alone.
 import { ServiceCallError, type Context, type LinkPolicy } from "@toolbelt/sdk";
-import { documentDateId, renewalDates } from "./facets";
+import { documentDateId, NOTICE_BY, renewalDates } from "./facets";
 import type { World } from "./model";
-import { moneyKey, OCCURRENCE_PAST_DAYS, OCCURRENCE_TERMS, SCHEDULE, termOccurrences, type Occurrence } from "./occurrences";
+import { isPayment, moneyKey, OCCURRENCE_PAST_DAYS, OCCURRENCE_TERMS, termOccurrences, type Occurrence } from "./occurrences";
 import type { PaidView } from "./obligations";
 import { Invalid, type Current } from "./store";
 import { shiftDate } from "./terms";
 import { Tasks } from "./services";
 
 export const REMINDER = "reminder";
-/** What a reminder is for: each occurrence of a term, an arrangement's last day to cancel or end, a document's expiry. */
-export const REMINDER_FOR = ["occurrences", "cancel-by", "ends", "expires"] as const;
+/** What a reminder is for: each occurrence of a term, an arrangement's last day to cancel, its last day to give notice or its end, a document's expiry. */
+export const REMINDER_FOR = ["occurrences", "cancel-by", "notice-by", "ends", "expires"] as const;
 export type ReminderFor = (typeof REMINDER_FOR)[number];
 /** The days before a reminder's task comes, by default: 5 before a payment, 30 before an expiry, the day itself otherwise. */
-export const DEFAULT_DAYS: Record<ReminderFor, number> = { occurrences: 5, "cancel-by": 14, ends: 30, expires: 30 };
+export const DEFAULT_DAYS: Record<ReminderFor, number> = { occurrences: 5, "cancel-by": 14, "notice-by": 14, ends: 30, expires: 30 };
 export const MAX_DAYS = 366;
 /** A deadline World was off for still gets its task this many days after it passed. */
 export const GRACE_DAYS = 7;
@@ -38,11 +39,11 @@ export const REMINDER_CHECK_MS = 60 * 60 * 1000;
 
 /**
  * A task World made, or is making (`pending`: asked, answer not yet kept), for one deadline (`key`:
- * the occurrence id, or `cancel-by:<date>`, `ends:<date>`, `doc-<id>:<date>`).
+ * the occurrence id, or `cancel-by:<date>`, `notice-by:<date>`, `ends:<date>`, `doc-<id>:<date>`).
  */
 export type ReminderTask = { key: string; due: string; title: string; asked: number; pending?: boolean; task?: string; number?: number; policy?: boolean };
 /**
- * A reminder: on what (`target`: the term for occurrences, the arrangement for cancel-by and ends,
+ * A reminder: on what (`target`: the term for occurrences, the arrangement for cancel-by, notice-by and ends,
  * the document for expires), how many `days` before, whether it's on (`active`), since when
  * (`since`: deadlines before the day it was last turned on get no task) and the tasks made.
  */
@@ -59,11 +60,11 @@ export function reminderOf(w: World, target: number, kind: ReminderFor): Reminde
 	return reminders(w).find((r) => r.target === target && r.for === kind);
 }
 
-/** What a reminder can be on, checked: a schedule or interval term, an arrangement with that date, a document with an expiry. */
+/** What a reminder can be on, checked: a schedule, deposit or interval term, an arrangement with that date, a document with an expiry. */
 function checkTarget(w: World, target: number, kind: ReminderFor) {
 	if (kind === "occurrences") {
 		const t = w.term(target);
-		if (!t || !(OCCURRENCE_TERMS as readonly string[]).includes(t.type)) throw new Invalid("Reminders are for a commitment schedule's due dates and a service interval's due points.");
+		if (!t || !(OCCURRENCE_TERMS as readonly string[]).includes(t.type)) throw new Invalid("Reminders are for a commitment schedule's due dates, a deposit's payment and return, and a service interval's due points.");
 	} else if (kind === "expires") {
 		if (!w.store.get(DOCUMENT_TYPE, target)) throw new Invalid("That document is no longer here.");
 	} else if (!w.arrangement(target)) throw new Invalid("That arrangement is no longer here.");
@@ -93,6 +94,8 @@ export function reminderWords(r: Pick<ReminderState, "for" | "days">, service = 
 			return service ? (n ? `${before} each due point` : "When due") : n ? `${before} each due date` : "On each due date";
 		case "cancel-by":
 			return n ? `${before} the last day to cancel` : "On the last day to cancel";
+		case "notice-by":
+			return n ? `${before} the last day to give notice` : "On the last day to give notice";
 		case "ends":
 			return n ? `${before} it ends` : "On the day it ends";
 		case "expires":
@@ -117,12 +120,12 @@ export function deadlines(w: World, r: ReminderState, from: string, to: string):
 		const title = w.title(a);
 		const self = w.selfId();
 		return termOccurrences(w, t, from, to, false).map((o) => {
-			// "Pay Rent, Jan 2027" when Me pays it, "Rent, Jan 2027 paid?" when Me is paid, else its name.
+			// "Pay Rent, Jan 2027" when Me pays it ("Check Rent, Jan 2027 was paid" when it's paid by itself),
+			// "Check Deposit return is paid" when Me is paid, else its name.
 			let name = o.label;
-			if (o.type === SCHEDULE) {
-				const seg = t.timeline.find((s) => (s.from === "" || s.from <= o.date) && (s.until === "" || o.date < s.until))?.fields;
-				const holds = (role: unknown) => typeof role === "number" && a.assignments.some((s) => s.role === role && s.thing === self && (s.from === "" || s.from <= o.date) && (s.to === "" || s.to >= o.date));
-				name = holds(seg?.debtor) ? `Pay ${o.label}` : holds(seg?.creditor) ? `Check ${o.label} is paid` : o.label;
+			if (isPayment(o)) {
+				const holds = (role: number | undefined) => role !== undefined && a.assignments.some((s) => s.role === role && s.thing === self && (s.from === "" || s.from <= o.date) && (s.to === "" || s.to >= o.date));
+				name = holds(o.pays) ? (o.autopay ? `Check ${o.label} was paid` : `Pay ${o.label}`) : holds(o.receives) ? `Check ${o.label} is paid` : o.label;
 			}
 			return { key: o.id, due: o.date, title: name, about: o.id, date: "due", label: o.label, notes: `From World: ${o.label} (${title}).`, occurrence: o };
 		});
@@ -137,6 +140,10 @@ export function deadlines(w: World, r: ReminderState, from: string, to: string):
 	if (!a) return [];
 	const title = w.title(a);
 	if (r.for === "ends") return a.ends && inRange(a.ends) ? [{ key: `ends:${a.ends}`, due: a.ends, title: `${title} ends`, about: String(a.id), date: "ends", label: "Ends", notes: `From World: ${title} ends.` }] : [];
+	if (r.for === "notice-by") {
+		const notice = w.noticeBy(a);
+		return notice && inRange(notice.date) ? [{ key: `notice-by:${notice.date}`, due: notice.date, title: `Give notice on ${title}`, about: String(a.id), date: NOTICE_BY, label: "Give notice by", notes: `From World: the last day to give notice on ${title} (${notice.term.name}: ${w.timelineWords(notice.term)}).` }] : [];
+	}
 	const { cancelBy } = renewalDates(w, a);
 	return cancelBy && inRange(cancelBy) ? [{ key: `cancel-by:${cancelBy}`, due: cancelBy, title: `Cancel ${title} or let it renew`, about: String(a.id), date: "cancel-by", label: "Last day to cancel", notes: `From World: the last day to cancel ${title} before it renews.` }] : [];
 }
@@ -189,7 +196,7 @@ export class ReminderRunner {
 	/**
 	 * The tasks every active reminder is due to make now: deadlines from `GRACE_DAYS` ago up to its
 	 * days before, since it was turned on; for a term's occurrences also the latest overdue ones
-	 * before that, while unpaid (Money says open) or undone. A schedule's occurrence Money says is
+	 * before that, while unpaid (Money says open) or undone. A payment's occurrence Money says is
 	 * paid or canceled gets none; while Money is starting or its answer is on its way, World waits for
 	 * it rather than remind about a payment already made (a later run makes the task).
 	 */
@@ -207,13 +214,13 @@ export class ReminderRunner {
 			const coming = all.filter((d) => d.due >= r0.since && d.due >= grace);
 			const overdue = r0.for === "occurrences" ? all.filter((d) => d.due < r0.since && d.due < today) : [];
 			if (!coming.length && !overdue.length) continue;
-			const keys = [...coming, ...overdue].flatMap((d) => (d.occurrence?.type === SCHEDULE ? [moneyKey(d.occurrence.term, d.occurrence.date)] : []));
+			const keys = [...coming, ...overdue].flatMap((d) => (d.occurrence && isPayment(d.occurrence) ? [moneyKey(d.occurrence.term, d.occurrence.date)] : []));
 			const money = keys.length ? await this.deps.paid(ctx, keys) : undefined;
-			const answer = (d: Deadline) => (d.occurrence?.type === SCHEDULE && money ? money.paid.get(moneyKey(d.occurrence.term, d.occurrence.date)) : undefined);
+			const answer = (d: Deadline) => (d.occurrence && isPayment(d.occurrence) && money ? money.paid.get(moneyKey(d.occurrence.term, d.occurrence.date)) : undefined);
 			// No answer yet, but one may come: Money is starting, or asked and not yet answered.
-			const awaited = (d: Deadline) => d.occurrence?.type === SCHEDULE && !!money && !answer(d) && !money.absent.has(moneyKey(d.occurrence.term, d.occurrence.date)) && (!!money.waiting || (money.available && !money.error));
+			const awaited = (d: Deadline) => !!d.occurrence && isPayment(d.occurrence) && !!money && !answer(d) && !money.absent.has(moneyKey(d.occurrence.term, d.occurrence.date)) && (!!money.waiting || (money.available && !money.error));
 			// Overdue when turned on: only what's known to be unpaid (Money's open) or undone (a service's open due point).
-			const unpaid = overdue.filter((d) => (d.occurrence?.type === SCHEDULE ? answer(d)?.status.state === "open" : true)).slice(-OVERDUE_TASKS);
+			const unpaid = overdue.filter((d) => (d.occurrence && isPayment(d.occurrence) ? answer(d)?.status.state === "open" : true)).slice(-OVERDUE_TASKS);
 			for (const d of [...unpaid, ...coming]) {
 				const r = w.store.get<ReminderState>(REMINDER, r0.id);
 				if (!r || !r.active) break;

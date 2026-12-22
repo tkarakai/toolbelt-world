@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { HUES, type Hue } from "@toolbelt/sdk";
 import { Invalid, stable, type Current, type Store } from "./store";
 import { dateWords, localDate, quantityWords, readNumber, realDate, shareWords } from "./format";
-import { rolesNamed, shiftDate, termType, type NextContext, type ReadContext, type TermFields, type TermRole } from "./terms";
+import { loanMonths, loanPayment, noticeDay, rolesNamed, shiftDate, termType, type NextContext, type ReadContext, type TermFields, type TermRef, type TermRole } from "./terms";
 
 // ── kinds ───────────────────────────────────────────────────────────────
 
@@ -85,7 +85,9 @@ export const DEFAULT_ARRANGEMENT_KINDS: { name: string; verb: string; color: Hue
 	{ name: "Membership", verb: "is a member of", color: "purple", icon: "id-card", roles: [{ name: "Member", participation: "participant" }, { name: "Organization", participation: "participant", kinds: ["Organization"] }] },
 	{ name: "Subscription", verb: "subscribes to", color: "cyan", icon: "repeat", roles: [{ name: "Subscriber", participation: "participant" }, { name: "Provider", participation: "participant" }] },
 	{ name: "Warranty", verb: "covers", color: "emerald", icon: "badge-check", roles: [{ name: "Warrantor", participation: "participant" }, { name: "Covered", participation: "subject" }] },
-	{ name: "Loan", verb: "lends to", color: "red", icon: "landmark", roles: [{ name: "Lender", participation: "participant" }, { name: "Borrower", participation: "participant" }] },
+	{ name: "Loan", verb: "lends to", color: "red", icon: "landmark", roles: [{ name: "Lender", participation: "participant" }, { name: "Borrower", participation: "participant" }, { name: "Servicer", participation: "participant", kinds: ["Organization"] }, { name: "Secured by", participation: "subject" }] },
+	{ name: "Bank account", verb: "holds an account for", color: "lime", icon: "wallet", roles: [{ name: "Bank", participation: "participant", kinds: ["Organization"] }, { name: "Account holder", participation: "participant", kinds: ["Person", "Organization"] }] },
+	{ name: "Credit card", verb: "issues a card to", color: "pink", icon: "credit-card", roles: [{ name: "Issuer", participation: "participant", kinds: ["Organization"] }, { name: "Cardholder", participation: "participant", kinds: ["Person", "Organization"] }] },
 ];
 
 // ── things ──────────────────────────────────────────────────────────────
@@ -1036,18 +1038,33 @@ export class World {
 
 	// ── terms ──
 
+	/**
+	 * A term with every field its type has: a segment kept before a field was added reads with what
+	 * its type says such a segment has (`TermType.added`), so nothing downstream meets an older shape.
+	 */
+	private whole(t: Term): Term {
+		const added = termType(t.type)?.added;
+		return added ? { ...t, timeline: t.timeline.map((s) => ({ ...s, fields: { ...added, ...s.fields } })) } : t;
+	}
+
 	/** Every term, oldest first. */
 	terms(): Term[] {
-		return this.store.all<TermState>(TERM);
+		return this.store.all<TermState>(TERM).map((t) => this.whole(t));
 	}
 
 	term(id: number): Term | undefined {
-		return this.store.get<TermState>(TERM, id);
+		const t = this.store.get<TermState>(TERM, id);
+		return t && this.whole(t);
 	}
 
 	/** An arrangement's terms, in the order they were added. */
 	termsOf(arrangement: number): Term[] {
 		return this.terms().filter((t) => t.arrangement === arrangement);
+	}
+
+	/** The terms a term of an arrangement can name (a schedule's loan): the arrangement's, in the order they were added. */
+	termRefs(arrangement: number): TermRef[] {
+		return this.termsOf(arrangement).map((t) => ({ id: t.id, type: t.type, name: t.name }));
 	}
 
 	/** The roles a term of an arrangement can name: its kind's, by id. */
@@ -1076,15 +1093,21 @@ export class World {
 		if (!timeline.length) throw new Invalid("A term holds from some day on.");
 		if (timeline.length > MAX_SEGMENTS) throw new Invalid(`A term changes at most ${MAX_SEGMENTS - 1} times.`);
 		const roles = this.termRoles(a);
+		const refs = this.termRefs(a.id);
 		const out = timeline.map((s, i) => {
 			const from = checkDate(s.from, "From");
 			if (i > 0 && !from) throw new Invalid("A change holds from a day: say which.");
-			return { from, until: "", fields: type.check(s.fields, roles) };
+			return { from, until: "", fields: type.check(s.fields, roles, refs) };
 		});
 		for (let i = 1; i < out.length; i++)
 			if (out[i].from <= out[i - 1].from) throw new Invalid(`A change from ${dateWords(out[i].from)} comes after the one before it${out[i - 1].from ? `, from ${dateWords(out[i - 1].from)}` : ""}.`);
+		return this.joined(out);
+	}
+
+	/** Segments in order, neighbors with the same fields as one, each holding until the next starts. */
+	private joined(segments: Segment[]): Segment[] {
 		const merged: Segment[] = [];
-		for (const s of out) if (!merged.length || stable(merged.at(-1)!.fields) !== stable(s.fields)) merged.push(s);
+		for (const s of segments) if (!merged.length || stable(merged.at(-1)!.fields) !== stable(s.fields)) merged.push({ ...s });
 		merged.forEach((s, i) => (s.until = merged[i + 1]?.from ?? ""));
 		return merged;
 	}
@@ -1103,7 +1126,7 @@ export class World {
 		const type = termType(f.type);
 		if (!type) throw new Invalid(`"${f.type}" isn't a kind of term World knows.`);
 		if (this.termsOf(a.id).length >= MAX_TERMS) throw new Invalid(`An arrangement has at most ${MAX_TERMS} terms.`);
-		const name = tidyName(f.name?.trim() || type.label, "A term's name");
+		const name = tidyName(f.name?.trim() || type.unnamed || type.label, "A term's name");
 		const timeline = this.checkTimeline(a, f.type, [{ from: f.from ?? "", fields: f.fields }]);
 		return this.store.add<TermState>(TERM, { arrangement: a.id, type: f.type, name, notes: checkNotes(f.notes ?? ""), timeline }, this.now(), timeline[0].from || null);
 	}
@@ -1139,23 +1162,114 @@ export class World {
 		return this.store.change<TermState>(TERM, id, { timeline: this.checkTimeline(a, t.type, timeline) }, this.now(), day);
 	}
 
+	/**
+	 * Deletes a term. A term that named it (a schedule repaying a deleted loan) no longer does, in
+	 * every segment, and loses what only showed with it (the escrow): a revision of that term.
+	 */
 	deleteTerm(id: number) {
-		return this.store.delete<TermState>(TERM, id);
+		return this.store.transaction(() => {
+			const gone = this.term(id);
+			for (const t of gone ? this.termsOf(gone.arrangement) : []) {
+				const type = termType(t.type);
+				const naming = (type?.fields ?? []).filter((f) => f.type === "term");
+				if (t.id === id || !t.timeline.some((s) => naming.some((f) => s.fields[f.id] === id))) continue;
+				const timeline = t.timeline.map((s) => {
+					const fields = { ...s.fields };
+					for (const f of naming) {
+						if (fields[f.id] !== id) continue;
+						fields[f.id] = null;
+						for (const d of type!.fields) if (d.when?.field === f.id && d.when.is === true) fields[d.id] = d.type === "switch" ? false : d.type === "text" || d.type === "date" || d.type === "choice" ? "" : null;
+					}
+					return { ...s, fields };
+				});
+				this.store.change<TermState>(TERM, t.id, { timeline: this.joined(timeline) }, this.now());
+			}
+			return this.store.delete<TermState>(TERM, id);
+		});
+	}
+
+	/** What reading a term of an arrangement needs. `reveal`: a number the person hides is written in full (their own screen, once they chose Show). */
+	private readContext(a: Arrangement | undefined, reveal = false): ReadContext {
+		return { roles: a ? this.termRoles(a) : [], count: (role) => (a ? this.inRole(a, role).length : 0), term: (id) => this.term(id)?.name, reveal };
 	}
 
 	/** How a term's timeline reads: "Tenants pay Landlord €2,000 monthly from Jan 1, 2027; €2,100 from Mar 1, 2027". */
-	timelineWords(t: Pick<TermState, "type" | "timeline" | "arrangement">): string {
+	timelineWords(t: Pick<TermState, "type" | "timeline" | "arrangement">, reveal = false): string {
 		const type = termType(t.type);
 		if (!type) return "";
-		const a = this.arrangement(t.arrangement);
-		const ctx: ReadContext = { roles: a ? this.termRoles(a) : [], count: (role) => (a ? this.inRole(a, role).length : 0) };
+		const ctx = this.readContext(this.arrangement(t.arrangement), reveal);
 		return t.timeline.map((s, i) => (i === 0 ? type.reads(s.fields, ctx) : `${type.reads(s.fields, ctx, t.timeline[i - 1].fields)} from ${dateWords(s.from)}`)).join("; ");
 	}
 
 	/** The segment in effect today in a few words ("€2,000 monthly"), for a list's line. */
-	termBrief(t: Pick<TermState, "type" | "timeline">): string {
+	termBrief(t: Pick<TermState, "type" | "timeline">, reveal = false): string {
 		const type = termType(t.type);
-		return type ? type.brief(t.timeline[this.currentSegment(t)].fields) : "";
+		return type ? type.brief(t.timeline[this.currentSegment(t)].fields, reveal) : "";
+	}
+
+	/**
+	 * What a loan term's principal and interest come to each month (`loanPayment`), from its fields
+	 * and the arrangement's interest rate on borrowing, both as in effect today; undefined when they
+	 * don't say (no such rate, a balloon loan).
+	 */
+	loanPayment(id: number): { payment: number; currency: string } | undefined {
+		const loan = this.term(id);
+		if (!loan || loan.type !== "loan") return undefined;
+		const f = loan.timeline[this.currentSegment(loan)].fields;
+		const rate = this.termsOf(loan.arrangement)
+			.filter((t) => t.type === "interest-rate")
+			.map((t) => t.timeline[this.currentSegment(t)].fields)
+			.find((r) => r.on === "borrowing");
+		const months = loanMonths(f);
+		if (!rate || months === null || typeof f.principal !== "number") return undefined;
+		const payment = loanPayment({ principal: f.principal, months, rate: String(rate.rate), repayment: String(f.repayment) });
+		return payment === null ? undefined : { payment, currency: String(f.currency) };
+	}
+
+	/** Whether a term holds something the person hides, in any segment: what's written about it is sensitive. */
+	termHides(t: Pick<TermState, "type" | "timeline">): boolean {
+		const type = termType(t.type);
+		return !!type?.hides && t.timeline.some((s) => type.hides!(s.fields));
+	}
+
+	/**
+	 * An arrangement's next renewal and last day to cancel, from its Renews date and its renewal term
+	 * (the one in effect today), as the term's "Next renewal …" says them: Renews rolled on by whole
+	 * renewal periods while it renews automatically, and the notice before it.
+	 */
+	renewalDates(a: Arrangement): { renews?: string; cancelBy?: string } {
+		if (!a.renews) return {};
+		const today = this.today();
+		const term = this.termsOf(a.id).find((t) => t.type === "renewal");
+		const f = term ? term.timeline[this.currentSegment(term)].fields : undefined;
+		let next = a.renews;
+		const step = f?.auto && typeof f.months === "number" ? f.months : 0;
+		for (let k = 1; step && next < today && k <= 1200; k++) next = shiftDate(a.renews, k * step, "months");
+		if (!f?.auto || typeof f.notice !== "number" || !f.noticeUnit) return { renews: next };
+		return { renews: next, cancelBy: shiftDate(next, -f.notice, String(f.noticeUnit) as "days") };
+	}
+
+	/**
+	 * The last day to give notice on an arrangement, from its notice period terms (`noticeDay`): the
+	 * soonest still ahead, else the newest one passed. A notice the person must give themselves
+	 * (given by either party, or by a role Me is in) comes before one that's another party's to give.
+	 */
+	noticeBy(a: Arrangement): { date: string; term: Term } | undefined {
+		const today = this.today();
+		const { renews, cancelBy } = this.renewalDates(a);
+		const self = this.selfId();
+		const days = this.termsOf(a.id)
+			.filter((t) => t.type === "notice-period")
+			.flatMap((term) => {
+				const f = term.timeline[this.currentSegment(term)].fields;
+				const date = noticeDay(f, { today, ends: a.ends, nextRenewal: renews, cancelBy });
+				return date ? [{ date, term, mine: f.by === null || (typeof f.by === "number" && this.inRole(a, f.by).includes(self)) }] : [];
+			});
+		const pool = days.some((d) => d.mine) ? days.filter((d) => d.mine) : days;
+		const ahead = pool.filter((d) => d.date >= today).sort((x, y) => x.date.localeCompare(y.date) || x.term.id - y.term.id);
+		const passed = pool.filter((d) => d.date < today).sort((x, y) => y.date.localeCompare(x.date) || x.term.id - y.term.id);
+		const found = ahead[0] ?? passed[0];
+		return found && { date: found.date, term: found.term };
 	}
 
 	/**
@@ -1168,11 +1282,14 @@ export class World {
 		const a = this.arrangement(t.arrangement);
 		if (!type?.next || !a) return "";
 		const subject = this.subjectThings(a);
+		const { renews, cancelBy } = this.renewalDates(a);
 		const ctx: NextContext = {
-			roles: this.termRoles(a),
-			count: (role) => this.inRole(a, role).length,
+			...this.readContext(a),
 			today: this.today(),
 			renews: a.renews,
+			ends: a.ends,
+			nextRenewal: renews,
+			cancelBy,
 			lastEvent: (what) => {
 				const words = what.trim().toLowerCase();
 				if (!words) return undefined;
@@ -1198,8 +1315,8 @@ export class World {
 	}
 
 	/** A term in words, with its name: "Rent: Tenants pay Landlord €2,000 monthly from Jan 1, 2027". */
-	termWords(t: Pick<TermState, "type" | "timeline" | "arrangement" | "name">): string {
-		return `${t.name}: ${this.timelineWords(t)}`;
+	termWords(t: Pick<TermState, "type" | "timeline" | "arrangement" | "name">, reveal = false): string {
+		return `${t.name}: ${this.timelineWords(t, reveal)}`;
 	}
 
 	// ── events ──

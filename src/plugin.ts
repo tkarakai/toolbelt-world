@@ -7,18 +7,18 @@ import { join } from "node:path";
 import { ARRANGEMENTS, bindIcons, bindLists, EVENTS, ROLE_SLOTS, SETTINGS, SHARE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { ARRANGEMENT, ARRANGEMENT_KIND, EVENT, ICONS, isHue, isParticipation, KIND, listWords, MAX_ROLES, MEASUREMENT, parseShare, shareWords, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType, type Term } from "./model";
-import { preferences, readNumber, setPreferences } from "./format";
-import { formatFields, formId, parseFields, roleFieldId, switchOn, termType, TERM_TYPES } from "./terms";
+import { preferences, readAmount, readNumber, setPreferences } from "./format";
+import { formatFields, formId, IDENTIFIER, maskNumber, parseFields, roleFieldId, settled, switchOn, termRefFieldId, termRefs, termType, TERM_TYPES, type RawFields, type TermFields } from "./terms";
 import { sampleFor } from "./sample";
 import { Invalid, Store } from "./store";
 import { Money, type As } from "./money";
 import { changedSubjects, occurrenceStates, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
 import { MONEY_START_MS, Obligations, OBLIGATIONS } from "./obligations";
-import { fromMoneyKey, OCCURRENCE_TERMS, occurrencesNow, SCHEDULE, termOccurrences, type Occurrence } from "./occurrences";
+import { DEPOSIT, fromMoneyKey, isPayment, OCCURRENCE_TERMS, occurrencesNow, SCHEDULE, SERVICE, termOccurrences, type Occurrence } from "./occurrences";
 import { DEFAULT_DAYS, REMINDER, REMINDER_CHECK_MS, ReminderRunner, reminderOf, reminders, setReminder, type ReminderFor } from "./reminders";
 import { shiftDate } from "./terms";
 import { renewalDates } from "./facets";
-import { NO_COORDINATION, type CoordinationView, type ReminderDraft } from "./ui";
+import { draftLoanPayment, NO_COORDINATION, type CoordinationView, type ReminderDraft } from "./ui";
 import { arrangementDraft, arrangementDraftIn, arrangementsPage, documentDraft, eventDraft, eventsPage, measurementDraft, settingsPage, taskDraft, thingDraft, thingDraftIn, thingsPage, type ArrangementKindDraft, type AssignmentDraft, type Draft, type DraftParty, type KindChangeDraft, type KindDraft, type MoveDraft, type RoleDraft, type TasksView, type TermDraft } from "./ui";
 
 /** Opens a file, or shows it in Finder (`reveal`), on the person's Mac. */
@@ -151,18 +151,25 @@ export function world(options: Options = {}): PluginDefinition {
 			if (live && model) void runner.run(live);
 		}, 0);
 	}
-	/** The occurrences a term's drawer shows: a schedule's two before today and the next; a service interval's last done and its open one. */
+	/**
+	 * The occurrences a term's drawer shows: a schedule's two before today and the next; a deposit's
+	 * payment (from the last 400 days on) and its return, however far ahead; a service interval's
+	 * last done and its open one.
+	 */
 	function shownOccurrences(): Occurrence[] {
 		const world = w();
 		const today = world.today();
 		return world.terms().flatMap((t) => {
 			if (!(OCCURRENCE_TERMS as readonly string[]).includes(t.type)) return [];
-			const all = termOccurrences(world, t, shiftDate(today, -400, "days"), shiftDate(today, 400, "days"), true);
+			const all = termOccurrences(world, t, shiftDate(today, -400, "days"), t.type === DEPOSIT ? "9999-12-31" : shiftDate(today, 400, "days"), true);
+			if (t.type === DEPOSIT) return all;
 			const past = all.filter((o) => o.date < today);
 			const next = all.filter((o) => o.date >= today);
 			return t.type === SCHEDULE ? [...past.slice(-2), ...next.slice(0, 1)] : [...all.filter((o) => o.done).slice(-1), ...all.filter((o) => !o.done).slice(0, 1)];
 		});
 	}
+	/** Whether an arrangement has a term of a type: what a new term starts from (an interest rate, on borrowing beside a loan). */
+	const hasTerm = (arrangement: number) => (type: string) => w().termsOf(arrangement).some((t) => t.type === type);
 	/** What the drawers show of occurrences and reminders. */
 	async function coordination(ctx: Context, withOccurrences: boolean): Promise<CoordinationView> {
 		const world = w();
@@ -178,7 +185,7 @@ export function world(options: Options = {}): PluginDefinition {
 	/** Tells `subjects` consumers the occurrences Money's answers changed for (no ids: anything may have). */
 	function occurrencesChanged(keys: string[] | undefined) {
 		if (!live || !answers) return;
-		if (!keys) return live.services.notify("subjects", { ids: occurrencesNow(w()).filter((o) => o.type === SCHEDULE).map((o) => o.id).slice(0, LIMITS.serviceChangeIds) });
+		if (!keys) return live.services.notify("subjects", { ids: occurrencesNow(w()).filter(isPayment).map((o) => o.id).slice(0, LIMITS.serviceChangeIds) });
 		const ids = [...new Set(keys.flatMap((k) => fromMoneyKey(k) ?? []))];
 		if (ids.length > LIMITS.serviceChangeIds) live.services.notify("subjects");
 		else if (ids.length) live.services.notify("subjects", { ids });
@@ -244,6 +251,11 @@ export function world(options: Options = {}): PluginDefinition {
 	}
 	/** The New dialogs' drafts, per surface and instance. */
 	const drafts = new Map<string, Draft>();
+	/**
+	 * The terms whose hidden number the person chose to show, per surface and instance: on their own
+	 * screen only, until they choose Hide or close it. Never kept, and never an agent's.
+	 */
+	const revealed = new Map<string, Set<number>>();
 	const key = (surface: string, instance: string) => `${surface}\n${instance}`;
 
 	/** The record a row event names, or an error the person reads. */
@@ -426,32 +438,48 @@ export function world(options: Options = {}): PluginDefinition {
 			if (field === "type" && d.dialog === "term-new") {
 				const type = termType(text);
 				if (!type) throw new InvalidInput("Choose one of the types of term.");
-				if (type.id !== d.type) set({ type: type.id, raw: type.initial(roles, defaultCurrency(), a.starts || localDate(now())), touched: false });
+				if (type.id !== d.type) set({ type: type.id, raw: type.initial(roles, defaultCurrency(), a.starts || localDate(now()), hasTerm(a.id)), touched: false, filled: undefined });
 			} else if (field === "name" || field === "notes") set({ [field]: text });
+			// A number or ID's name: one of the common ones, or any other.
+			else if (field === "idName") set({ name: text });
 			else if (field === "at" && d.dialog === "term-edit" && term) {
 				// Another period: its fields, and when it starts.
 				const at = Math.max(0, w().segmentOn(term.timeline, text.slice(0, 10) || localDate(now())));
 				const seg = term.timeline[at];
-				set({ at: text, segment: at, from: seg.from, raw: formatFields(termType(term.type)!, seg.fields, roles), touched: false });
+				set({ at: text, segment: at, from: seg.from, raw: termRaw(k, term, seg.fields), touched: false });
 			} else if (field === "from" && d.dialog !== "term-new") {
 				// A change starts from the fields in effect that day, until the person changes one.
 				const day = text.slice(0, 10);
 				const at = term && day ? w().segmentOn(term.timeline, day) : -1;
-				set(d.dialog === "term-change" && !d.touched && term && at >= 0 ? { from: text, raw: formatFields(termType(term.type)!, term.timeline[at].fields, roles) } : { from: text });
+				set(d.dialog === "term-change" && !d.touched && term && at >= 0 ? { from: text, raw: termRaw(k, term, term.timeline[at].fields) } : { from: text });
 			} else {
 				const type = termType(d.type)!;
 				const count = Math.min(roles.length, MAX_ROLES);
-				const f = type.fields.find((x) => (x.type === "role" ? roleFieldId(formId(x), count) : formId(x)) === field);
+				const refs = w().termRefs(a.id).filter((t) => t.id !== d.term);
+				const f = type.fields.find((x) => (x.type === "role" ? roleFieldId(formId(x), count) : x.type === "term" ? termRefFieldId(x, termRefs(x, refs).length) : formId(x)) === field);
 				if (!f) return false;
 				// Money fields send { minor, currency } and number fields numbers; an agent may write either as text.
 				const kept = value === null || typeof value === "number" || (f.type === "money" && typeof value === "object");
-				const v = f.type === "switch" ? switchOn(f, value) : f.type === "recurrence" ? (value ?? null) : ["money", "number", "decimal"].includes(f.type) && kept ? value : text;
+				// Another term is named by its position: a switch for the only one, a choice among several.
+				const position = value === true ? "1" : value === false ? "0" : text || "0";
+				const v = f.type === "switch" ? switchOn(f, value) : f.type === "term" ? position : f.type === "recurrence" ? (value ?? null) : ["money", "number", "decimal"].includes(f.type) && kept ? value : text;
 				// An amount's currency, picked in its field, is the term's.
 				const picked = f.type === "money" && v && typeof v === "object" && "currency" in v ? String(v.currency) : "";
 				const currency = picked && f.currency;
 				// A reading chosen for a service interval brings its unit, unless one is given.
 				const unit = f.type === "quantity" && text && type.fields.some((x) => x.id === "unit") && !String(d.raw.unit ?? "") ? w().quantityUnit(text) : "";
-				set({ raw: { ...d.raw, [f.id]: v, ...(currency && { [currency]: picked }), ...(unit && { unit }) }, touched: true });
+				let raw: RawFields = { ...d.raw, [f.id]: v, ...(currency && { [currency]: picked }), ...(unit && { unit }) };
+				// Add term: what follows the changed field starts again (an interest rate's Quoted as and Compounds with Interest on).
+				if (d.dialog === "term-new" && type.follow) raw = type.follow(raw, f.id, roles);
+				// Add term, a schedule that starts repaying a loan: it's paid to the loan's servicer when the
+				// arrangement has one, as a mortgage's payments are; without Repays, to the first role again.
+				if (d.dialog === "term-new" && d.type === SCHEDULE && f.id === "repays") {
+					const servicer = String(roles.slice(0, count).findIndex((r) => r.name.toLowerCase() === "servicer" && w().inRole(a, r.id).length > 0) + 1);
+					const first = roles[0] ? "1" : "";
+					if (servicer !== "0" && v !== "0" && raw.creditor === first) raw = { ...raw, creditor: servicer };
+					else if (servicer !== "0" && v === "0" && raw.creditor === servicer) raw = { ...raw, creditor: first };
+				}
+				set({ touched: true, ...loanFill(d, settled(type, raw), f.id) });
 			}
 		} else if (d.dialog === "kind" || d.dialog === "arrangement-kind") {
 			if (field === "name" || field === "plural" || field === "verb") set({ [field]: text });
@@ -580,21 +608,66 @@ export function world(options: Options = {}): PluginDefinition {
 		if (!t || String(t.arrangement) !== rowId) throw new InvalidInput("That term is no longer here.");
 		return t;
 	}
-	/** A term dialog's fields, parsed by its type for its arrangement's roles. */
+	/**
+	 * A term dialog's fields, parsed by its type for its arrangement's roles and other terms. A hidden
+	 * number left as its mask ("··1234", as Edit shows it until the person chose Show) is the number kept.
+	 */
 	function termFieldsOf(d: TermDraft) {
 		const a = w().arrangement(d.arrangement);
 		if (!a) throw new InvalidInput("That arrangement is no longer here.");
-		return guard(() => parseFields(termType(d.type)!, d.raw, w().termRoles(a)));
+		const type = termType(d.type)!;
+		const term = d.term ? w().term(d.term) : undefined;
+		const typed = typeof d.raw.value === "string" ? d.raw.value.trim() : "";
+		const kept = type === IDENTIFIER && term && typed ? [term.timeline[d.segment], ...term.timeline].find((s) => s && type.hides!(s.fields) && maskNumber(String(s.fields.value)) === typed) : undefined;
+		const raw = kept ? { ...d.raw, value: kept.fields.value } : d.raw;
+		return guard(() => parseFields(type, raw, w().termRoles(a), w().termRefs(a.id).filter((t) => t.id !== d.term)));
+	}
+	/**
+	 * A segment's fields as a term's dialog on a surface starts with them. A number the person hides
+	 * shows as its mask, unless they chose Show on that screen: the dialog never shows more than its list.
+	 */
+	function termRaw(k: string, t: Term, fields: TermFields): RawFields {
+		const a = w().arrangement(t.arrangement)!;
+		const type = termType(t.type)!;
+		const raw = formatFields(type, fields, w().termRoles(a), w().termRefs(a.id).filter((x) => x.id !== t.id), defaultCurrency());
+		return type === IDENTIFIER && type.hides!(fields) && !revealed.get(k)?.has(t.id) ? { ...raw, value: maskNumber(String(fields.value ?? "")) } : raw;
 	}
 	/** Opens Edit or Change from a date over a term: the fields of the period in effect today. */
-	function termDraftOf(t: Term, dialog: "term-edit" | "term-change"): TermDraft {
+	function termDraftOf(k: string, t: Term, dialog: "term-edit" | "term-change"): TermDraft {
 		const a = w().arrangement(t.arrangement)!;
 		const at = w().currentSegment(t);
 		const seg = t.timeline[at];
-		const type = termType(t.type);
-		if (!type) throw new InvalidInput("World doesn't know that type of term any more.");
-		return { dialog, arrangement: a.id, term: t.id, type: t.type, name: t.name, notes: t.notes, at: "", from: dialog === "term-edit" ? seg.from : "", segment: at, raw: formatFields(type, seg.fields, w().termRoles(a)), touched: false };
+		if (!termType(t.type)) throw new InvalidInput("World doesn't know that type of term any more.");
+		return { dialog, arrangement: a.id, term: t.id, type: t.type, name: t.name, notes: t.notes, at: "", from: dialog === "term-edit" ? seg.from : "", segment: at, raw: termRaw(k, t, seg.fields), touched: false };
 	}
+	/**
+	 * Add term, a schedule that repays a loan: its Amount is what the loan's principal and interest
+	 * come to each month, plus the escrow, while it's empty or still what World put there. The
+	 * person's own amount stays.
+	 */
+	function loanFill(d: TermDraft, raw: RawFields, changed: string): { raw: RawFields; filled?: number } {
+		if (d.dialog !== "term-new" || d.type !== SCHEDULE) return { raw };
+		const amount = raw.amount as { minor?: unknown } | string | null | undefined;
+		const ours = d.filled !== undefined && !!amount && typeof amount === "object" && amount.minor === d.filled;
+		if (changed === "amount" || !(amount === null || amount === undefined || amount === "" || ours)) return { raw, filled: changed === "amount" ? undefined : d.filled };
+		const pay = draftLoanPayment(w(), { ...d, raw });
+		if (!pay) return ours ? { raw: { ...raw, amount: null }, filled: undefined } : { raw, filled: undefined };
+		let escrow = 0;
+		try {
+			const given = readAmount(raw.escrow, pay.currency);
+			if (given?.currency === pay.currency) escrow = given.minor;
+		} catch {}
+		const total = pay.payment + escrow;
+		return { raw: { ...raw, amount: { minor: total, currency: pay.currency }, currency: pay.currency }, filled: total };
+	}
+	/** A change to an arrangement's terms in its history, sensitive when a term in it holds a number the person hides. */
+	const termRecord = (row: number, from: string | undefined, to: string, ...terms: (Pick<Term, "type" | "timeline"> | undefined)[]): RecordChange => ({
+		row: String(row),
+		field: "Terms",
+		...(from !== undefined && { from: from.slice(0, 200) }),
+		to: to.slice(0, 200),
+		...(terms.some((t) => t && w().termHides(t)) && { sensitive: true as const }),
+	});
 
 	/** The reminder an item of a drawer's Reminders names: a term's occurrences, an arrangement's deadline, a document's expiry. */
 	function reminderTarget(s: string, rowId: unknown, item: unknown): { target: number; kind: ReminderFor; title: string } {
@@ -609,7 +682,11 @@ export function world(options: Options = {}): PluginDefinition {
 		if (it.startsWith("term:")) {
 			const t = w().term(Number(it.slice(5)));
 			if (!t || t.arrangement !== a.id || !(OCCURRENCE_TERMS as readonly string[]).includes(t.type)) throw new InvalidInput("That term is no longer here.");
-			return { target: t.id, kind: "occurrences", title: t.type === SCHEDULE ? `Remind me before each ${t.name}` : `Remind me when ${t.name} is due` };
+			return { target: t.id, kind: "occurrences", title: t.type === SCHEDULE ? `Remind me before each ${t.name}` : t.type === SERVICE ? `Remind me when ${t.name} is due` : `Remind me before ${t.name} is due` };
+		}
+		if (it === "notice-by") {
+			if (!w().noticeBy(a)) throw new InvalidInput("It has no last day to give notice now: give it an end date, or a renewal, and a notice period term.");
+			return { target: a.id, kind: "notice-by", title: "Remind me before the last day to give notice" };
 		}
 		if (it === "cancel-by") {
 			if (!renewalDates(w(), a).cancelBy) throw new InvalidInput("It has no last day to cancel now: give it a Renews date and a renewal term with notice.");
@@ -711,12 +788,14 @@ export function world(options: Options = {}): PluginDefinition {
 						const added = world.addArrangement({ ...rest, kind: world.arrangementKindNamed(kind)!.id, parties: parties.map((names) => names.map(party)), ...(replaces && { replaces: made.get(replaces)! }) });
 						if (a.name) made.set(a.name, added.id);
 					}
-					// Terms name their roles by name here, by id in World.
+					// Terms name their roles, and another term of the arrangement, by name here, by id in World.
 					for (const t of SAMPLE_TERMS) {
 						const a = world.arrangement(made.get(t.arrangement)!)!;
 						const role = (v: unknown) => world.roles(a).find((r) => r.name === v)?.id ?? null;
+						const other = (v: unknown) => world.termsOf(a.id).find((x) => x.name === v)?.id ?? null;
 						const roleFields = termType(t.type)!.fields.filter((f) => f.type === "role").map((f) => f.id);
-						const fields = (f: Record<string, unknown>) => ({ ...f, ...Object.fromEntries(roleFields.map((id) => [id, role(f[id])])) });
+						const termFields = termType(t.type)!.fields.filter((f) => f.type === "term").map((f) => f.id);
+						const fields = (f: Record<string, unknown>) => ({ ...f, ...Object.fromEntries(roleFields.map((id) => [id, role(f[id])])), ...Object.fromEntries(termFields.map((id) => [id, other(f[id])])) });
 						const [first, ...changes] = t.timeline;
 						const term = world.addTerm({ arrangement: a.id, type: t.type, name: t.name, fields: fields(first.fields), from: first.from });
 						for (const c of changes) world.changeTermFrom(term.id, c.from, fields(c.fields));
@@ -771,12 +850,16 @@ export function world(options: Options = {}): PluginDefinition {
 		},
 		render: {
 			[surface(THINGS)]: async (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), await tasksView(ctx), await moneyView(ctx, "subject", w().things().map((t) => t.id)), await coordination(ctx, false)),
-			[surface(ARRANGEMENTS)]: async (ctx, view) => arrangementsPage(w(), view, ctx, drafts.get(key(surface(ARRANGEMENTS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().arrangements().map((a) => a.id)), await coordination(ctx, true)),
+			[surface(ARRANGEMENTS)]: async (ctx, view) => {
+				const k = key(surface(ARRANGEMENTS), view.instance);
+				return arrangementsPage(w(), view, ctx, drafts.get(k), await tasksView(ctx), await moneyView(ctx, "context", w().arrangements().map((a) => a.id)), { ...(await coordination(ctx, true)), ...(view.instance === PERSON && { revealed: revealed.get(k) ?? new Set<number>() }) });
+			},
 			[surface(EVENTS)]: async (ctx, view) => eventsPage(w(), view, ctx, drafts.get(key(surface(EVENTS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().events().map((h) => h.id))),
 			[surface(SETTINGS)]: (ctx, view) => settingsPage(w(), ctx, drafts.get(key(surface(SETTINGS), view.instance))),
 		},
 		onClose(s, _ctx, { instance }) {
 			drafts.delete(key(s, instance));
+			revealed.delete(key(s, instance));
 		},
 		onEvent(s, name, payload, ctx, { instance }) {
 			const k = key(s, instance);
@@ -870,11 +953,11 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				}
 				case "open-occurrence": {
-					// A schedule's opens its monetary obligation in Money; a service interval's the event that completed it.
+					// A payment's opens its monetary obligation in Money; a service interval's the event that completed it.
 					const item = typeof payload?.item === "string" ? payload.item : "";
 					const o = occurrencesNow(w()).find((x) => x.id === item) ?? shownOccurrences().find((x) => x.id === item);
 					if (!o) throw new InvalidInput("That occurrence is no longer due.");
-					if (o.type !== SCHEDULE) {
+					if (!isPayment(o)) {
 						if (!o.done) throw new InvalidInput(`${o.label} isn't done yet: log an event when it is.`);
 						ctx.navigate(EVENTS, { select: String(o.done.event) });
 						return;
@@ -1034,21 +1117,40 @@ export function world(options: Options = {}): PluginDefinition {
 				case "add-term": {
 					const a = arrangementOf(payload?.rowId);
 					const type = TERM_TYPES[0];
-					drafts.set(k, { dialog: "term-new", arrangement: a.id, type: type.id, name: "", notes: "", at: "", from: "", segment: 0, raw: type.initial(w().termRoles(a), defaultCurrency(), a.starts || localDate(now())), touched: false });
+					drafts.set(k, { dialog: "term-new", arrangement: a.id, type: type.id, name: "", notes: "", at: "", from: "", segment: 0, raw: type.initial(w().termRoles(a), defaultCurrency(), a.starts || localDate(now()), hasTerm(a.id)), touched: false });
 					ctx.invalidate();
 					return;
 				}
 				case "edit-term":
 				case "change-term":
-					drafts.set(k, termDraftOf(termOfItem(payload?.rowId, payload?.item), name === "edit-term" ? "term-edit" : "term-change"));
+					drafts.set(k, termDraftOf(k, termOfItem(payload?.rowId, payload?.item), name === "edit-term" ? "term-edit" : "term-change"));
 					ctx.invalidate();
 					return;
+				// A number or ID the person hides: shown on their own screen until they hide it again or close the screen.
+				case "show-term":
+				case "hide-term": {
+					const t = termOfItem(payload?.rowId, payload?.item);
+					if (instance !== PERSON) throw new InvalidInput("Only the person can show a number they hide, on their own screen.");
+					const shown = revealed.get(k) ?? new Set<number>();
+					if (name === "show-term") shown.add(t.id);
+					else shown.delete(t.id);
+					revealed.set(k, shown);
+					ctx.invalidate();
+					return;
+				}
+				case "copy-term": {
+					const t = termOfItem(payload?.rowId, payload?.item);
+					if (instance !== PERSON || t.type !== IDENTIFIER.id) throw new InvalidInput("Only the person can copy a number or ID, on their own screen.");
+					ctx.copy(String(t.timeline[w().currentSegment(t)].fields.value ?? ""));
+					ctx.toast(`Copied ${t.name}`, "success");
+					return;
+				}
 				case "save-term":
 					if (drafts.get(k)?.dialog !== "term-new") return false;
 					return save(k, instance, null, ctx, (d) => {
 						if (d.dialog !== "term-new") throw new Error("unreachable");
 						const t = w().addTerm({ arrangement: d.arrangement, type: d.type, name: d.name, notes: d.notes, fields: termFieldsOf(d) });
-						return { id: t.id, title: t.name, record: { row: String(t.arrangement), field: "Terms", to: w().termWords(t).slice(0, 200) } };
+						return { id: t.id, title: t.name, record: termRecord(t.arrangement, undefined, w().termWords(t), t) };
 					});
 				case "save-term-edit":
 					return inDialog(k, (d): d is TermDraft => d.dialog === "term-edit", ctx, (d) => {
@@ -1060,20 +1162,27 @@ export function world(options: Options = {}): PluginDefinition {
 							w().correctSegment(before.id, d.segment, { from: d.from.slice(0, 10), fields });
 						});
 						const after = w().term(before.id)!;
-						if (w().termWords(before) !== w().termWords(after)) ctx.recorded({ row: String(after.arrangement), field: "Terms", from: w().termWords(before).slice(0, 200), to: w().termWords(after).slice(0, 200) });
+						// A hidden number reads the same when only its hidden digits change: what changed still goes into its history.
+						if (w().termWords(before) !== w().termWords(after) || JSON.stringify(before.timeline) !== JSON.stringify(after.timeline)) ctx.recorded(termRecord(after.arrangement, w().termWords(before), w().termWords(after), before, after));
 					});
 				case "save-term-change":
 					return inDialog(k, (d): d is TermDraft => d.dialog === "term-change", ctx, (d) => {
 						const before = w().term(d.term!);
 						if (!before) throw new InvalidInput("That term is no longer here.");
 						const changed = w().changeTermFrom(before.id, d.from, termFieldsOf(d));
-						if (changed && changed.before !== changed.after) ctx.recorded({ row: String(before.arrangement), field: "Terms", from: w().termWords(changed.before).slice(0, 200), to: w().termWords(changed.after).slice(0, 200) });
+						if (changed && changed.before !== changed.after) ctx.recorded(termRecord(before.arrangement, w().termWords(changed.before), w().termWords(changed.after), changed.before, changed.after));
 					});
 				case "delete-term": {
 					const t = termOfItem(payload?.rowId, payload?.item);
 					const words = w().termWords(t);
+					// A term that named it (a schedule repaying a deleted loan) no longer does: its reading changes with it.
+					const others = w().termsOf(t.arrangement).filter((o) => o.id !== t.id).map((o) => ({ id: o.id, words: w().termWords(o) }));
 					w().deleteTerm(t.id);
-					ctx.recorded({ row: String(t.arrangement), field: "Terms", from: words.slice(0, 200), to: "—" });
+					ctx.recorded(termRecord(t.arrangement, words, "—", t));
+					for (const o of others) {
+						const now = w().term(o.id);
+						if (now && w().termWords(now) !== o.words) ctx.recorded(termRecord(t.arrangement, o.words, w().termWords(now), now));
+					}
 					ctx.toast(`Deleted ${t.name}`);
 					ctx.invalidate();
 					return;

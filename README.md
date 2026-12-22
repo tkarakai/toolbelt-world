@@ -26,7 +26,8 @@ kind or notes in the details drawer; each change saves as you make it.
   kind: its Kind field is one choice, never empty.
 
 **Arrangements** are the continuing relationships between them: who owns, insures, services,
-employs or cares for what, a lease, a membership, a subscription, a warranty, a loan. Each has its
+employs or cares for what, a lease, a membership, a subscription, a warranty, a loan (with its
+servicer and what secures it), a bank account, a credit card. Each has its
 roles (Insurer, Insured, Policyholder), with any number of your people and things in each, added
 and removed like tags; each keeps when it was in the arrangement, so "Sam joined the lease in
 March" stays true. It has when it starts, renews and ends, what it replaced (last year's policy)
@@ -47,16 +48,31 @@ there, and an arrangement's people and things take you back.
 - **Terms** are what an arrangement says in numbers and dates, each read in words. An arrangement
   can have any number, of any type:
   - a **commitment schedule**: who pays whom, how much and how often ("Rent: Tenants pay Landlord
-    2.000 € monthly from Jan 1; 2.100 € from Mar 1, 2027");
-  - an **interest rate** ("Borrowers pay Lender 6.25% fixed APR, compounded monthly");
-  - a **loan**: its principal, when it was paid out, its term and how it's repaid;
-  - a **deposit** ("Landlord holds a refundable $4,000 deposit from Tenants");
-  - a **billing rate** for a service agreement ("$120 an hour, invoiced monthly, net 30");
-  - a **notice period** ("Notice: 60 days, by either party, to end it");
-  - a **renewal**, with the next renewal and the last day to cancel worked out from the
-    arrangement's Renews date;
+    2.000 € monthly from Jan 1; 2.100 € from Mar 1, 2027"), whether it's paid automatically, after
+    how many days it's late and the late fee. One that repays a loan says so, with the part that
+    goes to escrow, and Add term works out what principal and interest come to each month from
+    the loan and its rate;
+  - an **interest rate**, on savings ("Bank pays Account holder 4% variable APY on balances from
+    $10,000.00, compounded daily") or on borrowing ("Borrowers pay Lender 6.25% fixed APR,
+    compounded monthly");
+  - a **loan**: its principal, when it was paid out, its term and how it's repaid, with a balloon
+    amount when it ends in one;
+  - a **credit line** for a card, a HELOC or an overdraft: its limit, its cash advance limit, the
+    days its statement closes and its payment is due, and the minimum payment;
+  - a **deposit** ("Landlord holds a refundable $4,000 deposit from Tenants, returned within 30
+    days of its end"), whose payment and return show among the payments;
+  - a **billing rate** for a service agreement ("$120 an hour, invoiced monthly, net 30", or by the
+    day, week, month or year);
+  - a **notice period** ("Notice: 60 days, by either party, to end it (in writing)"), with the last
+    day to give notice worked out from the arrangement's end or its next renewal;
+  - a **renewal**, for months or years, with the next renewal and the last day to cancel worked
+    out from the arrangement's Renews date;
   - a **service interval** that isn't money ("Car service every 12 months or 10,000 mi"), with when
-    it's next due from the last time you logged it and the odometer then.
+    it's next due from the last time you logged it and the odometer then, or, until you've logged
+    one, from a day you give (the day you bought the car);
+  - a **number or ID**: an account, routing, policy, loan or member number. One you hide reads as
+    its last four characters ("··6031") everywhere, to agents and other plugins too; **Show**,
+    **Hide** and **Copy** on its line are yours alone.
 
   Add term in the drawer's Terms card; **Change from a date** records a change in the world (the
   rent goes up), keeping what held before, and **Edit** corrects a mistake. Amounts, dates and
@@ -85,15 +101,18 @@ changes it.
   tasks itself: OnTrack does. OnTrack, allowed to use World's people and
   things, can say what a task is about and record what happened.
 - **Remind me**: switch a reminder on once for a commitment schedule (a few days before each
-  payment), a service interval (when it's due), an arrangement's last day to cancel or its end,
-  or a document's expiry, and World makes one task in OnTrack for each, shortly before it's
-  needed, never twice. The drawer shows it ("5 days before each due date · next: Rent, Feb 2027 →
+  payment; "Check Rent was paid" for one paid automatically), a deposit, a service interval (when
+  it's due), an arrangement's last day to cancel, its last day to give notice or its end, or a
+  document's expiry, and World makes one task in OnTrack for each, shortly before it's needed,
+  never twice. The drawer shows it ("5 days before each due date · next: Rent, Feb 2027 →
   OnTrack #142") and turns it off; tasks already made stay. With OnTrack's tasks 1.3, each task is
   linked to what it's about, so OnTrack settles it when the rent is paid or the service logged.
 - **Is it paid?**: an arrangement's Payments card shows each payment's and service's state as a
   pill (Settled, Overdue, Due in 5 days), from Money for payments and from your events for
   services, with how many are overdue and the next date in its header; a payment opens in Money.
-  Without Money, a past payment is Not confirmed rather than overdue.
+  A payment past its due date but within its days of grace is "Due, late after Dec 16", not
+  overdue. Without Money, a past payment is Not confirmed rather than overdue; one Money's books
+  don't have (it was due before they start) is Not in Money.
 - **Money's totals**: with Money installed and World allowed to use its attributions (Settings →
   Plugins → Services), the drawers of things, arrangements and events show what Money's books
   say was spent on and earned from them this year (Spent this year, Earned this year) and the
@@ -111,7 +130,7 @@ happened. Declare it in `toolbelt.json` and call it through
 ToolBelt:
 
 ```json
-"services": { "uses": [{ "id": "subjects", "api": "1.7", "purpose": "Say which of your people, things and arrangements a task is about." }] }
+"services": { "uses": [{ "id": "subjects", "api": "1.8", "purpose": "Say which of your people, things and arrangements a task is about." }] }
 ```
 
 ```ts
@@ -152,6 +171,17 @@ point of a commitment schedule or service interval (`o<termId>-<YYYYMMDD>`, whic
 const { subjects } = await ctx.services.call("subjects", "list", { types: ["occurrence"] });
 // [{ id: "o12-20270101", name: "Rent, Jan 2027", facets: { status: { state: "open" }, dates: [{ id: "due", … }], … } }, …]
 ```
+
+API 1.8 adds to `arrangements`, changing nothing a 1.4–1.7 consumer reads: two types of term
+(`credit-line` and `identifier`, which answers `{ masked, hidden, value }` with `value` null while
+the person hides it: a hidden number never leaves World in full); on a commitment schedule
+`autopay`, `graceDays`, `lateFee`, `escrow` and `repays` (the loan term it repays, `{ term, name }`);
+on an interest rate `on` (`savings` or `borrowing`), `balanceFrom`, `balanceTo` and `currency`, with
+`apy` among `quoted` and `quarterly` and `none` among `compounding`; a loan's `balloon`; a notice
+period's `how`; a service interval's `from`; `year` among a billing rate's `per`; and a deposit's
+`returnDays` with its `flows`, the payment and the return as dated amounts between roles. A
+deposit's two are occurrences too, and an arrangement's dates include `notice-by`, the last day to
+give notice.
 
 World uses `tasks` (API 1.0), which OnTrack provides; when a task says the screen that shows it
 (`screen`, `tasks` 1.1), World's drawers open it there, and from `tasks` 1.2, which says when its

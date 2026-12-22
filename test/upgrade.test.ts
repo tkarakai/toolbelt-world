@@ -1,11 +1,13 @@
 // Upgrading older world.sqlite files, each made by that World's own code: 0.1.0 (schema 1), 0.4.0
-// (schema 2) and unreleased 0.5.0 work (schemas 3 and 4), to the schema this code reads (5).
+// (schema 2), unreleased 0.5.0 work (schemas 3 and 4) and 0.6.0 (schema 5), to the schema this code
+// reads (6).
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { World } from "../src/model";
+import { reminderOf } from "../src/reminders";
 import { SCHEMA, Store } from "../src/store";
 import { upgrade } from "../src/upgrade";
 
@@ -20,12 +22,12 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const open = () => new World(new Store(file), () => Date.parse("2026-12-19T12:00:00"));
 
-test("schema 1 can't be read until it's upgraded; then it is schema 4", () => {
-	expect(() => new Store(file)).toThrow("world.sqlite has data schema 1; this version reads 5");
+test("schema 1 can't be read until it's upgraded; then it is this code's schema", () => {
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 1; this version reads 6");
 	expect(upgrade(file)).toBe(1);
 	expect(upgrade(file)).toBe(SCHEMA);
 	const w = open();
-	expect(w.store.meta("schema")).toBe("5");
+	expect(w.store.meta("schema")).toBe("6");
 	w.store.close();
 });
 
@@ -56,7 +58,9 @@ test("arrangements get their own roles from their kind, each party in the role i
 	upgrade(file);
 	const w = open();
 	try {
-		expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Other"]);
+		expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Other", "Bank account", "Credit card"]);
+		// Loan came without them at schema 2: it gets its Servicer and Secured by as every World does.
+		expect(w.arrangementKindNamed("Loan")!.roles.map((r) => r.name)).toEqual(["Lender", "Borrower", "Servicer", "Secured by"]);
 		const titles = w.arrangements().map((a) => w.title(a));
 		expect(titles).toEqual(["Alex owns Blue hatchback", "Car insurance", "Alex is a member of Harbor Mutual", "Other: Alex and Lucky rock", "Care: Alex"]);
 		const [own, ins, member] = w.arrangements();
@@ -114,13 +118,13 @@ const from040 = () => {
 	copyFileSync(join(import.meta.dir, "fixtures", "world-0.4.0.sqlite"), file);
 };
 
-test("schema 2 can't be read until it's upgraded; then it is schema 4, its happenings events", () => {
+test("schema 2 can't be read until it's upgraded; then it is this code's schema, its happenings events", () => {
 	from040();
-	expect(() => new Store(file)).toThrow("world.sqlite has data schema 2; this version reads 5");
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 2; this version reads 6");
 	expect(upgrade(file, Date.parse("2026-12-21T08:00:00"))).toBe(2);
 	expect(upgrade(file)).toBe(SCHEMA);
 	const w = open();
-	expect(w.store.meta("schema")).toBe("5");
+	expect(w.store.meta("schema")).toBe("6");
 	expect(w.events().map((e) => [e.id, e.title, e.date, e.involved])).toEqual([[30, "Oil change", "2026-12-01", [21]]]);
 	const db = new Database(file);
 	expect(db.query<{ type: string }, []>("select distinct type from record order by type").all().map((r) => r.type)).toEqual(["arrangement", "arrangement-kind", "document", "event", "kind", "measurement", "thing"]);
@@ -145,10 +149,10 @@ test("every role says whether it shares and owns; Ownership's Owner does, from t
 			[false, null, [[false, false], [false, false]]],
 			[true, null, [[true, true], [false, false]]],
 		]);
-		// Every other kind's roles, in every revision, are off.
+		// Every other kind's roles, in every revision, are off (Loan's second is its two new roles).
 		for (const k of w.arrangementKinds().filter((x) => x.id !== ownership.id)) {
 			for (const r of w.store.revisions<any>(k.id)) expect(r.state.roles.every((x: any) => x.shares === false && x.owns === false)).toBe(true);
-			expect(w.store.revisions(k.id)).toHaveLength(1);
+			expect(w.store.revisions(k.id)).toHaveLength(k.name === "Loan" ? 2 : 1);
 		}
 		expect(w.arrangementKindNamed("Fostering")!.roles.map((r) => r.name)).toEqual(["Party", "Subject"]);
 		// Arrangements are as they were: who is in each role and since when, with no shares recorded.
@@ -214,17 +218,18 @@ test("schema 3's happenings become events: the same ids, states and both times o
 	const others = db0.query<{ n: number }, []>("select count(*) as n from record where type != 'happening'").get()!.n;
 	db0.close();
 	expect(before).toHaveLength(3);
-	expect(() => new Store(file)).toThrow("world.sqlite has data schema 3; this version reads 5");
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 3; this version reads 6");
 	expect(upgrade(file)).toBe(3);
 	expect(upgrade(file)).toBe(SCHEMA);
 	const db = new Database(file, { readonly: true });
 	expect(db.query("select v.record, v.rev, v.state, v.valid_from, v.recorded_at from revision v join record r on r.id = v.record where r.type = 'event' order by v.record, v.rev").all()).toEqual(before);
 	expect(db.query<{ n: number }, []>("select count(*) as n from record where type = 'happening'").get()!.n).toBe(0);
-	expect(db.query<{ n: number }, []>("select count(*) as n from record where type != 'event'").get()!.n).toBe(others);
+	// Nothing else changed but the two kinds of arrangement every older World gets.
+	expect(db.query<{ n: number }, []>("select count(*) as n from record where type != 'event'").get()!.n).toBe(others + 2);
 	db.close();
 	const w = open();
 	try {
-		expect(w.store.meta("schema")).toBe("5");
+		expect(w.store.meta("schema")).toBe("6");
 		expect(w.events().map((e) => [e.id, e.title, e.involved, e.notes])).toEqual([
 			[33, "Windscreen claim", [21, 27], "Stone chip on the motorway."],
 			[30, "Oil change", [21], ""],
@@ -262,20 +267,22 @@ test("schema 4 takes reminders as they come: every record and revision stays as 
 	const read = () => {
 		const db = new Database(file, { readonly: true });
 		try {
-			return db.query("select r.id, r.type, r.created, v.rev, v.state, v.valid_from, v.recorded_at from record r join revision v on v.record = r.id order by r.id, v.rev").all();
+			return db.query<{ recorded_at: number }, []>("select r.id, r.type, r.created, v.rev, v.state, v.valid_from, v.recorded_at from record r join revision v on v.record = r.id order by r.id, v.rev").all();
 		} finally {
 			db.close();
 		}
 	};
 	const before = read();
 	expect(before.length).toBeGreaterThan(20);
-	expect(() => new Store(file)).toThrow("world.sqlite has data schema 4; this version reads 5");
-	expect(upgrade(file)).toBe(4);
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 4; this version reads 6");
+	const at = Date.parse("2026-12-22T08:00:00");
+	expect(upgrade(file, at)).toBe(4);
 	expect(upgrade(file)).toBe(SCHEMA);
-	expect(read()).toEqual(before);
+	// (What the next step writes, Loan's roles and two kinds of arrangement, is recorded at the upgrade.)
+	expect(read().filter((r) => r.recorded_at !== at)).toEqual(before);
 	const w = open();
 	try {
-		expect(w.store.meta("schema")).toBe("5");
+		expect(w.store.meta("schema")).toBe("6");
 		expect(w.terms().map((t) => [t.type, t.name])).toEqual([
 			["commitment-schedule", "Rent"],
 			["service-interval", "Car service"],
@@ -296,4 +303,153 @@ test("a failed upgrade from schema 4 leaves the database as it was", () => {
 	db0.close();
 	expect(() => upgrade(file)).toThrow("refused");
 	expect(() => new Store(file)).toThrow("data schema 4");
+});
+
+// ── schema 5 → 6: Loan's Servicer and Secured by roles, and the Bank account and Credit card kinds
+// (test/fixtures/world-0.6.0.sqlite, made by World 0.6.0's own code: a mortgage with its loan,
+// payment and rate, a lease with its rent, deposit, notices, renewal and a fee, a car's service
+// interval and a reminder; world-0.6.0-own-kinds.sqlite, the same with the person's own kind named
+// "bank account" and their own "servicer" role on Loan) ──
+
+const from060 = (name = "world-0.6.0") => {
+	copyFileSync(join(import.meta.dir, "fixtures", `${name}.sqlite`), file);
+};
+type Row = { id: number; type: string; created: number; rev: number; state: string; valid_from: string | null; recorded_at: number };
+const everything = () => {
+	const db = new Database(file, { readonly: true });
+	try {
+		return db.query<Row, []>("select r.id, r.type, r.created, v.rev, v.state, v.valid_from, v.recorded_at from record r join revision v on v.record = r.id order by r.id, v.rev").all();
+	} finally {
+		db.close();
+	}
+};
+
+test("schema 5 gets Loan's Servicer and Secured by as a revision of its own, and the two new kinds; nothing else changes", () => {
+	from060();
+	const before = everything();
+	expect(before.length).toBeGreaterThan(40);
+	expect(() => new Store(file)).toThrow("world.sqlite has data schema 5; this version reads 6");
+	const at = Date.parse("2026-12-22T08:00:00");
+	expect(upgrade(file, at)).toBe(5);
+	expect(upgrade(file)).toBe(SCHEMA);
+	const after = everything();
+	// Every record and revision is as it was; three were written, at the upgrade.
+	expect(after.filter((r) => r.recorded_at !== at)).toEqual(before);
+	expect(after.filter((r) => r.recorded_at === at).map((r) => [r.type, r.rev, JSON.parse(r.state).name])).toEqual([
+		["arrangement-kind", 2, "Loan"],
+		["arrangement-kind", 1, "Bank account"],
+		["arrangement-kind", 1, "Credit card"],
+	]);
+	const w = open();
+	try {
+		expect(w.store.meta("schema")).toBe("6");
+		const org = w.kindNamed("Organization")!.id;
+		const person = w.kindNamed("Person")!.id;
+		// Loan keeps its roles' ids; the new ones follow them.
+		expect(w.arrangementKindNamed("Loan")!.roles).toEqual([
+			{ id: 1, name: "Lender", participation: "participant", kinds: [], shares: false, owns: false },
+			{ id: 2, name: "Borrower", participation: "participant", kinds: [], shares: false, owns: false },
+			{ id: 3, name: "Servicer", participation: "participant", kinds: [org], shares: false, owns: false },
+			{ id: 4, name: "Secured by", participation: "subject", kinds: [], shares: false, owns: false },
+		]);
+		// The mortgage has them to fill, with who was in it where they were.
+		const mortgage = w.arrangements().find((a) => a.name === "Maple Street mortgage")!;
+		expect(w.roles(mortgage).map((r) => [r.name, w.inRole(mortgage, r.id).map((t) => w.thing(t)!.name)])).toEqual([
+			["Lender", ["Cedar Bank"]],
+			["Borrower", ["Me", "Sam Rivera"]],
+			["Servicer", []],
+			["Secured by", []],
+		]);
+		// The new kinds come after the person's last, as a new World has them.
+		expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Bank account", "Credit card"]);
+		expect(w.arrangementKinds().slice(-2).map((k) => [k.name, k.verb, k.color, k.icon, k.roles.map((r) => [r.id, r.name, r.participation, r.kinds])])).toEqual([
+			["Bank account", "holds an account for", "lime", "wallet", [[1, "Bank", "participant", [org]], [2, "Account holder", "participant", [person, org]]]],
+			["Credit card", "issues a card to", "pink", "credit-card", [[1, "Issuer", "participant", [org]], [2, "Cardholder", "participant", [person, org]]]],
+		]);
+		const fresh = new World(new Store(join(dir, "fresh.sqlite")), () => at);
+		fresh.seed();
+		expect(w.arrangementKinds().map((k) => [k.name, k.verb, k.color, k.icon, k.roles.map((r) => [r.id, r.name, r.participation, r.shares, r.owns])])).toEqual(fresh.arrangementKinds().map((k) => [k.name, k.verb, k.color, k.icon, k.roles.map((r) => [r.id, r.name, r.participation, r.shares, r.owns])]));
+		fresh.store.close();
+		// Terms kept before the new fields read with them: empty, off, on borrowing.
+		const fields = (name: string) => w.terms().find((t) => t.name === name)!.timeline.at(-1)!.fields;
+		expect(fields("Payment")).toMatchObject({ amount: 165_000, autopay: false, graceDays: null, lateFee: "", repays: null, escrow: null });
+		expect(fields("Interest")).toMatchObject({ rate: "4.6", on: "borrowing", quoted: "apr", balanceFrom: null, balanceTo: null });
+		expect(fields("Loan")).toMatchObject({ principal: 32_000_000, balloon: null });
+		expect(fields("Deposit")).toMatchObject({ refundable: true, returnDays: null });
+		expect(fields("Notice")).toMatchObject({ length: 2, how: "" });
+		expect(fields("Servicing")).toMatchObject({ every: 10_000, from: "" });
+		expect(w.terms().map((t) => `${t.name}: ${w.timelineWords(t)}`)).toEqual([
+			"Loan: Lender lends Borrowers $320,000.00 on Sep 1, 2018 over 25 years (until Sep 1, 2043), amortizing",
+			"Payment: Borrowers pay Lender $1,650.00 monthly from Oct 1, 2018",
+			"Interest: Borrowers pay Lender 3.85% fixed APR, compounded monthly; 4.6% variable APR (12-month SOFR + 1.2%) from Sep 1, 2023",
+			"Rent: Tenant pays Landlord $2,000.00 monthly from Jan 1, 2026",
+			"Deposit: Landlord holds a refundable $4,000.00 deposit from Tenant, due Jan 1, 2026",
+			"Notice: 2 months, by either party, to end it",
+			"Rent change: 30 days, by Landlord, before the price changes",
+			"Renewal: Renews automatically for 1 year; cancel with 60 days' notice",
+			"Management fee: Landlord bills Tenant $120.00 a month, invoiced monthly, net 30",
+			"Servicing: Car service every 12 months or 10,000 mi, by Provider",
+		]);
+		// What the terms now give: the last day to give notice, from the lease's end.
+		expect(w.noticeBy(w.arrangements().find((a) => a.name === "Harbor View lease")!)).toMatchObject({ date: "2028-10-31" });
+		// The reminder kept is still its term's.
+		expect(reminderOf(w, w.terms().find((t) => t.name === "Rent")!.id, "occurrences")).toMatchObject({ days: 5, active: true });
+		// And the mortgage can name a servicer now.
+		const servicer = w.addThing({ name: "Summit Loan Servicing", kind: org }).id;
+		w.setRole(mortgage.id, 3, [servicer]);
+		expect(w.inRole(w.arrangement(mortgage.id)!, 3)).toEqual([servicer]);
+	} finally {
+		w.store.close();
+	}
+});
+
+test("the person's own stay theirs: a kind named \"bank account\" gets no twin, a Loan with their \"servicer\" role no roles", () => {
+	from060("world-0.6.0-own-kinds");
+	const before = everything();
+	const at = Date.parse("2026-12-22T08:00:00");
+	expect(upgrade(file, at)).toBe(5);
+	const after = everything();
+	expect(after.filter((r) => r.recorded_at !== at)).toEqual(before);
+	// Only Credit card is new.
+	expect(after.filter((r) => r.recorded_at === at).map((r) => [r.type, r.rev, JSON.parse(r.state).name])).toEqual([["arrangement-kind", 1, "Credit card"]]);
+	const w = open();
+	try {
+		expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "bank account", "Credit card"]);
+		expect(w.arrangementKindNamed("bank account")!.roles.map((r) => r.name)).toEqual(["Customer", "Institution"]);
+		expect(w.arrangementKindNamed("Loan")!.roles.map((r) => r.name)).toEqual(["Lender", "Borrower", "servicer"]);
+		const account = w.arrangements().find((a) => a.name === "Everyday account")!;
+		expect([w.arrangementKindOf(account).name, w.roles(account).map((r) => r.name)]).toEqual(["bank account", ["Customer", "Institution"]]);
+	} finally {
+		w.store.close();
+	}
+});
+
+test("a Loan the person renamed, or whose Lender or Borrower they renamed, is left alone", () => {
+	for (const change of ["json_set(state, '$.name', 'Mortgage')", "json_set(state, '$.roles[0].name', 'Bank')"]) {
+		from060();
+		const db = new Database(file);
+		db.run(`update revision set state = ${change} where record = (select r.id from record r join revision v on v.record = r.id where r.type = 'arrangement-kind' and json_extract(v.state, '$.name') = 'Loan')`);
+		db.close();
+		upgrade(file);
+		const w = open();
+		try {
+			const kind = w.arrangementKindOf(w.arrangements().find((a) => a.name === "Maple Street mortgage")!);
+			expect(kind.roles).toHaveLength(2);
+			expect(w.store.revisions(kind.id)).toHaveLength(1);
+			expect(w.arrangementKinds().slice(-2).map((k) => k.name)).toEqual(["Bank account", "Credit card"]);
+		} finally {
+			w.store.close();
+		}
+	}
+});
+
+test("a failed upgrade from schema 5 leaves the database as it was", () => {
+	from060();
+	const before = everything();
+	const db0 = new Database(file);
+	db0.run("create trigger refuse before update on meta when new.value = '6' begin select raise(abort, 'refused'); end");
+	db0.close();
+	expect(() => upgrade(file)).toThrow("refused");
+	expect(() => new Store(file)).toThrow("data schema 5");
+	expect(everything()).toEqual(before);
 });
