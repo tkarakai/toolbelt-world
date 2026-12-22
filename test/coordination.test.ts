@@ -110,14 +110,14 @@ function ontrack(made: Made[], api = "1.3.0", fail?: () => ServiceCallError | un
 }
 
 /** `moneyStart`: how long World waits for Money to start (none by default: Money is there or not). */
-async function start(services: Record<string, FakeService> = {}, opts: { seed?: boolean; moneyStart?: number } = {}) {
+async function start(services: Record<string, FakeService> = {}, opts: { seed?: boolean; moneyStart?: number; caps?: string[] } = {}) {
 	if (opts.seed !== false) {
 		const w = new World(new Store(file), () => clock);
 		seed(w);
 		w.store.close();
 	}
 	host = fakeHost(world({ file, now: () => ++clock, open: () => {}, moneyStartMs: opts.moneyStart ?? 0 }), { services });
-	await host.hello(CAPS);
+	await host.hello(opts.caps ?? CAPS);
 	await settled();
 	return host;
 }
@@ -228,6 +228,8 @@ test("subjects lists occurrences due within its horizon, each with its status fr
 	await start({ obligations: money(books, calls) }, { seed: false });
 	const all = await subjects("list", { types: ["occurrence"] });
 	// Dec 19, 2026: from 60 days back to 90 ahead, and the car's open service due point.
+	// An occurrence carries its term's type's icon, for a consumer's pickers.
+	expect(all.map((s) => s.icon)).toEqual(["calendar-clock", "calendar-clock", "calendar-clock", "calendar-clock", "calendar-clock", "wrench"]);
 	expect(all.map((s) => [s.id, s.name, s.kindLabel, s.date])).toEqual([
 		[id(ids.rent, "2026-11-01"), "Rent, Nov 2026", "Payment due", "2026-11-01"],
 		[id(ids.rent, "2026-12-01"), "Rent, Dec 2026", "Payment due", "2026-12-01"],
@@ -336,8 +338,8 @@ test("a cold start with Money ready late changes no task: an occurrence's status
 		expect(JSON.stringify(tree(A))).not.toContain("isn't available");
 		const payments = list(card(row(A, "Harbor View lease"), "Payments"), "occurrences").items;
 		expect(payments.slice(0, 2).map((i: any) => [i.suffix.text, i.icon])).toEqual([
-			["Checking", "circle-dashed"],
-			["Checking", "circle-dashed"],
+			["Checking", "calendar-clock"],
+			["Checking", "calendar-clock"],
 		]);
 		// Money comes: World tells its consumers, who read the real answer.
 		const before = host!.serviceNotifies.length;
@@ -450,10 +452,10 @@ test("the arrangement drawer shows each occurrence's status, and opens a payment
 	expect(card(row(A, "Harbor View lease"), "In words")).toMatchObject({ collapsible: true, children: [{ type: "text", text: expect.stringContaining("Rent: ") }] });
 	// Each one's status at a glance as a pill, when it was due and what's paid below, the amount on the right.
 	expect(items.map((i: any) => [i.title, i.suffix?.text, i.suffix?.color, i.subtitle, i.meta, i.icon])).toEqual([
-		["Rent", "Settled", "success", "Paid on Nov 2, 2026", "$2,000.00", "circle-check"],
-		["Rent", "Overdue", "danger", "Due Tue, Dec 1 · $500.00 of $2,000.00 paid", "$2,000.00", "circle-alert"],
+		["Rent", "Settled", "success", "Paid on Nov 2, 2026", "$2,000.00", "calendar-clock"],
+		["Rent", "Overdue", "danger", "Due Tue, Dec 1 · $500.00 of $2,000.00 paid", "$2,000.00", "calendar-clock"],
 		// Nothing paid yet: no "$0 of".
-		["Rent", "Due in 13 days", "info", "Due Fri, Jan 1", "$2,000.00", "circle-dashed"],
+		["Rent", "Due in 13 days", "info", "Due Fri, Jan 1", "$2,000.00", "calendar-clock"],
 	]);
 	expect(list(terms, "occurrences").open).toBeDefined();
 	const opened = await host!.event(A, "open-occurrence", { rowId: String(ids.lease), item: id(ids.rent, "2026-12-01") });
@@ -461,9 +463,27 @@ test("the arrangement drawer shows each occurrence's status, and opens a payment
 	expect(opened.navigations).toEqual([{ screen: "obligations", select: "ob-2026-12-01", plugin: "money" }]);
 	// The car's service: last done (none since Aug) and the next due point.
 	const service = list(card(row(A, "I own Blue hatchback"), "Services"), "occurrences").items;
-	expect(service.map((i: any) => [i.title, i.subtitle])).toEqual([["Car service", "Due Aug 11, 2027"]]);
+	expect(service.map((i: any) => [i.title, i.subtitle, i.icon])).toEqual([["Car service", "Due Aug 11, 2027", "wrench"]]);
 	const refused = await host!.event(A, "open-occurrence", { rowId: String(ids.own), item: id(ids.service, "2027-08-11") });
 	expect(refused.error).toContain("isn't done yet");
+});
+
+test("on a host without pills, a payment's icon is its status and a reminder's a bell: nothing else would say", async () => {
+	await start({}, { caps: CAPS.filter((c) => c !== "ui.cell-suffix") });
+	await host!.open(A);
+	await settled();
+	const lease = row(A, "Harbor View lease");
+	expect(list(card(lease, "Payments"), "occurrences").items.map((i: any) => [i.suffix, i.icon])).toEqual([
+		[undefined, "circle-help"],
+		[undefined, "circle-help"],
+		[undefined, "circle-dashed"],
+	]);
+	expect(list(card(lease, "Reminders"), "reminders").items.map((i: any) => [i.suffix, i.icon])).toEqual([
+		[undefined, "bell-off"],
+		[undefined, "bell-off"],
+	]);
+	// The Terms list has no pill to lean on: its icon is the type's on every host.
+	expect(list(card(lease, "Terms"), "terms").items.map((i: any) => i.icon)).toEqual(["calendar-clock"]);
 });
 
 test("without Money, a past payment is Not confirmed, not overdue: nothing can say whether it was paid", async () => {
@@ -472,9 +492,9 @@ test("without Money, a past payment is Not confirmed, not overdue: nothing can s
 	await settled();
 	const payments = card(row(A, "Harbor View lease"), "Payments");
 	expect(list(payments, "occurrences").items.map((i: any) => [i.suffix.text, i.suffix.color, i.icon])).toEqual([
-		["Not confirmed", "muted", "circle-help"],
-		["Not confirmed", "muted", "circle-help"],
-		["Due in 13 days", "info", "circle-dashed"],
+		["Not confirmed", "muted", "calendar-clock"],
+		["Not confirmed", "muted", "calendar-clock"],
+		["Due in 13 days", "info", "calendar-clock"],
 	]);
 	expect(list(payments, "occurrences").items[0].suffix.tooltip).toBe("Money isn't available, so World can't tell whether it was paid");
 	expect([payments.description, payments.descriptionTone]).toEqual(["next Jan 1, 2027", undefined]);
@@ -517,7 +537,7 @@ test("Remind me before each rent makes one task per due date in OnTrack, with a 
 	expect(withWorld((w) => reminderOf(w, ids.rent, "occurrences"))!.tasks).toEqual([{ key: jan, due: "2027-01-01", title: "Pay Rent, Jan 2027", asked: expect.any(Number), policy: true, task: "t142", number: 142 }]);
 	// The drawer says so.
 	const reminders = card(row(A, "Harbor View lease"), "Reminders");
-	expect(list(reminders, "reminders").items[0]).toMatchObject({ id: `term:${ids.rent}`, title: "Rent", subtitle: "20 days before each due date · next: Rent, Jan 2027 → OnTrack #142", icon: "bell-ring" });
+	expect(list(reminders, "reminders").items[0]).toMatchObject({ id: `term:${ids.rent}`, title: "Rent", subtitle: "20 days before each due date · next: Rent, Jan 2027 → OnTrack #142", icon: "calendar-clock", suffix: { text: "On", icon: "bell-ring" } });
 	expect(reminders.children.filter((n: any) => n.type === "text")).toEqual([]);
 	// Its period is a typed month, which ToolBelt writes and agents read with its date.
 	const raw = (host!.tree(A) as any).children[0].rows.find((r: any) => r.cells.title.text === "Harbor View lease");
@@ -556,7 +576,7 @@ test("a paid occurrence gets no reminder, and one turned off makes no more tasks
 	const off = await host!.event(A, "save-reminder", { dialog: "reminder" });
 	expect(off.toasts.map((t) => t.text)).toEqual(["Reminder off: Remind me before each Rent"]);
 	expect(withWorld((w) => reminderOf(w, ids.rent, "occurrences"))).toMatchObject({ active: false, tasks: [{ task: "t142" }] });
-	expect(list(card(row(A, "Harbor View lease"), "Reminders"), "reminders").items[0]).toMatchObject({ subtitle: "No reminder", suffix: { text: "Off" }, icon: "bell-off" });
+	expect(list(card(row(A, "Harbor View lease"), "Reminders"), "reminders").items[0]).toMatchObject({ subtitle: "No reminder", suffix: { text: "Off" }, icon: "calendar-clock" });
 	clock = Date.parse("2027-02-20T09:00:00");
 	host!.close();
 	host = undefined;
@@ -716,7 +736,9 @@ test("a service interval, a last day to cancel, an end and a document's expiry e
 	const expiry = card(row(T, "Blue hatchback"), "Reminders");
 	expect(list(expiry, "expiry-reminders").items).toEqual([expect.objectContaining({ id: `expires:${ids.policy}`, title: "Policy expires", suffix: { text: "On", color: "success", icon: "bell-ring" }, meta: "Feb 1", subtitle: "60 days before it expires · next: Policy expires → OnTrack #144", icon: "bell-ring" })]);
 	const insurance = list(card(row(A, "Car insurance"), "Reminders"), "reminders").items;
-	expect(insurance.map((i: any) => [i.id, i.subtitle])).toEqual([["cancel-by", "45 days before the last day to cancel · next: Last day to cancel → OnTrack #143"]]);
+	// The last day to cancel comes from the renewal term: its icon; an end has its own. The pill says On or Off.
+	expect(insurance.map((i: any) => [i.id, i.subtitle, i.icon])).toEqual([["cancel-by", "45 days before the last day to cancel · next: Last day to cancel → OnTrack #143", "refresh-cw"]]);
+	expect(list(card(row(A, "Harbor View lease"), "Reminders"), "reminders").items.map((i: any) => [i.id, i.icon])).toContainEqual(["ends", "calendar-x"]);
 	expect(list(card(row(A, "Harbor View lease"), "Reminders"), "reminders").items.map((i: any) => [i.id, i.subtitle])).toEqual([
 		[`term:${ids.rent}`, "No reminder"],
 		["ends", "30 days before it ends · next: Ends, task on Dec 1, 2027"],

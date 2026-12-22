@@ -79,6 +79,9 @@ const occurrenceIcon = (s: OccurrenceState, today: string, date: string) =>
 /** A date as a typed value, without its year when it's near today: "Dec 28" ("Mon, Dec 28" with `weekday`), else "Mar 3, 2028". */
 const nearDate = (date: string, today: string, weekday = false) => typed.date(date, nearStyle(date, today, weekday));
 
+/** A term's icon: its type's, wherever a term shows. */
+export const termIcon = (type: string) => termType(type)?.icon ?? "receipt";
+
 /** An occurrence's status as a pill, readable at a glance: Settled, Done, Overdue, Due today, Due in 5 days, Upcoming. */
 export function occurrencePill(o: Occurrence, s: OccurrenceState, today: string): Tag {
 	const state = s.status.state;
@@ -155,15 +158,16 @@ function reminderNotes(c: CoordinationView): Node[] {
 	return notes;
 }
 
-type ReminderItem = { id: string; title: string; date?: string; subtitle: TextValue; on: boolean };
+type ReminderItem = { id: string; title: string; date?: string; subtitle: TextValue; on: boolean; /** What it reminds about, shown while a pill says On or Off: a term's type, a deadline. */ icon?: string };
 
 /** A reminder as a list item: its name, On or Off as a pill (with `ui.cell-suffix`), what it does, and its date on the right. */
-function reminderItem({ id, title, date, subtitle, on }: ReminderItem, pill: boolean, list: string, today: string) {
+function reminderItem({ id, title, date, subtitle, on, icon }: ReminderItem, pill: boolean, list: string, today: string) {
 	return {
 		id,
 		title: pill || !date ? title : `${title} (${dateWords(date)})`,
 		subtitle,
-		icon: on ? "bell-ring" : "bell-off",
+		// With the pill saying On or Off, the icon says what it reminds about; without pills it is the only sign of on and off.
+		icon: pill && icon ? icon : on ? "bell-ring" : "bell-off",
 		...(pill && { suffix: reminderPill(on), ...(date && { meta: nearDate(date, today) }) }),
 		actions: ui.itemActions(list),
 	};
@@ -177,12 +181,12 @@ function remindersCard(w: World, a: Arrangement, c: CoordinationView, ctx?: Cont
 		...w
 			.termsOf(a.id)
 			.filter((t) => (OCCURRENCE_TERMS as readonly string[]).includes(t.type))
-			.map((t) => ({ id: `term:${t.id}`, title: t.name, subtitle: reminderLine(w, mine(t.id, "occurrences"), t.type === SERVICE, pill), on: !!mine(t.id, "occurrences")?.active })),
+			.map((t) => ({ id: `term:${t.id}`, title: t.name, subtitle: reminderLine(w, mine(t.id, "occurrences"), t.type === SERVICE, pill), on: !!mine(t.id, "occurrences")?.active, icon: termIcon(t.type) })),
 		...(() => {
 			const { cancelBy } = renewalDates(w, a);
-			return cancelBy ? [{ id: "cancel-by", title: pill ? "Cancel by" : "Last day to cancel", date: cancelBy, subtitle: reminderLine(w, mine(a.id, "cancel-by"), false, pill), on: !!mine(a.id, "cancel-by")?.active }] : [];
+			return cancelBy ? [{ id: "cancel-by", title: pill ? "Cancel by" : "Last day to cancel", date: cancelBy, subtitle: reminderLine(w, mine(a.id, "cancel-by"), false, pill), on: !!mine(a.id, "cancel-by")?.active, icon: termIcon("renewal") }] : [];
 		})(),
-		...(a.ends && a.ends >= w.today() ? [{ id: "ends", title: "Ends", date: a.ends, subtitle: reminderLine(w, mine(a.id, "ends"), false, pill), on: !!mine(a.id, "ends")?.active }] : []),
+		...(a.ends && a.ends >= w.today() ? [{ id: "ends", title: "Ends", date: a.ends, subtitle: reminderLine(w, mine(a.id, "ends"), false, pill), on: !!mine(a.id, "ends")?.active, icon: "calendar-x" }] : []),
 	];
 	if (!items.length) return [];
 	const on = items.filter((i) => i.on).length;
@@ -690,7 +694,7 @@ function termsCard(w: World, a: Arrangement, c: CoordinationView = NO_COORDINATI
 			actions: [ui.action("add-term")],
 			children: [
 				// Each term in a few words (a list's subtitle is one line); "In words" below has them in full.
-				{ type: "list", id: "terms", of: "terms", items: terms.map((t) => ({ id: String(t.id), title: t.name, subtitle: w.termBrief(t), icon: "receipt", actions: ui.itemActions("terms") })) },
+				{ type: "list", id: "terms", of: "terms", items: terms.map((t) => ({ id: String(t.id), title: t.name, subtitle: w.termBrief(t), icon: termIcon(t.type), actions: ui.itemActions("terms") })) },
 				// Without collapsible cards the full readings follow in this card.
 				...(collapsible ? [] : termReadings(w, terms)),
 			],
@@ -745,7 +749,8 @@ function dueCard(w: World, terms: Term[], c: CoordinationView, ctx?: Context): N
 							id: o.id,
 							title: suffix ? o.termName : o.label,
 							...(suffix ? { suffix: pills[i], subtitle: occurrenceLine(o, state, today) } : { subtitle: occurrenceWords(o, state) }),
-							icon: occurrenceIcon(state, today, o.date),
+							// The pill says how it stands, so the icon says what is due: its term's type. Without pills the icon is the status.
+							icon: suffix ? termIcon(o.type) : occurrenceIcon(state, today, o.date),
 							...(amount && { meta: amount }),
 						};
 					}),
@@ -928,9 +933,10 @@ const REPEAT_PRESETS = [
 /**
  * A term's dialogs: Add term, Edit and Change from a date. Their head (type, name, the period, notes)
  * then the type's fields, drawn from the registry (terms.ts): role fields list the arrangement's
- * roles by name. How it would read shows below as it's filled in.
+ * roles by name. The dialog starts with what kind of term it is: a box titled by the type, holding
+ * how the term would read as it's filled in, or what the type says until it reads.
  */
-function termDialog(w: World, d: TermDraft) {
+function termDialog(w: World, d: TermDraft, ctx: Context) {
 	const a = w.arrangement(d.arrangement);
 	const term = d.term ? w.term(d.term) : undefined;
 	const type = termType(d.type)!;
@@ -1009,6 +1015,8 @@ function termDialog(w: World, d: TermDraft) {
 		submit: { label: "Save" },
 		children: [
 			...errorText(d.error),
+			// Which type of term this is, first and apart from the fields: the type's name over how the term reads.
+			{ type: "card", id: "term-type", title: type.label, tone: "info", ...(ctx.capabilities.has("ui.card-boxed") && { boxed: true }), children: [reads ? { type: "text", text: `${reads}.` } : { type: "text", text: type.summary, tone: "muted" }] } satisfies Node,
 			...(about ? [{ type: "text", text: about, tone: "muted" } satisfies Node] : []),
 			ui.form("term-head", {
 				facts,
@@ -1022,7 +1030,6 @@ function termDialog(w: World, d: TermDraft) {
 			ui.form("term-fields", { facts, values, fields }),
 			ui.form("term-notes", { facts, values: mode !== "change" ? { notes: d.notes } : {}, fields: mode !== "change" ? { notes: { markdown: true, rows: 2, placeholder: "Anything else it says" } } : {} }),
 			...(count < rolesNeeded(type) ? [{ type: "text", text: `${type.label} names ${rolesNeeded(type) === 1 ? "one" : "two"} of the arrangement's roles: its kind has ${count === 1 ? "one" : "none"}. Add roles to its kind in Settings.`, tone: "warning" } satisfies Node] : []),
-			...(reads ? [{ type: "text", text: `Reads: ${reads}.`, tone: "muted" } satisfies Node] : []),
 		],
 	});
 }
@@ -1077,7 +1084,7 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 		...(draft?.dialog === "arrangement-new" && { dialog: arrangementDialog(w, draft) }),
 		...(draft?.dialog === "kind-change" && { dialog: kindChangeDialog(w, draft) }),
 		...(draft?.dialog === "assignment-edit" && { dialog: assignmentDialog(w, draft) }),
-		...((draft?.dialog === "term-new" || draft?.dialog === "term-edit" || draft?.dialog === "term-change") && { dialog: termDialog(w, draft) }),
+		...((draft?.dialog === "term-new" || draft?.dialog === "term-edit" || draft?.dialog === "term-change") && { dialog: termDialog(w, draft, ctx) }),
 		...(draft?.dialog === "event-new" && { dialog: eventDialog(draft, subjects, ctx) }),
 		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
 		...(draft?.dialog === "reminder" && { dialog: reminderDialog(draft) }),
@@ -1291,12 +1298,16 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 				...(r.shares && r.participation !== "subject" ? [[`owns${i + 1}`, { label: `${r.name} owns the subject`, description: "Its shares are ownership", indent: true }]] : []),
 			]),
 		);
+	// Nothing to read yet without a name, unless a verb already joins two roles.
+	const reads = d.name.trim() || (d.roles.length >= 2 && d.verb.trim()) ? readsAs(d) : "";
 	return ui.dialog("arrangement-kind", {
 		values: { title: kind ? `Edit ${kind.name}` : "New kind of arrangement" },
 		facts,
 		submit: { label: "Save", ...(losses.length && { confirm: `${who}${people > 4 ? " and others" : ""} ${people === 1 ? "leaves" : "leave"} ${plural(arrangements, `${kind!.name.toLowerCase()} arrangement`)}: ${listWords(gone)} ${gone.length === 1 ? "is" : "are"} removed. Save anyway?` }) },
 		children: [
 			...errorText(d.error),
+			// How an arrangement of this kind reads, first and apart from the fields, as a term's dialog says its type.
+			{ type: "card", id: "kind-reads", title: "How it reads", tone: "info", ...(ctx.capabilities.has("ui.card-boxed") && { boxed: true }), children: [reads ? { type: "text", text: `${reads}.` } : { type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured.", tone: "muted" }] } satisfies Node,
 			ui.form("arrangement-kind-draft", {
 				values: { name: d.name, verb: d.verb, color: d.color, icon: iconValue(d.icon) },
 				fields: { name: { placeholder: "Guardianship, Partnership…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: { keys: iconKeys(ctx), required: true } },
@@ -1315,7 +1326,6 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 						{ type: "list", id: "losses", items: losses.map((l) => ({ id: `${l.arrangement.id}-${l.assignment.id}`, title: labels.get(l.assignment.thing) ?? "—", subtitle: `${l.role} in ${w.title(l.arrangement, labels)}`, icon: "user-minus" })) } satisfies Node,
 					]
 				: []),
-			{ type: "text", text: `Reads as: ${readsAs(d)}.`, tone: "muted" },
 		],
 	});
 }

@@ -159,7 +159,7 @@ function subjectsOf(world: World) {
 			label: where ? `${o.label} (${where})` : o.label,
 			kind: o.type,
 			kindLabel: o.type === SCHEDULE ? "Payment due" : "Service due",
-			icon: o.type === SCHEDULE ? "receipt" : "wrench",
+			icon: termType(o.type)?.icon ?? "receipt",
 			archived: false,
 			self: false,
 			date: o.date,
