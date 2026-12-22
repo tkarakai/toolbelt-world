@@ -1274,7 +1274,7 @@ function kindDialog(w: World, d: KindDraft, ctx: Context) {
 
 /** What the columns of a kind of arrangement's roles mean, on their heads. */
 const ROLE_HEAD = {
-	role: "What this place in the arrangement is called. The order is how it reads: between the first two. Renaming a role renames it on every arrangement of this kind.",
+	role: "What this place in the arrangement is called. The order is how it reads: between the first two. Drag a role by its grip to move it. Renaming a role renames it on every arrangement of this kind.",
 	place: "Participant: one of the parties, like an insurer or a tenant. Subject: what the arrangement is about, like the car insured or the home leased.",
 	takes: "The kinds of people and things that can be put in this role. With none chosen, it takes any kind.",
 	shares: "On: everyone in this role holds a percentage, like two owners at 60% and 40%. Together they hold at most 100%.",
