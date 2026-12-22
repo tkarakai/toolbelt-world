@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.8.0 — 2026-12-22
 - **An arrangement's balance.** A financial account linked to an arrangement in Money (its Arrangement in World) shows in the arrangement's drawer, first: **Balance**, the account's balance as a large figure, with what's cleared under it and a button to open it in Money. Several linked accounts are listed under **Balances**, each with its own balance and opening in Money; they're never added up. and a change in Money shows within a moment. Needs a Money that provides the new `accounts` service and your permission for World to use it in Settings → Plugins → Services; until you allow it, the arrangement's Money card says how.
 - **An assistant can set your World up from what you say.** What an agent reads about World is rewritten for it:
   - Each kind of arrangement comes with its roles, in order, and what each takes ("Roles: Insurer (takes Organization), Insured (what it's about), Policyholder (takes Person or Organization)"), and a role goes by its name. Before, an agent saw `role1` to `role6` and had to guess.
