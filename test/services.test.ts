@@ -842,6 +842,98 @@ test("Money's card asks again only for what Money says changed, and hides when M
 	expect(card(row(T, "Blue hatchback"), "Money")).toBeUndefined();
 });
 
+// ── accounts, as World uses Money's ──
+
+/** Money's `accounts` (1.0): the financial accounts linked to each arrangement id, from what `linked` holds. */
+function accounts(linked: Record<string, any[]>, calls: any[] = []): FakeService {
+	return {
+		methods: {
+			linked: (params: any) => {
+				calls.push(params);
+				return { items: params.arrangements.map((arrangement: string) => ({ arrangement, accounts: linked[arrangement] ?? [] })) };
+			},
+		},
+	};
+}
+const account = (id: number, name: string, kind: string, balance: number, cleared = balance) => ({ id, name, kind, type: kind === "credit" || kind === "loan" ? "liability" : "asset", chart: "Personal", currency: "EUR", decimals: 2, balance, cleared, opened: "2026-01-01", archived: false, screen: "accounts", select: String(id) });
+
+test("Balance card: the accounts linked to an arrangement in Money with their balances, first in its drawer; one opens in Money; Money's changes show", async () => {
+	const calls: any[] = [];
+	const linked: Record<string, any[]> = {};
+	await start({ accounts: accounts(linked, calls) }, [...CAPS, "navigate.plugins", "services.changes", "ui.card-icon"]);
+	// Arrangements asked once for all its arrangements; nothing was linked then.
+	expect(calls).toHaveLength(1);
+	expect(calls[0].arrangements).toContain(String(ids.insurance));
+	expect(card(row(A, "Car insurance"), "Balance")).toBeUndefined();
+	// The checking account is linked in Money: it says the arrangement changed.
+	linked[String(ids.insurance)] = [account(7, "Everyday checking", "checking", 398_701, 300_000)];
+	await host!.serviceChange("accounts", { ids: [String(ids.insurance)] });
+	await host!.idle();
+	await host!.open(A);
+	const insurance = row(A, "Car insurance");
+	const balance = card(insurance, "Balance");
+	expect(insurance.pane.findIndex((n: any) => n === balance)).toBe(1);
+	// One account: its balance as one figure, what's cleared under it; the card names the account.
+	expect([balance.icon, balance.description]).toEqual(["landmark", "Everyday checking"]);
+	expect(balance.children[0]).toEqual({ type: "stats", items: [{ label: "", value: "€3,987.01", hint: "Cleared €3,000.00 · Checking · Personal" }] });
+	// An arrangement nothing is linked to has no card.
+	expect(tree(A).children[0].rows.filter((r: any) => r.pane.some((n: any) => n.id === "balances")).map((r: any) => r.cells.title.text)).toEqual(["Car insurance"]);
+	// The card's button opens it where Money shows it; the provider is whoever serves `accounts` now.
+	expect(balance.actions).toMatchObject([{ id: "open-money-account" }]);
+	const opened = await host!.event(A, "open-money-account", { rowId: String(ids.insurance) });
+	expect(opened.error).toBeUndefined();
+	expect(opened.navigations).toEqual([{ screen: "accounts", select: "7", plugin: "fake-provider" }]);
+	expect((await host!.event(A, "open-money-account", { rowId: String(ids.insurance), item: "3" })).error).toContain("Money can't show that account");
+	// A card linked too, and a new entry: Money says the arrangement changed; only it is asked again.
+	linked[String(ids.insurance)] = [account(7, "Everyday checking", "checking", 396_701), account(8, "Visa card", "credit", -24_520, -20_000)];
+	await host!.serviceChange("accounts", { ids: [String(ids.insurance)] });
+	await host!.idle();
+	await host!.open(A);
+	expect(calls.at(-1)).toEqual({ arrangements: [String(ids.insurance)] });
+	const both = card(row(A, "Car insurance"), "Balances");
+	expect(both.description).toBe("2 linked accounts");
+	expect(both.children[0].items.map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
+		["Everyday checking", "Checking · Personal", "€3,967.01"],
+		["Visa card", "Credit card · Cleared -€200.00 · Personal", "-€245.20"],
+	]);
+	// Never added up, and each line opens its own account.
+	expect(both.children.map((c: any) => c.type)).toEqual(["list"]);
+	expect(both.actions).toBeUndefined();
+	expect(both.children[0].open).toMatchObject({ id: "open-money-account" });
+	expect((await host!.event(A, "open-money-account", { rowId: String(ids.insurance), item: "1" })).navigations).toEqual([{ screen: "accounts", select: "8", plugin: "fake-provider" }]);
+	// Renders without a change don't ask again.
+	const asked = calls.length;
+	await host!.open(A);
+	expect(calls).toHaveLength(asked);
+	// An account named as the arrangement is: the drawer's title already says it.
+	linked[String(ids.insurance)] = [account(7, "car  Insurance", "checking", 396_701)];
+	await host!.serviceChange("accounts", { ids: [String(ids.insurance)] });
+	await host!.idle();
+	await host!.open(A);
+	expect(card(row(A, "Car insurance"), "Balance").description).toBeUndefined();
+	// The card unlinked: one account again, all of it cleared.
+	linked[String(ids.insurance)] = [account(7, "Everyday checking", "checking", 396_701)];
+	await host!.serviceChange("accounts", { ids: [String(ids.insurance)] });
+	await host!.idle();
+	await host!.open(A);
+	expect(card(row(A, "Car insurance"), "Balance").children[0].items).toEqual([{ label: "", value: "€3,967.01", hint: "All cleared · Checking · Personal" }]);
+});
+
+test("Balance card: not allowed, the Money card says how to allow it; without Money or when it fails, no card", async () => {
+	await start({ accounts: { methods: { linked: () => { throw new ServiceCallError("failed", "broken"); } } } });
+	expect(card(row(A, "Car insurance"), "Balance")).toBeUndefined();
+	host!.serviceState("accounts", { state: "unauthorized", reason: "Allow World to use Money's accounts in Settings → Plugins.", provider: { id: "money", name: "Money", version: "0.0.0", api: "1.0.0" } });
+	await host!.idle();
+	await host!.open(A);
+	expect(card(row(A, "Car insurance"), "Balance")).toBeUndefined();
+	expect(card(row(A, "Car insurance"), "Money").children.map((c: any) => c.text)).toEqual(["Allow World to use Money's accounts in Settings → Plugins."]);
+	// Things' drawers aren't arrangements: nothing there.
+	expect(card(row(T, "Blue hatchback"), "Money")).toBeUndefined();
+	await start();
+	expect(card(row(A, "Car insurance"), "Balance")).toBeUndefined();
+	expect(card(row(A, "Car insurance"), "Money")).toBeUndefined();
+});
+
 test("Money's card says why when Money fails, and isn't there without Money", async () => {
 	await start({ attributions: { methods: { about: () => { throw new ServiceCallError("failed", "broken"); } } } });
 	expect(card(row(T, "Blue hatchback"), "Money").children[0].text).toBe("Money couldn't say (failed).");

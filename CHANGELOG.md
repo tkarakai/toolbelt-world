@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **An arrangement's balance.** A financial account linked to an arrangement in Money (its Arrangement in World) shows in the arrangement's drawer, first: **Balance**, the account's balance as a large figure, with what's cleared under it and a button to open it in Money. Several linked accounts are listed under **Balances**, each with its own balance and opening in Money; they're never added up. and a change in Money shows within a moment. Needs a Money that provides the new `accounts` service and your permission for World to use it in Settings → Plugins → Services; until you allow it, the arrangement's Money card says how.
 
 ## 0.7.0 — 2026-12-22
 - **Terms for real accounts, cards and mortgages.** Two new types of term and more to say in the others:

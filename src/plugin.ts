@@ -12,6 +12,7 @@ import { formatFields, formId, IDENTIFIER, maskNumber, parseFields, roleFieldId,
 import { sampleFor } from "./sample";
 import { Invalid, Store } from "./store";
 import { Money, type As } from "./money";
+import { ACCOUNTS, Balances } from "./balances";
 import { changedSubjects, occurrenceStates, subjectAnswers, subjectsService, Tasks, TASKS_POLL_MS } from "./services";
 import { MONEY_START_MS, Obligations, OBLIGATIONS } from "./obligations";
 import { DEPOSIT, fromMoneyKey, isPayment, OCCURRENCE_TERMS, occurrencesNow, SCHEDULE, SERVICE, termOccurrences, type Occurrence } from "./occurrences";
@@ -126,6 +127,8 @@ export function world(options: Options = {}): PluginDefinition {
 	const money = new Money(now, () => live?.invalidate());
 	/** What a screen shows of Money: things as what money was for, arrangements and events as what it was part of. */
 	const moneyView = (ctx: Context, as: As, ids: number[]) => money.current(ctx, as, ids.map(String));
+	/** The balances of the financial accounts linked to each arrangement in Money (`accounts`), asked when Arrangements draws. */
+	const balances = new Balances(now, () => live?.invalidate());
 	/** Whether schedule occurrences are paid (Money's `obligations`), asked when World answers or draws them. */
 	// An answer that comes after World stopped waiting tells `subjects` consumers, draws again and
 	// lets reminders held back for it go ahead.
@@ -715,6 +718,10 @@ export function world(options: Options = {}): PluginDefinition {
 				money.stale();
 				return ctx.invalidate();
 			}
+			if (service === ACCOUNTS) {
+				balances.stale();
+				return ctx.invalidate();
+			}
 			if (service !== "tasks") return;
 			tasks.stale();
 			ctx.invalidate();
@@ -727,6 +734,8 @@ export function world(options: Options = {}): PluginDefinition {
 			if (service === "tasks") return tasks.check(ctx, true);
 			// Money says what it knows about some subjects changed: ask again for those, and draw again.
 			if (service === "attributions") return money.changed(change.all ? undefined : change.ids);
+			// Money says some arrangements' linked accounts or their balances changed: ask again, and draw again.
+			if (service === ACCOUNTS) return balances.changed(change.all ? undefined : change.ids);
 			// Money says some occurrences' payments changed: ask again, tell `subjects` consumers, draw again.
 			if (service === OBLIGATIONS) {
 				const keys = change.all ? undefined : change.ids;
@@ -751,7 +760,10 @@ export function world(options: Options = {}): PluginDefinition {
 			inView = view?.plugin === "world";
 			if (inView && !was) void tasks.check(ctx);
 			// Without Money's change signals, coming back into view asks it again.
-			if (inView && !was && !ctx.capabilities.has("services.changes")) money.changed(undefined);
+			if (inView && !was && !ctx.capabilities.has("services.changes")) {
+				money.changed(undefined);
+				balances.changed(undefined);
+			}
 			pollTasks(ctx);
 		},
 		views: {
@@ -852,7 +864,10 @@ export function world(options: Options = {}): PluginDefinition {
 			[surface(THINGS)]: async (ctx, view) => thingsPage(w(), view, ctx, drafts.get(key(surface(THINGS), view.instance)), await tasksView(ctx), await moneyView(ctx, "subject", w().things().map((t) => t.id)), await coordination(ctx, false)),
 			[surface(ARRANGEMENTS)]: async (ctx, view) => {
 				const k = key(surface(ARRANGEMENTS), view.instance);
-				return arrangementsPage(w(), view, ctx, drafts.get(k), await tasksView(ctx), await moneyView(ctx, "context", w().arrangements().map((a) => a.id)), { ...(await coordination(ctx, true)), ...(view.instance === PERSON && { revealed: revealed.get(k) ?? new Set<number>() }) });
+				const ids = w().arrangements().map((a) => a.id);
+				// Money's two answers come together: neither waits for the other.
+				const [spent, held] = await Promise.all([moneyView(ctx, "context", ids), balances.current(ctx, ids.map(String))]);
+				return arrangementsPage(w(), view, ctx, drafts.get(k), await tasksView(ctx), spent, { ...(await coordination(ctx, true)), ...(view.instance === PERSON && { revealed: revealed.get(k) ?? new Set<number>() }) }, held);
 			},
 			[surface(EVENTS)]: async (ctx, view) => eventsPage(w(), view, ctx, drafts.get(key(surface(EVENTS), view.instance)), await tasksView(ctx), await moneyView(ctx, "context", w().events().map((h) => h.id))),
 			[surface(SETTINGS)]: (ctx, view) => settingsPage(w(), ctx, drafts.get(key(surface(SETTINGS), view.instance))),
@@ -1338,6 +1353,16 @@ export function world(options: Options = {}): PluginDefinition {
 					const s = ctx.services.state("attributions");
 					if (!line || s.state !== "available") throw new InvalidInput("Money can't show that from here: open it in Money.");
 					ctx.navigate(line.screen, { plugin: s.provider.id, select: line.select });
+					return;
+				}
+				case "open-money-account": {
+					// Where Money shows the linked account; the provider is whoever serves `accounts` now. A
+					// list's line names its account; the card's button, shown for a single account, doesn't.
+					const index = payload?.item === undefined ? 0 : typeof payload.item === "string" ? Number(payload.item) : NaN;
+					const account = typeof payload?.rowId === "string" ? balances.account(payload.rowId, index) : undefined;
+					const s = ctx.services.state(ACCOUNTS);
+					if (!account || s.state !== "available") throw new InvalidInput("Money can't show that account from here: open it in Money.");
+					ctx.navigate(account.screen, { plugin: s.provider.id, select: account.select });
 					return;
 				}
 				case "open-linked":

@@ -117,6 +117,12 @@ changes it.
   Plugins → Services), the drawers of things, arrangements and events show what Money's books
   say was spent on and earned from them this year (Spent this year, Earned this year) and the
   latest transactions, each opening in Money. A change in Money shows within a moment.
+- **Balances**: link a financial account to an arrangement in Money (its Arrangement in World:
+  your checking account to the Bank account arrangement, a card to the Credit card one) and,
+  once World is allowed to use Money's accounts (Settings → Plugins → Services), the
+  arrangement's drawer starts with its **Balance**: the account's balance as a large figure,
+  with what's cleared under it, and a button to open it in Money. Several
+  linked accounts are listed each with its balance, never added up. A change in Money shows within a moment.
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
   change asks you first.
 
@@ -187,8 +193,9 @@ World uses `tasks` (API 1.0), which OnTrack provides; when a task says the scree
 (`screen`, `tasks` 1.1), World's drawers open it there, and from `tasks` 1.2, which says when its
 tasks change, World stops asking on a timer. From `tasks` 1.3 it gives each reminder task a link
 policy. It also uses Money's `attributions` (API 1.0) for
-the Money card and Money's `obligations` (API 1.0) for whether each payment is made. The methods,
-their limits and answers of all four are in [docs/architecture.md](docs/architecture.md#services). Check `ctx.services.state` and
+the Money card, Money's `obligations` (API 1.0) for whether each payment is made and Money's
+`accounts` (API 1.0) for the balances of the accounts linked to an arrangement. The methods,
+their limits and answers of all five are in [docs/architecture.md](docs/architecture.md#services). Check `ctx.services.state` and
 keep a fallback: the person decides whether a provider is there.
 
 ## Development

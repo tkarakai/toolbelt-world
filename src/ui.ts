@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 
 import { ARCHIVED, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, termCountFact, THINGS, thingFacts, ui } from "./declared";
 import { NO_MONEY, type As, type MoneyView } from "./money";
+import { NO_BALANCES, type BalancesView, type LinkedAccount } from "./balances";
 import type { Task } from "./services";
 import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
 import { currencyChoices, daysBetween, decimalsOf, moneyWords, nearDateWords, nearStyle, numberWords, preferences, suggestedUnits } from "./format";
@@ -510,8 +511,9 @@ function tasksCard(view: TasksView, today: string, about: number[], actions: Ret
  * open in Money. Nothing when Money's attributions can't be used, unless the person could allow
  * them: then why not.
  */
-function moneyCard(view: MoneyView, today: string, as: As, id: number, ctx: Context): Node[] {
-	if (!view.available) return view.reason ? [{ type: "card", title: "Money", children: [{ type: "text", text: view.reason, tone: "muted" }] }] : [];
+function moneyCard(view: MoneyView, today: string, as: As, id: number, ctx: Context, note?: string): Node[] {
+	const noted: Node[] = note ? [{ type: "text", text: note, tone: "muted" }] : [];
+	if (!view.available) return view.reason || note ? [{ type: "card", title: "Money", children: [...(view.reason ? [{ type: "text" as const, text: view.reason, tone: "muted" as const }] : []), ...noted] }] : [];
 	const a = view.about.get(String(id));
 	const empty = as === "subject" ? "Nothing in Money for it this year." : "Nothing in Money as part of it this year.";
 	const children: Node[] = !a
@@ -535,8 +537,90 @@ function moneyCard(view: MoneyView, today: string, as: As, id: number, ctx: Cont
 						...(ctx.capabilities.has("ui.list-open") && ctx.capabilities.has("navigate.plugins") && { open: ui.action("open-money-line") }),
 					},
 				];
-	return [{ type: "card", title: "Money", children }];
+	return [{ type: "card", title: "Money", children: [...children, ...noted] }];
 }
+
+/** How each kind of financial account Money keeps reads, with its icon (Money's own); one World doesn't know is an account. */
+const ACCOUNT_KINDS: Record<string, { label: string; icon: string }> = {
+	checking: { label: "Checking", icon: "landmark" },
+	savings: { label: "Savings", icon: "piggy-bank" },
+	credit: { label: "Credit card", icon: "credit-card" },
+	cash: { label: "Cash", icon: "wallet" },
+	loan: { label: "Loan", icon: "hand-coins" },
+};
+const accountKind = (a: LinkedAccount) => ACCOUNT_KINDS[a.kind] ?? { label: "Account", icon: "coins" };
+
+/**
+ * The balances of the financial accounts linked to an arrangement in Money, which open in Money: one
+ * account as figures, several as a list, never added up. Nothing until Money has answered, and nothing for an arrangement no account is linked to; when
+ * the person could allow Money's `accounts` but hasn't, the Money card says so (`balancesReason`).
+ */
+function balancesCard(view: BalancesView, id: number, title: string, ctx: Context): Node[] {
+	const accounts = view.available ? view.linked.get(String(id)) : undefined;
+	if (!view.available || !accounts?.length) return [];
+	const opens = ctx.capabilities.has("navigate.plugins");
+	const errors: Node[] = view.error ? [{ type: "text", text: view.error, tone: "muted" }] : [];
+	const about = (a: LinkedAccount) => [accountKind(a).label, a.chart, a.archived ? "Archived" : ""].filter(Boolean).join(" · ");
+	if (accounts.length === 1) {
+		// One account, the usual case: its balance as one figure, the drawer's width to itself (a
+		// mortgage's six figures don't fit two to a row), what's cleared under it.
+		const a = accounts[0];
+		return [
+			{
+				type: "card",
+				id: "balances",
+				title: "Balance",
+				...(ctx.capabilities.has("ui.card-icon") && { icon: accountKind(a).icon }),
+				// The account's name, unless it's the arrangement's own, already the drawer's title.
+				...(!sameName(a.name, title) && { description: a.name }),
+				// The card's own button opens it in Money (`navigate.plugins`).
+				...(opens && { actions: [ui.action("open-money-account")] }),
+				children: [
+					{
+						type: "stats",
+						// No label: the card's title, right above, already says "Balance".
+						items: [{ label: "", value: typed.money(a.balance, a.currency), hint: `${a.cleared === a.balance ? "All cleared" : `Cleared ${moneyWords(a.cleared, a.currency)}`} · ${about(a)}` }],
+					},
+					...errors,
+				],
+			},
+		];
+	}
+	// Several (a loan and its escrow account, an old account and its replacement): each on its own
+	// line, never added up, as they may be different things or currencies.
+	return [
+		{
+			type: "card",
+			id: "balances",
+			title: "Balances",
+			...(ctx.capabilities.has("ui.card-icon") && { icon: accountKind(accounts[0]).icon }),
+			description: plural(accounts.length, "linked account"),
+			children: [
+				{
+					type: "list",
+					id: "balances",
+					items: accounts.map((a, i) => ({
+						id: String(i),
+						title: a.name,
+						// What's not cleared yet is the difference; the chart names whose books it's in.
+						subtitle: [accountKind(a).label, a.cleared !== a.balance ? `Cleared ${moneyWords(a.cleared, a.currency)}` : "", a.chart, a.archived ? "Archived" : ""].filter(Boolean).join(" · "),
+						icon: accountKind(a).icon,
+						meta: typed.money(a.balance, a.currency),
+					})),
+					// Clicking one opens it in Money (`navigate.plugins`).
+					...(ctx.capabilities.has("ui.list-open") && opens && { open: ui.action("open-money-account") }),
+				},
+				...errors,
+			],
+		},
+	];
+}
+
+/** Two names that read the same, whatever their case and spacing. */
+const sameName = (a: string, b: string) => a.trim().replace(/\s+/g, " ").toLocaleLowerCase() === b.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+
+/** Why the Money card can't show linked accounts' balances: the person could allow it, but hasn't. */
+const balancesReason = (view: BalancesView): string | undefined => (!view.available ? view.reason : undefined);
 
 function thingRow(w: World, t: Thing, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView, c: CoordinationView = NO_COORDINATION): Row {
 	const labels = subjects.thing;
@@ -791,7 +875,7 @@ function dueCard(w: World, terms: Term[], c: CoordinationView, ctx?: Context): N
 
 /** An assignment's role and dates in a line: "Insurer · from Mar 1, 2026", or the role alone. */
 
-function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView, c: CoordinationView = NO_COORDINATION): Row {
+function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView, c: CoordinationView = NO_COORDINATION, balances: BalancesView = NO_BALANCES): Row {
 	const labels = subjects.thing;
 	const arrangementLabels = subjects.arrangement;
 	const kind = w.arrangementKindOf(a);
@@ -838,6 +922,8 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 					notes: { markdown: true, placeholder: "Policy number, terms, who to call" },
 				},
 			}),
+			// A bank account's or a card's balance first: what Money's books say it holds or owes now.
+			...balancesCard(balances, a.id, a.name, ctx),
 			// Its reminder tasks are about its terms' occurrences: they're its tasks too.
 			...tasksCard(tasks, w.today(), [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task.", ctx, (s) => {
 				const o = parseOccurrenceId(s);
@@ -845,7 +931,7 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 			}),
 			...termsCard(w, a, c, ctx),
 			...remindersCard(w, a, c, ctx),
-			...moneyCard(money, w.today(), "context", a.id, ctx),
+			...moneyCard(money, w.today(), "context", a.id, ctx, balancesReason(balances)),
 			// The role fields say who is in it now; this says since when, and who was before.
 			...(assignments.length
 				? [
@@ -1119,7 +1205,7 @@ const arrangementMatches = (w: World, a: Arrangement, labels: Map<number, string
 	return words(search).every((x) => text.includes(x));
 };
 
-export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS, money: MoneyView = NO_MONEY, c: CoordinationView = NO_COORDINATION): Node {
+export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draft | undefined, tasks: TasksView = NO_TASKS, money: MoneyView = NO_MONEY, c: CoordinationView = NO_COORDINATION, balances: BalancesView = NO_BALANCES): Node {
 	const subjects = w.subjectLabels();
 	const labels = subjects.thing;
 	const all = w.arrangements();
@@ -1153,7 +1239,7 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 				actions: ui.rowActions("arrangements"),
 				// A + on each kind's header: New arrangement of that kind (`new-arrangement-in`).
 				...(ctx.capabilities.has("ui.group-add") && { groupAdd: ui.action("new-arrangement-in") }),
-				rows: shown.map((a) => arrangementRow(w, a, subjects, ctx, tasks, money, c)),
+				rows: shown.map((a) => arrangementRow(w, a, subjects, ctx, tasks, money, c, balances)),
 				empty: filtered
 					? { title: "Nothing matches", description: "Try other words, or clear the filter.", icon: "search" }
 					: { title: "No arrangements yet", description: "Who insures, owns, employs or cares for what: your car insurance, your doctor, your lease.", icon: "link" },

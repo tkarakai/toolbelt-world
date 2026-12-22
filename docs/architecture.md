@@ -23,6 +23,7 @@ data, on one Mac: there are no accounts and no sharing.
 | `src/obligations.ts` | Its use of Money's `obligations`: whether each schedule occurrence is paid, kept until Money says it changed. |
 | `src/reminders.ts` | Remind me: the `reminder` records, their deadlines and the runner that makes their tasks in OnTrack. |
 | `src/money.ts` | Its use of Money's `attributions`: this year's answers per subject, kept until Money says they changed. |
+| `src/balances.ts` | Its use of Money's `accounts`: the financial accounts linked to each arrangement and their balances, kept until Money says they changed. |
 | `src/sample.ts` | The fictional data a sandboxed profile starts with. |
 
 ## Data
@@ -1020,6 +1021,49 @@ card. With `ui.list-open` and `navigate.plugins`, clicking a line opens its entr
 (`open-money-line`: `ctx.navigate(screen, { plugin: <the provider>, select })`); otherwise lines
 are only text. World records nothing.
 
+### `accounts` (World uses, API 1.0)
+
+Money provides it; its contract is in Money's `docs/architecture.md`, "The accounts service". It's
+a service of its own, so the person allows World to read balances apart from what was spent.
+World sends only the ids of its arrangements and keeps nothing of Money's beyond the answers in
+memory.
+
+| Method | Params | Answer |
+| --- | --- | --- |
+| `linked` | `{ arrangements }`: at most 100 of World's arrangement ids (`ACCOUNTS_BATCH`) | `{ items: [{ arrangement, accounts: [{ id, name, kind, type, chart, currency, decimals, balance, cleared, opened, archived, screen, select }] }] }`, one per id; balances in minor units, signed as Money shows them (what a card or a loan owes is below zero) |
+
+When Arrangements draws, World asks `linked` (`Balances.current`) for the arrangements it has no
+answer for, beside `attributions` and as `attributions` is asked: in calls of at most 100 ids,
+waiting at most `MONEY_WAIT_MS` (1.5 s), a slower answer drawing again when it comes; kept by id
+until Money says some changed (`onServiceChange("accounts")`, by arrangement id or `all`), or,
+without `services.changes`, for `MONEY_FRESH_MS` (30 s) and until the screen comes back into view.
+A change of the service's state drops them; a failed call is asked again at the next render.
+
+An arrangement with linked accounts shows a card first in its drawer, right after its fields.
+Balances are never added up: linked accounts may be different things (a loan and its escrow
+account) or in different currencies. A kind reads "Checking", "Credit card" and so on ("Account"
+for a kind World doesn't know), each with its icon; with `ui.card-icon` the card has the (first)
+account's icon. Both forms open an account with `open-money-account`, which navigates with
+`ctx.navigate(screen, { plugin: <the provider>, select })`.
+
+- **One account** (the usual case): **Balance**, with the account's name as its description (none when it reads as the
+  arrangement's name, the drawer's title, case and spacing aside) and one figure (`stats`): the
+  balance (typed money), without a label, as the card's title says it. It is alone so it gets the
+  drawer's width: a mortgage's "-$255,598.63" doesn't fit two to a row in a 340 px drawer. Its hint says "Cleared …"
+  (or "All cleared"), then the kind, the chart of accounts and "Archived" for one the person
+  archived. With `navigate.plugins` the card's button, Open in Money, opens it (no `item`: the
+  only account).
+- **Several**: **Balances**, "N linked accounts" as its description, then a list of the accounts
+  in Money's order: the name, a subtitle with the kind, "Cleared …" when it differs, the chart and
+  "Archived", and the balance on the right (typed money). With `ui.list-open` and
+  `navigate.plugins`, clicking one opens it (`item`: its index).
+
+An arrangement nothing is linked to,
+one Money hasn't answered for yet, a failed first call, no Money and older hosts show no card.
+While World isn't allowed to use `accounts` yet, the arrangement's Money card ends with ToolBelt's
+reason (a Money card holding only that line when `attributions` shows nothing). World records
+nothing.
+
 ## Reminders
 
 World coordinates the reminder tasks for everything that comes from an arrangement's terms; Money
@@ -1163,7 +1207,10 @@ its way, and the timer off with signals and on without them or from an older pro
 `arrangements` (roles, shares, terms with resolved roles, every type's fields with a role of none as null, 1.8's fields, a hidden number absent from every answer, a deposit's flows, the loan a schedule repays, filters, refusals) and the signals terms
 and shares send; Money's `attributions` (the Money card for a thing as subject, an arrangement and
 an event as context, this year's params, lines opening in Money, asking again only for the ids
-Money says changed, lines without links, not allowed, unavailable, a failure and absent). `test/plugin.test.ts` runs the plugin on the SDK's
+Money says changed, lines without links, not allowed, unavailable, a failure and absent) and
+Money's `accounts` (the Balance card first in the drawer of an arrangement with a linked account,
+none for the others, one and several accounts, opening one in Money, asking again only for the
+arrangement Money says changed, not allowed in the Money card, a failure and absent). `test/plugin.test.ts` runs the plugin on the SDK's
 fake host: every render is checked against the declaration (`host.rejected`) and every message
 against the host's validators (`host.invalid`); it covers the four screens (Settings with its two tables and their dialogs), their drawers, New
 dialogs and refusals, kind changes and role removals that ask first, Log an event from a thing, an agent's dialog apart from the person's, drawer edits as revisions,
