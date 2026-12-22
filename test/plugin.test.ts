@@ -11,6 +11,7 @@ import { World } from "../src/model";
 import { world } from "../src/plugin";
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_EVENTS, SAMPLE_MEASUREMENTS } from "../src/sample";
 import { Store } from "../src/store";
+import { TERM_TYPES } from "../src/terms";
 
 /** A kind's or an arrangement kind's id by its name. */
 const kindId = (w: World, name: string) => w.kindNamed(name)!.id;
@@ -1318,6 +1319,9 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 		"Billing rate: $95.00 an hour, net 30",
 		"Service interval: Every 12 months or 2,000 h",
 	]);
+	// Each type has its own icon, so a list of terms is told apart at a glance.
+	expect(termItems().map((i: any) => i.icon)).toEqual(["vault", "hourglass", "refresh-cw", "percent", "hand-coins", "receipt-text", "wrench"]);
+	expect(new Set(TERM_TYPES.map((t) => t.icon)).size).toBe(TERM_TYPES.length);
 	expect(termTexts()).toEqual([
 		"Deposit: Landlord holds a refundable $4,000.00 deposit from Tenants, due Jan 1, 2027",
 		"Notice period: 60 days, by either party, to end it",

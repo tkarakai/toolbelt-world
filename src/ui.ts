@@ -79,6 +79,9 @@ const occurrenceIcon = (s: OccurrenceState, today: string, date: string) =>
 /** A date as a typed value, without its year when it's near today: "Dec 28" ("Mon, Dec 28" with `weekday`), else "Mar 3, 2028". */
 const nearDate = (date: string, today: string, weekday = false) => typed.date(date, nearStyle(date, today, weekday));
 
+/** A term's icon: its type's, wherever a term shows. */
+export const termIcon = (type: string) => termType(type)?.icon ?? "receipt";
+
 /** An occurrence's status as a pill, readable at a glance: Settled, Done, Overdue, Due today, Due in 5 days, Upcoming. */
 export function occurrencePill(o: Occurrence, s: OccurrenceState, today: string): Tag {
 	const state = s.status.state;
@@ -155,15 +158,16 @@ function reminderNotes(c: CoordinationView): Node[] {
 	return notes;
 }
 
-type ReminderItem = { id: string; title: string; date?: string; subtitle: TextValue; on: boolean };
+type ReminderItem = { id: string; title: string; date?: string; subtitle: TextValue; on: boolean; /** What it reminds about, shown while a pill says On or Off: a term's type, a deadline. */ icon?: string };
 
 /** A reminder as a list item: its name, On or Off as a pill (with `ui.cell-suffix`), what it does, and its date on the right. */
-function reminderItem({ id, title, date, subtitle, on }: ReminderItem, pill: boolean, list: string, today: string) {
+function reminderItem({ id, title, date, subtitle, on, icon }: ReminderItem, pill: boolean, list: string, today: string) {
 	return {
 		id,
 		title: pill || !date ? title : `${title} (${dateWords(date)})`,
 		subtitle,
-		icon: on ? "bell-ring" : "bell-off",
+		// With the pill saying On or Off, the icon says what it reminds about; without pills it is the only sign of on and off.
+		icon: pill && icon ? icon : on ? "bell-ring" : "bell-off",
 		...(pill && { suffix: reminderPill(on), ...(date && { meta: nearDate(date, today) }) }),
 		actions: ui.itemActions(list),
 	};
@@ -177,12 +181,12 @@ function remindersCard(w: World, a: Arrangement, c: CoordinationView, ctx?: Cont
 		...w
 			.termsOf(a.id)
 			.filter((t) => (OCCURRENCE_TERMS as readonly string[]).includes(t.type))
-			.map((t) => ({ id: `term:${t.id}`, title: t.name, subtitle: reminderLine(w, mine(t.id, "occurrences"), t.type === SERVICE, pill), on: !!mine(t.id, "occurrences")?.active })),
+			.map((t) => ({ id: `term:${t.id}`, title: t.name, subtitle: reminderLine(w, mine(t.id, "occurrences"), t.type === SERVICE, pill), on: !!mine(t.id, "occurrences")?.active, icon: termIcon(t.type) })),
 		...(() => {
 			const { cancelBy } = renewalDates(w, a);
-			return cancelBy ? [{ id: "cancel-by", title: pill ? "Cancel by" : "Last day to cancel", date: cancelBy, subtitle: reminderLine(w, mine(a.id, "cancel-by"), false, pill), on: !!mine(a.id, "cancel-by")?.active }] : [];
+			return cancelBy ? [{ id: "cancel-by", title: pill ? "Cancel by" : "Last day to cancel", date: cancelBy, subtitle: reminderLine(w, mine(a.id, "cancel-by"), false, pill), on: !!mine(a.id, "cancel-by")?.active, icon: termIcon("renewal") }] : [];
 		})(),
-		...(a.ends && a.ends >= w.today() ? [{ id: "ends", title: "Ends", date: a.ends, subtitle: reminderLine(w, mine(a.id, "ends"), false, pill), on: !!mine(a.id, "ends")?.active }] : []),
+		...(a.ends && a.ends >= w.today() ? [{ id: "ends", title: "Ends", date: a.ends, subtitle: reminderLine(w, mine(a.id, "ends"), false, pill), on: !!mine(a.id, "ends")?.active, icon: "calendar-x" }] : []),
 	];
 	if (!items.length) return [];
 	const on = items.filter((i) => i.on).length;
@@ -690,7 +694,7 @@ function termsCard(w: World, a: Arrangement, c: CoordinationView = NO_COORDINATI
 			actions: [ui.action("add-term")],
 			children: [
 				// Each term in a few words (a list's subtitle is one line); "In words" below has them in full.
-				{ type: "list", id: "terms", of: "terms", items: terms.map((t) => ({ id: String(t.id), title: t.name, subtitle: w.termBrief(t), icon: "receipt", actions: ui.itemActions("terms") })) },
+				{ type: "list", id: "terms", of: "terms", items: terms.map((t) => ({ id: String(t.id), title: t.name, subtitle: w.termBrief(t), icon: termIcon(t.type), actions: ui.itemActions("terms") })) },
 				// Without collapsible cards the full readings follow in this card.
 				...(collapsible ? [] : termReadings(w, terms)),
 			],
@@ -745,7 +749,8 @@ function dueCard(w: World, terms: Term[], c: CoordinationView, ctx?: Context): N
 							id: o.id,
 							title: suffix ? o.termName : o.label,
 							...(suffix ? { suffix: pills[i], subtitle: occurrenceLine(o, state, today) } : { subtitle: occurrenceWords(o, state) }),
-							icon: occurrenceIcon(state, today, o.date),
+							// The pill says how it stands, so the icon says what is due: its term's type. Without pills the icon is the status.
+							icon: suffix ? termIcon(o.type) : occurrenceIcon(state, today, o.date),
 							...(amount && { meta: amount }),
 						};
 					}),

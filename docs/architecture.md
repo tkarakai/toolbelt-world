@@ -206,7 +206,11 @@ segment. The two ways a term changes keep World's two times apart:
 A new term (`addTerm`) has one segment, its revision valid from that segment's `from` (or null).
 
 **Types of term** (`TERM_TYPES`, a registry in code, not data: a new type needs no schema change,
-only an entry): each `TermType` has an `id`, a `label`, a `summary` (what it says in one line, for
+only an entry): each `TermType` has an `id`, a `label`, an `icon` (a Lucide icon of its own, shown
+wherever a term of the type shows: `calendar-clock` for a commitment schedule, `percent` for an
+interest rate, `hand-coins` for a loan, `vault` for a deposit, `receipt-text` for a billing rate,
+`hourglass` for a notice period, `refresh-cw` for a renewal, `wrench` for a service interval;
+`termIcon` in `ui.ts`), a `summary` (what it says in one line, for
 its dialogs: "Who pays whom, how much and how often."), `fields` (`TermField`: id, label, a field
 type, and when it's shown: `when: { field, is }`, a switch's value or a choice's), `initial` (a new
 term's fields, given the kind's roles, the currency a new term starts with and the arrangement's
@@ -476,10 +480,11 @@ counts each kind.
   `save-term`; Edit's `save-term-edit` corrects the name, notes and period in one transaction;
   Change's `save-term-change` adds the segment; each records the term's words on the
   arrangement's row (field Terms), and Delete records it gone. The Terms card lists each term with
-  its brief; **In words** (a collapsible card with `ui.collapsible-cards`, closed to start, else the
+  its type's icon and its brief; **In words** (a collapsible card with `ui.collapsible-cards`, closed to start, else the
   rest of the Terms card) has each in full with what it says next ("… Next renewal Dec 31, 2027;
   last day to cancel Nov 1, 2027."). **Payments** (Services when all are service intervals, Due
-  dates when mixed) lists the terms' recent and next occurrences oldest first: the term's name, a
+  dates when mixed) lists the terms' recent and next occurrences oldest first: the term's name, its type's
+  icon (without `ui.cell-suffix`, an icon of its status instead: nothing else would say it), a
   status pill (`ui.cell-suffix`: Settled or Done, Canceled, Failed, Overdue, Due today, Due
   tomorrow, Due in N days (warning within a week, info within 30), Upcoming; a past payment
   is Checking, muted, while World asks Money (it's starting, or its answer is on its way), and Not
@@ -574,7 +579,7 @@ thing's `kind` is the id of the person's kind, as text (`kindLabel` its name: th
 it), and `self` marks Me, the person. An arrangement's `name` is how it reads, its `kind` its kind
 of arrangement's, and it is `archived` once it has ended. An event's `kind` is "" (`kindLabel`
 "Event") and `date` its day. `icon` is a Lucide icon name: its kind's, the person's choice
-(an event's `history`), for a picker's rows. `screen` (1.2) is the World screen that shows it
+(an event's `history`, an occurrence's term's type's), for a picker's rows. `screen` (1.2) is the World screen that shows it
 (`things`, `arrangements` or `events`), where `id` selects it: with `navigate.plugins` a
 caller opens it by `ctx.navigate(screen, { plugin: "world", select: id })`. Every caller
 sees the same subjects: they are the person's, not the caller's.
@@ -844,7 +849,9 @@ World coordinates the reminder tasks for everything that comes from an arrangeme
 only says whether a payment is made, and OnTrack keeps the tasks. In an arrangement's drawer the
 **Reminders** card lists each commitment schedule and service interval, its last day to cancel
 (when it has one) and its end (when it's ahead); a thing's drawer lists each document that
-expires. Each has an On or Off pill (`ui.cell-suffix`; "Off" as its line without it), its date on
+expires. Each has an On or Off pill (`ui.cell-suffix`; "Off" as its line without it), an icon for
+what it reminds about (a term's type's; the renewal's for the last day to cancel, `calendar-x`
+for the end; a bell, ringing while on, for an expiry and on hosts without pills), its date on
 the right (the last day to cancel, titled Cancel by, the end, the expiry), and how it reminds and what's next: "5 days
 before each due date · next: Rent, Feb 2027 → OnTrack #142" (or "task on Jan 27, 2027" before it's
 made, "asking OnTrack…" while pending; "No reminder" when off). The card's header says how many

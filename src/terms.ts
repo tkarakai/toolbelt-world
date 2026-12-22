@@ -91,6 +91,8 @@ export type TermType = {
 	/** Stable: other plugins act on it. */
 	id: string;
 	label: string;
+	/** Its Lucide icon, wherever a term of the type shows: the Terms list, its payments and reminders, its dialogs. One per type, told apart at a glance. */
+	icon: string;
 	/** What the type says, in one line: its dialogs show it under the type's name until the term reads. */
 	summary: string;
 	/** For agents and the docs. */
@@ -216,6 +218,7 @@ const at = (roles: TermRole[], i: number) => (roles[i] ? String(i + 1) : "");
 export const COMMITMENT_SCHEDULE: TermType = {
 	id: "commitment-schedule",
 	label: "Commitment schedule",
+	icon: "calendar-clock",
 	summary: "Who pays whom, how much and how often.",
 	describe: "Money one role pays another: a fixed amount or a variable one, once or on a repeat, from its first due date. Rent, a premium, a salary, a loan payment.",
 	fields: [
@@ -287,6 +290,7 @@ const rateWords = (f: TermFields) => `${numberWords(Number(f.rate), (String(f.ra
 export const INTEREST_RATE: TermType = {
 	id: "interest-rate",
 	label: "Interest rate",
+	icon: "percent",
 	summary: "Who pays whom interest, and at what rate.",
 	describe: "The interest one role pays another on a balance: a yearly rate in percent (exact, as written), fixed or variable (with its index and margin), quoted as APR or nominal, and how it compounds. A mortgage's, a loan's or a savings account's rate.",
 	fields: [
@@ -336,6 +340,7 @@ const loanTermWords = (f: TermFields) => (f.termBy === "months" ? `over ${months
 export const LOAN: TermType = {
 	id: "loan",
 	label: "Loan",
+	icon: "hand-coins",
 	summary: "What a lender paid out, for how long and how it's repaid.",
 	describe: "Money a lender pays out to a borrower: the principal and its currency, the day it was paid out, its term in months or until a maturity date, and how it's repaid (amortizing, interest only, or with a balloon payment). Its payments are a commitment schedule and its rate an interest rate, each a term of its own.",
 	fields: [
@@ -376,6 +381,7 @@ export const LOAN: TermType = {
 export const DEPOSIT: TermType = {
 	id: "deposit",
 	label: "Deposit",
+	icon: "vault",
 	summary: "Money one side holds from the other as security.",
 	describe: "Money one role holds from another as security, such as a lease's security deposit: its amount and currency, who holds it and who paid it, whether it's refundable, and when it's due.",
 	fields: [
@@ -420,6 +426,7 @@ const cadenceWords = (r: unknown) => `invoiced ${r ? recurrenceWords(r as Recurr
 export const BILLING_RATE: TermType = {
 	id: "billing-rate",
 	label: "Billing rate",
+	icon: "receipt-text",
 	summary: "What one side bills the other, how often and when it's due.",
 	describe: "What one role bills another for work, as in a master service agreement or a statement of work: an amount per hour, day, week or month, or a fixed fee, in a currency; how often it invoices (a repeat, or on completion); and how many days after an invoice payment is due (net 30).",
 	fields: [
@@ -460,6 +467,7 @@ const purposeWords = (v: unknown) => (v === "non-renewal" ? "not to renew" : v =
 export const NOTICE_PERIOD: TermType = {
 	id: "notice-period",
 	label: "Notice period",
+	icon: "hourglass",
 	summary: "How much notice must be given, by whom and for what.",
 	describe: "How much notice must be given, by whom and for what: a length in days, weeks or months; a role that must give it, or either party; and what for (ending it, not renewing it, a rent change). A lease's, a job's or a service agreement's notice.",
 	fields: [
@@ -488,6 +496,7 @@ export const NOTICE_PERIOD: TermType = {
 export const RENEWAL: TermType = {
 	id: "renewal",
 	label: "Renewal",
+	icon: "refresh-cw",
 	summary: "Whether it renews by itself, for how long and the notice to cancel.",
 	describe: "Whether it renews automatically, for how many months each time, and the notice needed to cancel before a renewal. The arrangement's Renews date is when it next renews: World shows the next renewal and the last day to cancel from it.",
 	fields: [
@@ -541,6 +550,7 @@ function intervalWords(f: TermFields): string {
 export const SERVICE_INTERVAL: TermType = {
 	id: "service-interval",
 	label: "Service interval",
+	icon: "wrench",
 	summary: "Something due again and again that isn't money.",
 	describe: "Something due again and again that isn't money: what's due (Car service, Boiler inspection, Vet check-up), on a repeat, every so much of a quantity World measures on the arrangement's subject (every 10,000 on the Odometer), or whichever comes first, and the role responsible. World shows when it's next due from the newest event about it whose title contains what's due.",
 	fields: [
