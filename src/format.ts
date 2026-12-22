@@ -65,6 +65,9 @@ export function nearStyle(date: string, today: string, weekday = false): DateSty
 	return Math.abs(daysBetween(today, date)) <= 182 ? (weekday ? "weekday" : "day") : "medium";
 }
 
+/** A date near today in words, without its year ("Dec 16"); any other with it ("Mar 3, 2028"). */
+export const nearDateWords = (date: string, today: string) => formatDate(date, current, nearStyle(date, today));
+
 /** A month and its year, a group of events: "December 2026". */
 export const monthWords = (date: string) => formatMonth({ year: Number(date.slice(0, 4)), month: Number(date.slice(5, 7)) }, true);
 

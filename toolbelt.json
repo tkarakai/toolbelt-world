@@ -53,7 +53,7 @@
     ]
   },
   "data": {
-    "schema": 5
+    "schema": 6
   },
   "migration": {
     "entry": "migrate.js"
@@ -62,7 +62,7 @@
     "provides": [
       {
         "id": "subjects",
-        "api": "1.7.0",
+        "api": "1.8.0",
         "title": "People, things & arrangements",
         "description": "The people and things in your life, their arrangements (who holds what share, terms such as rent), each payment or service due and what happened, with their status and dates, so other plugins can say what something is about, record what happened, plan payments and follow their state."
       }
@@ -81,7 +81,7 @@
       {
         "id": "obligations",
         "api": "1.0",
-        "purpose": "Say whether each payment of your arrangements' schedules (rent, premiums) is paid, in the drawer and for reminder tasks. World sends Money only the payments' keys."
+        "purpose": "Say whether each payment your arrangements' terms ask for (rent, premiums, a deposit) is paid, in the drawer and for reminder tasks. World sends Money only the payments' keys."
       }
     ]
   },

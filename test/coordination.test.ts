@@ -764,3 +764,126 @@ test("reminders are kept through an upgrade's data schema, one record per target
 	expect(r).toMatchObject({ target: ids.rent, for: "occurrences", days: 7, active: true });
 	expect(withWorld((w) => w.store.all(REMINDER))).toHaveLength(1);
 });
+
+// ── a deposit's money, days of grace, automatic payments and the last day to give notice ──
+
+/**
+ * Me rents Elm Court from Robin Vale until Jan 31, 2027: a $3,000 deposit due Dec 28, 2026 and back
+ * within 14 days of the end; 30 days' notice to end it, in writing; parking on the 15th, paid by
+ * itself and late after 10 days.
+ */
+const elm = { lease: 0, deposit: 0, notice: 0, parking: 0 };
+function seedElm(w: World) {
+	const robin = w.addThing({ name: "Robin Vale", kind: w.kindNamed("Person")!.id }).id;
+	const lease = w.addArrangement({ kind: w.arrangementKindNamed("Lease")!.id, parties: [[robin], [w.selfId()]], name: "Elm Court lease", starts: "2026-01-01", ends: "2027-01-31" });
+	const [landlord, tenant] = w.roles(lease);
+	elm.lease = lease.id;
+	elm.deposit = w.addTerm({ arrangement: lease.id, type: "deposit", name: "Deposit", fields: { holder: landlord.id, payer: tenant.id, amount: 300_000, currency: "USD", refundable: true, due: "2026-12-28", returnDays: 14 } }).id;
+	elm.notice = w.addTerm({ arrangement: lease.id, type: "notice-period", name: "Notice", fields: { length: 30, unit: "days", by: null, purpose: "termination", how: "in writing" } }).id;
+	elm.parking = w.addTerm({ arrangement: lease.id, type: "commitment-schedule", name: "Parking", fields: { debtor: tenant.id, creditor: landlord.id, variable: false, amount: 9_000, estimate: null, currency: "USD", recurrence: { freq: "monthly", interval: 1 }, due: "2026-01-15", autopay: true, graceDays: 10, lateFee: "$15" } }).id;
+}
+
+test("a deposit's payment and its return are occurrences: in Payments with Money's status, each reminded about by who Me is in it", async () => {
+	const made: Made[] = [];
+	const books: Record<string, Book> = {};
+	withWorldSeeded(seedElm);
+	books[moneyKey(elm.deposit, "2026-12-28")] = { state: "open", outstanding: 300_000 };
+	await start({ obligations: money(books), tasks: ontrack(made) }, { seed: false });
+	// Both within the horizon: the payment on its due date, the return 14 days after the lease ends.
+	const all = (await subjects("list", { types: ["occurrence"] })).filter((s) => s.term === String(elm.deposit));
+	expect(all.map((s) => [s.id, s.name, s.kindLabel, s.date, s.icon])).toEqual([
+		[id(elm.deposit, "2026-12-28"), "Deposit", "Payment due", "2026-12-28", "lock-keyhole"],
+		[id(elm.deposit, "2027-02-14"), "Deposit return", "Payment due", "2027-02-14", "lock-keyhole"],
+	]);
+	for (const s of all) expect(facetsProblem(s.facets)).toBeUndefined();
+	expect(all[0].facets).toMatchObject({ status: { state: "open" }, dates: [{ id: "due", date: "2026-12-28", kind: "due" }], summary: "Due in 9 days" });
+	// Money is asked by the same keys as a schedule's.
+	expect(all[1].facets).toMatchObject({ status: { state: "open", reason: "Not in Money's books" } });
+	expect((await subjects("get", { ids: [id(elm.deposit, "2027-02-14"), id(elm.deposit, "2027-02-15")] })).map((s) => s.name)).toEqual(["Deposit return"]);
+	await host!.open(A);
+	await settled();
+	const payments = list(card(row(A, "Elm Court lease"), "Payments"), "occurrences").items.filter((i: any) => i.title.startsWith("Deposit"));
+	expect(payments.map((i: any) => [i.title, i.suffix?.text, i.subtitle, i.meta, i.icon])).toEqual([
+		["Deposit", "Due in 9 days", "Due Mon, Dec 28", "$3,000.00", "lock-keyhole"],
+		["Deposit return", "Upcoming", "Due Sun, Feb 14", "$3,000.00", "lock-keyhole"],
+	]);
+	// Remind me: Me pays the deposit and is paid its return.
+	await host!.event(A, "remind", { rowId: String(elm.lease), item: `term:${elm.deposit}` });
+	expect(tree(A).dialog).toMatchObject({ id: "reminder", title: "Remind me before Deposit is due" });
+	await host!.event(A, "field", { form: "reminder-draft", field: "days", value: "60" });
+	expect((await host!.event(A, "save-reminder", { dialog: "reminder" })).error).toBeUndefined();
+	await settled();
+	expect(made.map((m) => [m.title, (m.subjects[0] as { id: string }).id, m.due])).toEqual([
+		["Pay Deposit", id(elm.deposit, "2026-12-28"), "2026-12-28"],
+		["Check Deposit return is paid", id(elm.deposit, "2027-02-14"), "2027-02-14"],
+	]);
+	// Not refundable, or no end to count from: only its payment.
+	withWorld((w) => w.changeArrangement(elm.lease, { ends: "" }));
+	expect((await subjects("get", { ids: all.map((s) => s.id) })).map((s) => s.name)).toEqual(["Deposit"]);
+});
+
+test("within its days of grace a payment is due, not overdue: its pill, the card's header and its summary say until when", async () => {
+	const books: Record<string, Book> = {};
+	withWorldSeeded(seedElm);
+	// Dec 15's parking isn't paid: late after Dec 25, and today is Dec 19. Nov 15's is long late.
+	// (The fake Money counts every amount as $2,000: nothing of it paid.)
+	books[moneyKey(elm.parking, "2026-11-15")] = { state: "open", outstanding: 200_000 };
+	books[moneyKey(elm.parking, "2026-12-15")] = { state: "open", outstanding: 200_000 };
+	await start({ obligations: money(books) }, { seed: false });
+	await host!.open(A);
+	await settled();
+	const payments = card(row(A, "Elm Court lease"), "Payments");
+	const parking = () => list(card(row(A, "Elm Court lease"), "Payments"), "occurrences").items.filter((i: any) => i.title === "Parking");
+	expect(parking().map((i: any) => [i.suffix?.text, i.suffix?.color, i.subtitle])).toEqual([
+		["Overdue", "danger", "Due Sun, Nov 15"],
+		["Due, late after Dec 25", "warning", "Due Tue, Dec 15"],
+		["Due in 27 days", "info", "Due Fri, Jan 15"],
+	]);
+	expect([payments.description, payments.descriptionTone]).toEqual(["1 overdue · 1 due now · next Dec 28, 2026", "danger"]);
+	const [, dec] = (await subjects("list", { types: ["occurrence"] })).filter((s) => s.term === String(elm.parking));
+	expect(dec.facets.summary).toBe("Due, late after Dec 25, 2026");
+	// The day after its grace it's late.
+	host!.close();
+	host = undefined;
+	clock += 7 * 86_400_000;
+	await start({ obligations: money(books) }, { seed: false });
+	await host!.open(A);
+	await settled();
+	expect(parking().map((i: any) => i.suffix?.text).slice(0, 2)).toEqual(["Overdue", "Overdue"]);
+});
+
+test("a payment made automatically is checked, not paid: its reminder's task says so", async () => {
+	const made: Made[] = [];
+	withWorldSeeded(seedElm);
+	await start({ obligations: money({}), tasks: ontrack(made) }, { seed: false });
+	await host!.open(A);
+	await host!.event(A, "remind", { rowId: String(elm.lease), item: `term:${elm.parking}` });
+	await host!.event(A, "field", { form: "reminder-draft", field: "days", value: "30" });
+	expect((await host!.event(A, "save-reminder", { dialog: "reminder" })).error).toBeUndefined();
+	await settled();
+	expect(made.map((m) => [m.title, m.due])).toEqual([["Check Parking, Jan 2027 was paid", "2027-01-15"]]);
+});
+
+test("a notice period's last day to give notice is a date of its arrangement, and reminds 14 days before", async () => {
+	const made: Made[] = [];
+	withWorldSeeded(seedElm);
+	await start({ tasks: ontrack(made) }, { seed: false });
+	// The lease ends Jan 31, 2027: 30 days' notice is given by Jan 1.
+	const [lease] = await subjects("get", { ids: [String(elm.lease)] });
+	expect(lease.facets.dates).toContainEqual({ id: "notice-by", label: "Give notice by", date: "2027-01-01", kind: "deadline" });
+	expect(facetsProblem(lease.facets)).toBeUndefined();
+	await host!.open(A);
+	const reminders = () => list(card(row(A, "Elm Court lease"), "Reminders"), "reminders").items;
+	expect(reminders().map((i: any) => [i.id, i.title, i.meta, i.icon])).toContainEqual(["notice-by", "Give notice by", "Jan 1", "hourglass"]);
+	await host!.event(A, "remind", { rowId: String(elm.lease), item: "notice-by" });
+	expect(tree(A).dialog).toMatchObject({ id: "reminder", title: "Remind me before the last day to give notice" });
+	expect((await host!.event(A, "save-reminder", { dialog: "reminder" })).error).toBeUndefined();
+	await settled();
+	// 13 days ahead: within the 14 it's set to by default.
+	expect(made.map((m) => [m.title, m.subjects, m.due])).toEqual([["Give notice on Elm Court lease", [{ id: String(elm.lease), policy: { cancelWhen: ["archived", "deleted", "ended"], due: { date: "notice-by", daysBefore: 0 }, mirror: true } }], "2027-01-01"]]);
+	expect(withWorld((w) => reminderOf(w, elm.lease, "notice-by"))).toMatchObject({ days: 14, active: true });
+	expect(reminders().find((i: any) => i.id === "notice-by").subtitle).toBe("14 days before the last day to give notice · next: Give notice by → OnTrack #142");
+	// Without an end there is no last day: nothing to remind about.
+	withWorld((w) => w.changeArrangement(elm.lease, { ends: "" }));
+	expect((await host!.event(A, "remind", { rowId: String(elm.lease), item: "notice-by" })).error).toContain("no last day to give notice");
+});

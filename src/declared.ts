@@ -5,7 +5,7 @@
 // Things, arrangements and events each have a screen; Settings holds the kinds of both.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
 import { MAX_ROLES, PARTICIPATIONS, type Arrangement, type Thing } from "./model";
-import { formId, roleFieldId, TERM_TYPES, type TermField, type TermType } from "./terms";
+import { formId, IDENTIFIER, IDENTIFIER_NAMES, roleFieldId, TERM_REF_FIELDS, TERM_REF_MAX, termRefFieldId, TERM_TYPES, type TermField, type TermType } from "./terms";
 import { shareWords } from "./format";
 
 /** The screens, by manifest id, and their surfaces. */
@@ -59,7 +59,7 @@ const ROLE_FACTS = Object.fromEntries(
 );
 
 /** What reminders are, for agents. */
-const REMINDERS = "What World can remind the person of with a task in OnTrack: each due date of a commitment schedule, each due point of a service interval, an arrangement's last day to cancel and its end, a document's expiry. An item's Remind me… turns it on or off and sets the days before; World makes one task per due date or deadline when it's that close, never twice.";
+const REMINDERS = "What World can remind the person of with a task in OnTrack: each due date of a commitment schedule, a deposit's payment and its return, each due point of a service interval, an arrangement's last day to cancel, its last day to give notice and its end, a document's expiry. An item's Remind me… turns it on or off and sets the days before; World makes one task per due date or deadline when it's that close, never twice.";
 
 /** What happened, for agents: a past fact, not a plan. */
 const HAPPENED = "What happened, in a few words (Oil change, Rabies vaccination, Bought a new laptop). Only something that happened: something to do later is a task in OnTrack.";
@@ -96,6 +96,8 @@ const ROLE_FIELDS = Object.fromEntries(
 );
 
 // ── terms ──
+/** The dialog fact that counts the terms a `term` field can name: "loans" for a schedule's Repays. */
+export const termCountFact = (f: TermField) => `${f.of}s`;
 /** A dialog's role count, for the role fields of a term (their options are the arrangement's roles). */
 const ROLE_COUNTS = Array.from({ length: MAX_ROLES }, (_, i) => i + 1);
 /** A term type's field as declared form fields: a role field once per role count. */
@@ -105,6 +107,24 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 	const base = { label: f.label, describe: f.describe, ...(f.required && { required: true }) };
 	const id = formId(f);
 	switch (f.type) {
+		case "term": {
+			// One term it can name: a switch labelled with that term's name. Several: a choice of them, by position.
+			const fact = termCountFact(f);
+			const several = Array.from({ length: TERM_REF_MAX - 1 }, (_, i) => i + 2);
+			return [
+				[termRefFieldId(f, 1), { label: `${f.label} {${f.of}}`, type: "switch", when: { ...when, [fact]: "1" }, describe: `${f.describe} On when it does: the label names that term.` }],
+				...several.map((n): [string, Record<string, unknown>] => [
+					termRefFieldId(f, n),
+					{
+						...base,
+						type: "select",
+						options: [{ value: "0", label: f.none! }, ...Array.from({ length: n }, (_, i) => ({ value: String(i + 1), label: `{${f.of}${i + 1}}` }))],
+						when: { ...when, [fact]: String(n) },
+						describe: `${f.describe} By its place among the arrangement's terms of that type ("1" the first; "0" none); the choices show their names.`,
+					},
+				]),
+			];
+		}
 		case "role":
 			return ROLE_COUNTS.map((n) => [
 				roleFieldId(id, n),
@@ -143,13 +163,16 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 const TERM_FIELDS = Object.fromEntries(TERM_TYPES.flatMap((t) => t.fields.flatMap((f) => termField(t, f))));
 /** The fields a term field's `when` depends on: each a fact of the dialogs, a switch on or a choice's value. */
 const TERM_FACT_FIELDS = new Map(TERM_TYPES.flatMap((t) => t.fields.filter((f) => f.when).map((f) => t.fields.find((x) => x.id === f.when!.field)!)).map((f) => [formId(f), f]));
-/** A term dialog's facts: which dialog (`mode`), the term's type, how many roles the arrangement has, and the switches and choices fields depend on. */
+/** A term dialog's facts: which dialog (`mode`), the term's type, how many roles the arrangement has, how many terms a field can name, and the switches and choices fields depend on. */
 const TERM_DIALOG_FACTS = {
 	mode: { values: [{ value: "new", label: "Add term" }, { value: "edit", label: "Edit" }, { value: "change", label: "Change from a date" }], describe: "Which dialog: a new term, a correction, or a change from a date." },
 	termType: { values: TERM_TYPES.map((t) => ({ value: t.id, label: t.label })), describe: "The term's type: its fields show." },
 	roles: { values: ["0", ...ROLE_COUNTS.map(String)].map((n) => ({ value: n, label: `${n} roles` })), describe: "How many roles the arrangement's kind has: the role fields for that many show." },
-	...Object.fromEntries([...TERM_FACT_FIELDS].map(([id, f]) => [id, f.type === "choice" ? { values: f.options, describe: `${f.label}'s value.` } : { describe: `${f.label} is on.` }])),
+	...Object.fromEntries(TERM_REF_FIELDS.map((f) => [termCountFact(f), { values: Array.from({ length: TERM_REF_MAX + 1 }, (_, n) => ({ value: String(n), label: `${n}` })), describe: `How many ${f.of} terms the arrangement has for ${f.label} to name (at most ${TERM_REF_MAX} are offered): with none its field doesn't show, with one it's a switch, with more a choice.` }])),
+	...Object.fromEntries([...TERM_FACT_FIELDS].map(([id, f]) => [id, f.type === "choice" ? { values: f.options, describe: `${f.label}'s value.` } : f.type === "term" ? { describe: `${f.label} names a term.` } : { describe: `${f.label} is on.` }])),
 };
+/** The types whose Name is the plain text field: every one but a number or ID, which offers common names. */
+const NAMED_FREELY = TERM_TYPES.filter((t) => t !== IDENTIFIER).map((t) => t.id);
 /** A term's fields depend on its type: what each type is, for agents. */
 const TERM_TYPE_WORDS = `The types, by id (Vocabulary "term-types" says what each is for): ${TERM_TYPES.map((t) => `${t.id} (${t.label})`).join(", ")}.`;
 const KIND_FIELDS = {
@@ -212,8 +235,8 @@ export const ui = declarePlugin({
 					facts: { tasks: { describe: TASKS_FACT }, dated: { describe: "It has a renewal or end date." }, ...ROLE_FACTS },
 					forms: ["arrangement"],
 					lists: {
-						terms: { label: "Terms", item: "<name>: how it reads, each change with the day it holds from", describe: `Its typed terms: ${TERM_TYPE_WORDS} Add term adds one; an item's Edit corrects it, Change from a date records a change in the world (rent rising from a day), Delete removes it.` },
-						reminders: { label: "Reminders", item: "<term, Last day to cancel or Ends>: Off, or how long before and the next task in OnTrack", describe: REMINDERS },
+						terms: { label: "Terms", item: "<name>: how it reads, each change with the day it holds from", describe: `Its typed terms: ${TERM_TYPE_WORDS} Add term adds one; an item's Edit corrects it, Change from a date records a change in the world (rent rising from a day), Delete removes it. A number or ID the person hides reads as its last four characters ("··1234") here and everywhere else: only the person can show or copy it.` },
+						reminders: { label: "Reminders", item: "<term, Last day to cancel, Give notice by or Ends>: Off, or how long before and the next task in OnTrack", describe: REMINDERS },
 						assignments: { label: "Dates & history", item: "<role>: <person or thing>, its share in a role that carries shares, from and until", describe: "Who or what is or was in each role, with its share where the role carries shares and its dates (empty: from the arrangement's start, and still). The role fields set who is in them now; Edit dates corrects when and the share. Roles are the kind's, set in Settings." },
 					},
 				},
@@ -283,7 +306,11 @@ export const ui = declarePlugin({
 		"save-term-edit": { effect: "write", describe: "The Edit term dialog's Save: corrects it." },
 		"change-term": { effect: "view", label: "Change from a date", on: "items:terms", opens: "term-change", icon: "calendar-arrow-up", describe: "Records a change in the world from a day on (rent rising from Mar 1): the term has the new fields from then, the old ones before. It opens the dialog, whose Save records it." },
 		"save-term-change": { effect: "write", describe: "The Change from a date dialog's Save: records the change." },
-		"delete-term": { effect: "destructive", label: "Delete", on: "items:terms", confirm: "Delete this term for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes the term for good." },
+		"delete-term": { effect: "destructive", label: "Delete", on: "items:terms", confirm: "Delete this term for good, with its history?", icon: "trash-2", tone: "destructive", describe: "Deletes the term for good. A schedule that repays a deleted loan no longer does." },
+		// A number or ID the person hides: only they see or copy it, on their own screen.
+		"show-term": { effect: "view", agent: false, label: "Show", on: "items:terms", icon: "eye" },
+		"hide-term": { effect: "view", agent: false, label: "Hide", on: "items:terms", icon: "eye-off" },
+		"copy-term": { effect: "view", agent: false, label: "Copy", on: "items:terms", icon: "copy" },
 		remind: { effect: "view", label: "Remind me…", on: ["items:reminders", "items:expiry-reminders"], opens: "reminder", icon: "bell", describe: "Turns its reminder on or off and sets how many days before. It opens the Remind me dialog, whose Save sets it." },
 		"save-reminder": { effect: "write", describe: "The Remind me dialog's Save: turns the reminder on (World makes the tasks in OnTrack when they're due) or off (no new tasks; those made stay)." },
 		"open-occurrence": { effect: "view", agent: false, label: "Open", on: "details:arrangements", icon: "arrow-up-right" },
@@ -410,7 +437,8 @@ export const ui = declarePlugin({
 					effect: "view",
 					fields: {
 						type: { label: "Type", type: "select", options: { vocabulary: "term-types" }, when: { mode: "new" }, required: true, describe: `What kind of term it is: its fields follow. ${TERM_TYPE_WORDS}` },
-						name: { label: "Name", type: "text", when: { mode: ["new", "edit"] }, describe: "What the person calls it (Rent, Premium, Deposit); its type's name when empty." },
+						name: { label: "Name", type: "text", when: { mode: ["new", "edit"], termType: NAMED_FREELY }, describe: "What the person calls it (Rent, Premium, Deposit); its type's name when empty." },
+						idName: { label: "Name", type: "combobox", options: IDENTIFIER_NAMES.map((n) => ({ value: n, label: n })), freeform: true, when: { mode: ["new", "edit"], termType: IDENTIFIER.id }, describe: `What a number or ID is: one of the common names (${IDENTIFIER_NAMES.join(", ")}) or any other text. Left empty, it's named ${IDENTIFIER_NAMES[0]}.` },
 						at: { label: "Period on", type: "datetime", time: false, when: { mode: "edit" }, describe: "A day in the period to correct: its fields show (the period in effect today unless set)." },
 						from: { label: "From", type: "datetime", time: false, when: { mode: ["edit", "change"] }, describe: "Change from a date: the first day the new fields hold (required). Edit: the day the period starts; empty for the first period, from the term's start." },
 					},

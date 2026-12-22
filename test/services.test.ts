@@ -608,7 +608,7 @@ test("subjects.arrangements answers roles with their flags and dated shares, and
 			notes: "",
 			reads: "Insured pays Insurer €84.00 monthly from Mar 1, 2026; €90.00 from Mar 1, 2027",
 			timeline: [
-				{ from: "", until: "2027-03-01", fields: { debtor: { role: insured, roleLabel: "Insured", things: [String(ids.car)] }, creditor: { role: insurer, roleLabel: "Insurer", things: [String(ids.insurer)] }, variable: false, amount: 8400, estimate: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-03-01" } },
+				{ from: "", until: "2027-03-01", fields: { debtor: { role: insured, roleLabel: "Insured", things: [String(ids.car)] }, creditor: { role: insurer, roleLabel: "Insurer", things: [String(ids.insurer)] }, repays: null, variable: false, amount: 8400, estimate: null, escrow: null, currency: "EUR", recurrence: { freq: "monthly", interval: 1 }, due: "2026-03-01", autopay: false, graceDays: null, lateFee: "" } },
 				{ from: "2027-03-01", until: "", fields: expect.objectContaining({ amount: 9000 }) },
 			],
 		},
@@ -658,12 +658,68 @@ test("subjects.arrangements answers every type's fields as World keeps them, rol
 	});
 	const answer = ((await host!.call("subjects", "arrangements", { ids: [String(ids.insurance)], termTypes: ["interest-rate", "notice-period", "renewal", "service-interval"] })) as any).data.arrangements[0];
 	expect(answer.terms.map((t: any) => [t.type, t.typeLabel, t.name, t.timeline[0].fields])).toEqual([
-		["interest-rate", "Interest rate", "Rate", { debtor: { role: holder, roleLabel: "Policyholder", things: [] }, creditor: { role: insurer, roleLabel: "Insurer", things: [String(ids.insurer)] }, rate: "6.25", rateType: "fixed", index: "", quoted: "apr", compounding: "monthly" }],
-		["notice-period", "Notice period", "Notice period", { length: 30, unit: "days", by: null, purpose: "termination" }],
+		["interest-rate", "Interest rate", "Rate", { debtor: { role: holder, roleLabel: "Policyholder", things: [] }, creditor: { role: insurer, roleLabel: "Insurer", things: [String(ids.insurer)] }, on: "borrowing", rate: "6.25", rateType: "fixed", index: "", quoted: "apr", compounding: "monthly", currency: "", balanceFrom: null, balanceTo: null }],
+		["notice-period", "Notice period", "Notice period", { length: 30, unit: "days", by: null, purpose: "termination", how: "" }],
 		["renewal", "Renewal", "Renewal", { auto: true, months: 12, notice: 30, noticeUnit: "days" }],
-		["service-interval", "Service interval", "Service interval", { what: "Inspection", recurrence: { freq: "yearly", interval: 1 }, quantity: "", every: null, unit: "", responsible: { role: insured, roleLabel: "Insured", things: [String(ids.car)] } }],
+		["service-interval", "Service interval", "Service interval", { what: "Inspection", recurrence: { freq: "yearly", interval: 1 }, quantity: "", every: null, unit: "", from: "", responsible: { role: insured, roleLabel: "Insured", things: [String(ids.car)] } }],
 	]);
-	expect(answer.terms.map((t: any) => t.reads)).toEqual(["Policyholder pays Insurer 6.25% fixed APR, compounded monthly", "30 days, by either party, to end it", "Renews automatically for 12 months; cancel with 30 days' notice", "Inspection yearly, by Insured"]);
+	expect(answer.terms.map((t: any) => t.reads)).toEqual(["Policyholder pays Insurer 6.25% fixed APR, compounded monthly", "30 days, by either party, to end it", "Renews automatically for 1 year; cancel with 30 days' notice", "Inspection yearly, by Insured"]);
+});
+
+test("subjects 1.8: a hidden number never leaves in full; a schedule names the loan it repays; a deposit answers its flows; the last day to give notice is a date", async () => {
+	await start();
+	const made = withWorld((w) => {
+		const car = w.addArrangement({ kind: akindId(w, "Loan"), parties: [[ids.insurer], [ids.me]], name: "Car loan", starts: "2026-01-01" });
+		const loan = w.addTerm({ arrangement: car.id, type: "loan", name: "Loan", fields: { lender: 1, borrower: 2, principal: 2_400_000, currency: "USD", disbursed: "2026-01-01", termBy: "months", months: 48, maturity: "", repayment: "balloon", balloon: 600_000 } });
+		w.addTerm({ arrangement: car.id, type: "commitment-schedule", name: "Payment", fields: { debtor: 2, creditor: 1, variable: false, amount: 45_000, estimate: null, currency: "USD", recurrence: { freq: "monthly", interval: 1 }, due: "2026-02-01", repays: loan.id, escrow: 5_000, autopay: true, graceDays: 10, lateFee: "$25" } });
+		w.addTerm({ arrangement: car.id, type: "identifier", name: "Loan number", fields: { value: "LN-2026-004417", hidden: true } });
+		w.addTerm({ arrangement: car.id, type: "identifier", name: "Branch", fields: { value: "Harbor 0042", hidden: false } });
+		w.addTerm({ arrangement: car.id, type: "credit-line", name: "Overdraft", fields: { grantor: 1, holder: 2, limit: 100_000, cashLimit: null, currency: "USD", statementDay: 31, dueDay: null, minimum: "" } });
+		const lease = w.addArrangement({ kind: akindId(w, "Lease"), parties: [[ids.insurer], [ids.me]], name: "Elm lease", starts: "2026-01-01", ends: "2027-06-30" });
+		w.addTerm({ arrangement: lease.id, type: "deposit", name: "Deposit", fields: { holder: 1, payer: 2, amount: 300_000, currency: "USD", refundable: true, due: "2026-01-01", returnDays: 21 } });
+		w.addTerm({ arrangement: lease.id, type: "notice-period", name: "Notice", fields: { length: 30, unit: "days", by: null, purpose: "termination", how: "in writing" } });
+		return { car: String(car.id), loan: String(loan.id), lease: String(lease.id) };
+	});
+	const call = async (params: unknown) => (await host!.call("subjects", "arrangements", params)) as any;
+	const whole = await call({ ids: [made.car, made.lease] });
+	const [car, lease] = whole.data.arrangements;
+	const fields = (a: any, name: string) => a.terms.find((t: any) => t.name === name).timeline[0].fields;
+	const lender = { role: "1", roleLabel: "Lender", things: [String(ids.insurer)] };
+	const borrower = { role: "2", roleLabel: "Borrower", things: [String(ids.me)] };
+	expect(fields(car, "Payment")).toEqual({ debtor: borrower, creditor: lender, repays: { term: made.loan, name: "Loan" }, variable: false, amount: 45_000, estimate: null, escrow: 5_000, currency: "USD", recurrence: { freq: "monthly", interval: 1 }, due: "2026-02-01", autopay: true, graceDays: 10, lateFee: "$25" });
+	expect(fields(car, "Loan")).toMatchObject({ repayment: "balloon", balloon: 600_000 });
+	expect(fields(car, "Overdraft")).toEqual({ grantor: lender, holder: borrower, limit: 100_000, cashLimit: null, currency: "USD", statementDay: 31, dueDay: null, minimum: "" });
+	// A hidden number answers its mask and no value; one that isn't hidden, both.
+	expect(fields(car, "Loan number")).toEqual({ masked: "··4417", hidden: true, value: null });
+	expect(fields(car, "Branch")).toEqual({ masked: "··0042", hidden: false, value: "Harbor 0042" });
+	expect(car.terms.filter((t: any) => t.type === "identifier").map((t: any) => t.reads)).toEqual(["··4417", "Harbor 0042"]);
+	// Nothing a service answers holds it: arrangements, get, list, a search for it.
+	const everywhere = [whole, await host!.call("subjects", "get", { ids: [made.car] }), await host!.call("subjects", "list", { types: ["arrangement", "occurrence"] }), await host!.call("subjects", "list", { types: ["arrangement"], query: "004417" })];
+	expect(JSON.stringify(everywhere)).not.toContain("004417");
+	expect(JSON.stringify(everywhere)).toContain("Harbor 0042");
+	// Only number and ID terms, as any type is asked for.
+	expect((await call({ termTypes: ["identifier", "credit-line"] })).data.arrangements.map((a: any) => [a.name, a.terms.map((t: any) => t.typeLabel)])).toEqual([["Car loan", ["Number or ID", "Number or ID", "Credit line"]]]);
+	// A deposit's money, worked out: paid on its due date, back 21 days after the lease ends.
+	const landlord = { role: "1", roleLabel: "Landlord", things: [String(ids.insurer)] };
+	const tenant = { role: "2", roleLabel: "Tenant", things: [String(ids.me)] };
+	const deposit = lease.terms.find((t: any) => t.name === "Deposit");
+	expect(deposit.timeline[0].fields).toEqual({ holder: landlord, payer: tenant, amount: 300_000, currency: "USD", refundable: true, due: "2026-01-01", returnDays: 21 });
+	expect(deposit.flows).toEqual([
+		{ date: "2026-01-01", from: tenant, to: landlord, amount: 300_000, currency: "USD", name: "Deposit" },
+		{ date: "2027-07-21", from: landlord, to: tenant, amount: 300_000, currency: "USD", name: "Deposit return" },
+	]);
+	expect(car.terms.every((t: any) => t.flows === undefined)).toBe(true);
+	expect(fields(lease, "Notice")).toEqual({ length: 30, unit: "days", by: null, purpose: "termination", how: "in writing" });
+	// get's dates: the last day to give notice, between the lease's start and its end.
+	const got = ((await host!.call("subjects", "get", { ids: [made.lease] })) as any).data.subjects[0];
+	expect(got.facets.dates).toEqual([
+		{ id: "starts", label: "Starts", date: "2026-01-01", kind: "starts" },
+		{ id: "notice-by", label: "Give notice by", date: "2027-05-31", kind: "deadline" },
+		{ id: "ends", label: "Ends", date: "2027-06-30", kind: "ends" },
+	]);
+	// Its occurrences are the deposit's flows, under the ids a schedule's would have.
+	const return_ = ((await host!.call("subjects", "get", { ids: [`o${deposit.id}-20270721`] })) as any).data.subjects[0];
+	expect(return_).toMatchObject({ type: "occurrence", name: "Deposit return", date: "2027-07-21", term: deposit.id, arrangement: made.lease });
 });
 
 test("a term added, changed or deleted, or a share changed, tells subjects' consumers the arrangement's id", async () => {

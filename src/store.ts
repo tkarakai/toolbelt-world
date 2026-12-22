@@ -12,7 +12,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
 /** The data schema this code reads and writes (the manifest's `data.schema`); upgrade.ts upgrades older data. */
-export const SCHEMA = 5;
+export const SCHEMA = 6;
 
 export class Invalid extends Error {}
 
