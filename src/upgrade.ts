@@ -16,7 +16,7 @@
 // card are added after the person's last kind, each only when no kind of arrangement has that name
 // (in any case). A person's own kinds are left as they are. Terms keep their fields: what a type
 // has added since reads with its older value (`TermType.added`), without a rewrite. Schema 6 (World
-// 0.7.0) → 7: the family kinds Partnership, Parent and child and Family are added after the
+// 0.7.0) → 7: the family kinds Partnership and Parenthood are added after the
 // person's last kind, each only when no kind of arrangement has that name. Every revision
 // rewritten is rewritten into the new shape: what was true and when stays as it was.
 import { Database } from "bun:sqlite";
@@ -45,7 +45,7 @@ const LOAN = "Loan";
 const LOAN_ROLES_AT_6 = ["Servicer", "Secured by"];
 const KINDS_AT_6 = ["Bank account", "Credit card"];
 /** What schema 7 added: the family kinds. */
-const KINDS_AT_7 = ["Partnership", "Parent and child", "Family"];
+const KINDS_AT_7 = ["Partnership", "Parenthood"];
 /** The kinds of arrangement schemas 2–5 started with: today's without what schemas 6 and 7 added, which their own steps add to every World alike. */
 const ARRANGEMENT_KINDS_AT_2 = DEFAULT_ARRANGEMENT_KINDS.filter((k) => !KINDS_AT_6.includes(k.name) && !KINDS_AT_7.includes(k.name)).map((k) => (k.name === LOAN ? { ...k, roles: k.roles.filter((r) => !LOAN_ROLES_AT_6.includes(r.name)) } : k));
 
@@ -232,7 +232,7 @@ function upgrade5to6(db: Database, now: number) {
 }
 
 function upgrade6to7(db: Database, now: number) {
-	// Partnership, Parent and child and Family, after the person's last kind: only where no kind has that name.
+	// Partnership and Parenthood, after the person's last kind: only where no kind has that name.
 	addKinds(db, now, KINDS_AT_7);
 	db.run("update meta set value = ? where key = 'schema'", [String(SCHEMA)]);
 }

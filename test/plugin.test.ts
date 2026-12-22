@@ -667,7 +667,7 @@ test("deleting an unused kind is one step; a used one asks where its things go",
 test("Kinds of arrangement has no drawers: its columns say how each reads, its roles with what they take, and how many there are", async () => {
 	await start(insured);
 	await host!.open(S);
-	expect(titles(AK)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Bank account", "Credit card", "Partnership", "Parent and child", "Family"]);
+	expect(titles(AK)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Bank account", "Credit card", "Partnership", "Parenthood"]);
 	expect(table(AK).columns.map((c: any) => c.title)).toEqual(["Kind", "Reads as", "Roles", "Arrangements"]);
 	const ins = row(AK, "Insurance");
 	expect(ins.pane).toBeUndefined();

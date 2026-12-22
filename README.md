@@ -29,7 +29,7 @@ kind or notes in the details drawer; each change saves as you make it.
 **Arrangements** are the continuing relationships between them: who owns, insures, services,
 employs or cares for what, a lease, a membership, a subscription, a warranty, a loan (with its
 servicer and what secures it), a bank account, a credit card, and who people are to each other:
-a partnership, a parent and child, family ("Sam and I are partners"). Each has its
+a partnership and parenthood ("Sam and I are partners", "Sam and I are parents of Robin"). Each has its
 roles (Insurer, Insured, Policyholder), with any number of your people and things in each, added
 and removed like tags; each keeps when it was in the arrangement, so "Sam joined the lease in
 March" stays true. It has when it starts, renews and ends, what it replaced (last year's policy)

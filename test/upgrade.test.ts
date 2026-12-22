@@ -58,7 +58,7 @@ test("arrangements get their own roles from their kind, each party in the role i
 	upgrade(file);
 	const w = open();
 	try {
-		expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Other", "Bank account", "Credit card", "Partnership", "Parent and child", "Family"]);
+		expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Other", "Bank account", "Credit card", "Partnership", "Parenthood"]);
 		// Loan came without them at schema 2: it gets its Servicer and Secured by as every World does.
 		expect(w.arrangementKindNamed("Loan")!.roles.map((r) => r.name)).toEqual(["Lender", "Borrower", "Servicer", "Secured by"]);
 		const titles = w.arrangements().map((a) => w.title(a));
@@ -224,8 +224,8 @@ test("schema 3's happenings become events: the same ids, states and both times o
 	const db = new Database(file, { readonly: true });
 	expect(db.query("select v.record, v.rev, v.state, v.valid_from, v.recorded_at from revision v join record r on r.id = v.record where r.type = 'event' order by v.record, v.rev").all()).toEqual(before);
 	expect(db.query<{ n: number }, []>("select count(*) as n from record where type = 'happening'").get()!.n).toBe(0);
-	// Nothing else changed but the five kinds of arrangement every older World gets (schemas 6 and 7).
-	expect(db.query<{ n: number }, []>("select count(*) as n from record where type != 'event'").get()!.n).toBe(others + 5);
+	// Nothing else changed but the four kinds of arrangement every older World gets (schemas 6 and 7).
+	expect(db.query<{ n: number }, []>("select count(*) as n from record where type != 'event'").get()!.n).toBe(others + 4);
 	db.close();
 	const w = open();
 	try {
@@ -341,8 +341,7 @@ test("schema 5 gets Loan's Servicer and Secured by as a revision of its own, and
 		["arrangement-kind", 1, "Credit card"],
 		// Schema 7's kinds, in the same transaction.
 		["arrangement-kind", 1, "Partnership"],
-		["arrangement-kind", 1, "Parent and child"],
-		["arrangement-kind", 1, "Family"],
+		["arrangement-kind", 1, "Parenthood"],
 	]);
 	const w = open();
 	try {
@@ -365,8 +364,8 @@ test("schema 5 gets Loan's Servicer and Secured by as a revision of its own, and
 			["Secured by", []],
 		]);
 		// The new kinds come after the person's last, as a new World has them.
-		expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Bank account", "Credit card", "Partnership", "Parent and child", "Family"]);
-		expect(w.arrangementKinds().slice(-5, -3).map((k) => [k.name, k.verb, k.color, k.icon, k.roles.map((r) => [r.id, r.name, r.participation, r.kinds])])).toEqual([
+		expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Bank account", "Credit card", "Partnership", "Parenthood"]);
+		expect(w.arrangementKinds().slice(-4, -2).map((k) => [k.name, k.verb, k.color, k.icon, k.roles.map((r) => [r.id, r.name, r.participation, r.kinds])])).toEqual([
 			["Bank account", "holds an account for", "lime", "wallet", [[1, "Bank", "participant", [org]], [2, "Account holder", "participant", [person, org]]]],
 			["Credit card", "issues a card to", "pink", "credit-card", [[1, "Issuer", "participant", [org]], [2, "Cardholder", "participant", [person, org]]]],
 		]);
@@ -415,10 +414,10 @@ test("the person's own stay theirs: a kind named \"bank account\" gets no twin, 
 	const after = everything();
 	expect(after.filter((r) => r.recorded_at !== at)).toEqual(before);
 	// Only Credit card is new of schema 6's kinds; schema 7's follow.
-	expect(after.filter((r) => r.recorded_at === at).map((r) => [r.type, r.rev, JSON.parse(r.state).name])).toEqual([["arrangement-kind", 1, "Credit card"], ["arrangement-kind", 1, "Partnership"], ["arrangement-kind", 1, "Parent and child"], ["arrangement-kind", 1, "Family"]]);
+	expect(after.filter((r) => r.recorded_at === at).map((r) => [r.type, r.rev, JSON.parse(r.state).name])).toEqual([["arrangement-kind", 1, "Credit card"], ["arrangement-kind", 1, "Partnership"], ["arrangement-kind", 1, "Parenthood"]]);
 	const w = open();
 	try {
-		expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "bank account", "Credit card", "Partnership", "Parent and child", "Family"]);
+		expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "bank account", "Credit card", "Partnership", "Parenthood"]);
 		expect(w.arrangementKindNamed("bank account")!.roles.map((r) => r.name)).toEqual(["Customer", "Institution"]);
 		expect(w.arrangementKindNamed("Loan")!.roles.map((r) => r.name)).toEqual(["Lender", "Borrower", "servicer"]);
 		const account = w.arrangements().find((a) => a.name === "Everyday account")!;
@@ -440,7 +439,7 @@ test("a Loan the person renamed, or whose Lender or Borrower they renamed, is le
 			const kind = w.arrangementKindOf(w.arrangements().find((a) => a.name === "Maple Street mortgage")!);
 			expect(kind.roles).toHaveLength(2);
 			expect(w.store.revisions(kind.id)).toHaveLength(1);
-			expect(w.arrangementKinds().slice(-5, -3).map((k) => k.name)).toEqual(["Bank account", "Credit card"]);
+			expect(w.arrangementKinds().slice(-4, -2).map((k) => k.name)).toEqual(["Bank account", "Credit card"]);
 		} finally {
 			w.store.close();
 		}
@@ -461,18 +460,17 @@ test("a failed upgrade from schema 5 leaves the database as it was", () => {
 // ── schema 6 → 7: the family kinds (test/fixtures/world-0.7.0.sqlite, made by World 0.7.0's own
 // code: its sandbox sample, with a lease, a mortgage and its servicer, a checking account with a
 // hidden number, a credit card and a car's services; world-0.7.0-own-kinds.sqlite, the same with
-// the person's own kind named "family" and an arrangement of it) ──
+// the person's own kind named "partnership" and an arrangement of it) ──
 
 const from070 = (name = "world-0.7.0") => {
 	copyFileSync(join(import.meta.dir, "fixtures", `${name}.sqlite`), file);
 };
 const FAMILY = [
 	["Partnership", "are partners", "fuchsia", "heart", [[1, "Partner", "participant"]]],
-	["Parent and child", "is a parent of", "orange", "baby", [[1, "Parent", "participant"], [2, "Child", "participant"]]],
-	["Family", "are family", "violet", "users", [[1, "Relative", "participant"]]],
+	["Parenthood", "is a parent of", "orange", "baby", [[1, "Parent", "participant"], [2, "Child", "participant"]]],
 ];
 
-test("schema 6 gets Partnership, Parent and child and Family after the person's last kind; nothing else changes", () => {
+test("schema 6 gets Partnership and Parenthood after the person's last kind; nothing else changes", () => {
 	from070();
 	const before = everything();
 	expect(before.length).toBeGreaterThan(80);
@@ -481,16 +479,16 @@ test("schema 6 gets Partnership, Parent and child and Family after the person's 
 	expect(upgrade(file, at)).toBe(6);
 	expect(upgrade(file)).toBe(SCHEMA);
 	const after = everything();
-	// Every record and revision is as it was; three kinds were written, at the upgrade.
+	// Every record and revision is as it was; two kinds were written, at the upgrade.
 	expect(after.filter((r) => r.recorded_at !== at)).toEqual(before);
 	expect(after.filter((r) => r.recorded_at === at).map((r) => [r.type, r.rev, JSON.parse(r.state).name])).toEqual(FAMILY.map((k) => ["arrangement-kind", 1, k[0]]));
 	const w = open();
 	try {
 		expect(w.store.meta("schema")).toBe("7");
 		const person = w.kindNamed("Person")!.id;
-		expect(w.arrangementKinds().slice(-3).map((k) => [k.name, k.verb, k.color, k.icon, k.roles.map((r) => [r.id, r.name, r.participation])])).toEqual(FAMILY);
+		expect(w.arrangementKinds().slice(-2).map((k) => [k.name, k.verb, k.color, k.icon, k.roles.map((r) => [r.id, r.name, r.participation])])).toEqual(FAMILY);
 		// Each role takes people, and none holds shares.
-		expect(w.arrangementKinds().slice(-3).flatMap((k) => k.roles.map((r) => [r.kinds, r.shares, r.owns]))).toEqual(Array.from({ length: 4 }, () => [[person], false, false]));
+		expect(w.arrangementKinds().slice(-2).flatMap((k) => k.roles.map((r) => [r.kinds, r.shares, r.owns]))).toEqual(Array.from({ length: 3 }, () => [[person], false, false]));
 		// As a new World has them, in the same order.
 		const fresh = new World(new Store(join(dir, "fresh.sqlite")), () => at);
 		fresh.seed();
@@ -515,20 +513,20 @@ test("schema 6 gets Partnership, Parent and child and Family after the person's 
 	}
 });
 
-test("the person's own kind named \"family\" gets no twin; the other two are added", () => {
+test("the person's own kind named \"partnership\" gets no twin; Parenthood is added", () => {
 	from070("world-0.7.0-own-kinds");
 	const before = everything();
 	const at = Date.parse("2026-12-22T08:00:00");
 	expect(upgrade(file, at)).toBe(6);
 	const after = everything();
 	expect(after.filter((r) => r.recorded_at !== at)).toEqual(before);
-	expect(after.filter((r) => r.recorded_at === at).map((r) => [r.type, r.rev, JSON.parse(r.state).name])).toEqual([["arrangement-kind", 1, "Partnership"], ["arrangement-kind", 1, "Parent and child"]]);
+	expect(after.filter((r) => r.recorded_at === at).map((r) => [r.type, r.rev, JSON.parse(r.state).name])).toEqual([["arrangement-kind", 1, "Parenthood"]]);
 	const w = open();
 	try {
-		expect(w.arrangementKinds().slice(-3).map((k) => k.name)).toEqual(["family", "Partnership", "Parent and child"]);
-		expect(w.arrangementKindNamed("Family")!.roles.map((r) => r.name)).toEqual(["Head", "Member"]);
-		const household = w.arrangements().find((a) => a.name === "Rivera household")!;
-		expect([w.arrangementKindOf(household).name, w.roles(household).map((r) => r.name)]).toEqual(["family", ["Head", "Member"]]);
+		expect(w.arrangementKinds().slice(-2).map((k) => k.name)).toEqual(["partnership", "Parenthood"]);
+		expect(w.arrangementKindNamed("Partnership")!.roles.map((r) => r.name)).toEqual(["Senior partner", "Junior partner"]);
+		const practice = w.arrangements().find((a) => a.name === "Rivera practice")!;
+		expect([w.arrangementKindOf(practice).name, w.roles(practice).map((r) => r.name)]).toEqual(["partnership", ["Senior partner", "Junior partner"]]);
 	} finally {
 		w.store.close();
 	}

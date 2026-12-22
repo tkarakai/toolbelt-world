@@ -108,11 +108,11 @@ kind named "bank account" and their own "servicer" role on Loan), both made by W
 code, are what the tests and `verify-package.ts` upgrade from schema 5.
 
 **Schema 6 → 7** (World 0.7.0 → the next version; older databases take it last, in the same
-transaction): **Partnership**, **Parent and child** and **Family** (`KINDS_AT_7`) are added after
+transaction): **Partnership** and **Parenthood** (`KINDS_AT_7`) are added after
 the person's last kind of arrangement, each only when no kind has that name (without case), their
 roles taking the kind named Person when there is one (any kind otherwise). No other record
 changes. `test/fixtures/world-0.7.0.sqlite` (the sandbox's sample) and
-`world-0.7.0-own-kinds.sqlite` (the same, with the person's own kind named "family" and an
+`world-0.7.0-own-kinds.sqlite` (the same, with the person's own kind named "partnership" and an
 arrangement of it), both made by World 0.7.0's own code, are what the tests and
 `verify-package.ts` upgrade from schema 6.
 
@@ -136,9 +136,11 @@ arrangement of it has. The defaults (`DEFAULT_ARRANGEMENT_KINDS`): Ownership (Ow
 Warranty, Loan (Lender, Borrower, Servicer, which takes an organization, and Secured by, its
 subject: "lends to"), Bank account (Bank, an organization, and Account holder, a person or an
 organization: "holds an account for"), Credit card (Issuer, an organization, and Cardholder:
-"issues a card to"), and three for who people are to each other, their roles taking people:
-Partnership (Partner: "are partners"), Parent and child (Parent, Child: "is a parent of") and
-Family (Relative: "are family"). A loan's servicer collects its payments and keeps its escrow account for the
+"issues a card to"), and two for who people are to each other, their roles taking people:
+Partnership (Partner: "are partners") and Parenthood (Parent, Child: "is a parent of"). A family
+has no kind of its own: it is its partnerships and its parenthoods (parents with their children
+in one; a grandparent is a parent's parent, siblings share parents), so nothing is said twice and
+nothing said can disagree. A loan's servicer collects its payments and keeps its escrow account for the
 lender, so a mortgage's payments are "Borrower pays Servicer", and a servicing transfer is that
 role's assignments' dates. A role (`RoleTemplate`) is `{ id, name, participation, kinds, shares, owns, color? }`: its name, unique
 in the kind; whether it is a participant (someone taking part) or the subject (what it's about);
@@ -1178,7 +1180,9 @@ A rule that holds for several fields is said once, on the first, and the others 
 
 **Setting a World up from what the person says.** The map says where each thing goes: New's
 Name says to search first, that who someone is to the person is an arrangement, that a birthday
-goes in Notes and that something to do is a task in OnTrack. The `arrangement-kind-names`
+goes in Notes and that something to do is a task in OnTrack. New arrangement's Kind says how a
+family is said: Partnership and Parenthood arrangements, parents with their children in one, a
+grandparent as a parent's parent. The `arrangement-kind-names`
 vocabulary gives each kind of arrangement with its roles in order and what each takes
 (`rolesWords`: "Roles: Insurer (takes Organization), Insured (what it's about), Policyholder
 (takes Person or Organization)"), which is what an agent needs to choose a kind and fill its
@@ -1259,7 +1263,7 @@ reminder added after, a failure that leaves it at 4) and the two 0.6.0 fixtures 
 one revision, the two kinds added, every other record and revision as it was, kept terms reading
 with their new fields empty, the person's own "bank account" kind and "servicer" role left alone,
 a renamed Loan or Lender left alone, a failure that leaves it at 5) and the two 0.7.0 fixtures (the
-three family kinds added and nothing else changed, the person's own "family" left without a twin,
+two family kinds added and nothing else changed, the person's own "partnership" left without a twin,
 a renamed Person kind, a failure that leaves it at 6). `test/map.test.ts`: every description fits
 what ToolBelt's map prints, every vocabulary entry's too, and each kind of arrangement names its
 roles in order. `test/coordination.test.ts`: facets of each
@@ -1300,5 +1304,5 @@ sample's relative paths), and hosts without `ui.history` or `ui.list-open`. `scr
 archive as ToolBelt does, adds a thing through events and checks `world.sqlite` keeps it, then runs
 `migrate.js` on copies of the 0.1.0, 0.4.0, schema 3, schema 4, both 0.6.0 and both 0.7.0 fixtures as ToolBelt's
 migration request does, checking that no happening is left, that Loan has its Servicer and
-Secured by and that Bank account, Credit card, Partnership, Parent and child and Family are there
+Secured by and that Bank account, Credit card, Partnership and Parenthood are there
 once each, the person's own left as they made them.

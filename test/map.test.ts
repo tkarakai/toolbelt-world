@@ -91,7 +91,7 @@ test("each kind of arrangement names its roles in order, with what they take: a 
 		Lease: "Roles: Landlord, Tenant, Leased (what it's about)",
 		Loan: "Roles: Lender, Borrower, Servicer (takes Organization), Secured by (what it's about)",
 		Partnership: "Roles: Partner (takes Person)",
-		"Parent and child": "Roles: Parent (takes Person), Child (takes Person)",
+		Parenthood: "Roles: Parent (takes Person), Child (takes Person)",
 	});
 	// The ids, for filters and moves, say it once less.
 	expect(host.vocabularies["arrangement-kinds"].every((e) => e.describe === undefined)).toBe(true);

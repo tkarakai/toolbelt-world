@@ -81,7 +81,7 @@ try {
 
 	// The migration, on copies of a World 0.1.0, a World 0.4.0, a schema 3 and 4 (unreleased), two World 0.6.0 and
 	// two World 0.7.0 databases in staged folders: the second 0.6.0 one has the person's own kind named "bank
-	// account" and their own "servicer" role on Loan, the second 0.7.0 one their own kind named "family".
+	// account" and their own "servicer" role on Loan, the second 0.7.0 one their own kind named "partnership".
 	if (!m.migration) throw Error("Expected the manifest to declare a migration");
 	for (const [fromVersion, fromSchema, fixture] of [["0.1.0", 1, "world-0.1.0"], ["0.4.0", 2, "world-0.4.0"], ["0.4.0", 3, "world-schema-3"], ["0.4.0", 4, "world-schema-4"], ["0.6.0", 5, "world-0.6.0"], ["0.6.0", 5, "world-0.6.0-own-kinds"], ["0.7.0", 6, "world-0.7.0"], ["0.7.0", 6, "world-0.7.0-own-kinds"]] as const) {
 		const staged = join(root, `staged-${fixture}`);
@@ -110,14 +110,13 @@ try {
 		// and what the person made themselves is as they made it.
 		const own = fixture === "world-0.6.0-own-kinds";
 		const roles = (name: string) => kinds.filter((k) => k.name.toLowerCase() === name.toLowerCase()).map((k) => [k.name, ...k.roles.map((r: any) => r.name)].join(", "));
-		// The family kinds are there once each too: the person's own "family" stays theirs.
+		// The family kinds are there once each too: the person's own "partnership" stays theirs.
 		const expected = {
 			Loan: own ? "Loan, Lender, Borrower, servicer" : "Loan, Lender, Borrower, Servicer, Secured by",
 			"Bank account": own ? "bank account, Customer, Institution" : "Bank account, Bank, Account holder",
 			"Credit card": "Credit card, Issuer, Cardholder",
-			Partnership: "Partnership, Partner",
-			"Parent and child": "Parent and child, Parent, Child",
-			Family: fixture === "world-0.7.0-own-kinds" ? "family, Head, Member" : "Family, Relative",
+			Partnership: fixture === "world-0.7.0-own-kinds" ? "partnership, Senior partner, Junior partner" : "Partnership, Partner",
+			Parenthood: "Parenthood, Parent, Child",
 		};
 		for (const [name, want] of Object.entries(expected)) {
 			if (roles(name).length !== 1 || roles(name)[0] !== want) throw Error(`Expected the migration from ${fixture} to leave one ${name} kind (${want}), got ${JSON.stringify(roles(name))}`);

@@ -39,7 +39,10 @@ const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth"];
 const NAMES =
 	"Its name in the person's words: a person (Dr. Kim), an organization (Acme Insurance), a home (Lake house), a vehicle (Blue Civic), a pet, a device or a place. Search People & things first: it may be there already. Who someone is to the person (a partner, a child, their doctor) is an arrangement; a birthday or a phone number goes in Notes; something to do is a task in OnTrack.";
 const KIND = 'What it is: one of the person\'s kinds by name (Vocabulary "kind-names"), or a new kind\'s name, which adds that kind. It always has one.';
-const ARRANGEMENT_KIND = 'Its kind, by name: one of the person\'s kinds of arrangement (Vocabulary "arrangement-kind-names" gives each one\'s roles), or a new name, which adds a kind with a Party and a Subject role. Changing it moves each person or thing to the role of the same name; when some have none, it asks first (the Change kind dialog).';
+const ARRANGEMENT_KIND = 'Its kind, by name: one of the person\'s kinds of arrangement (Vocabulary "arrangement-kind-names" gives each one\'s roles), or a new name, which adds a kind with a Party and a Subject role.';
+const KIND_CHANGE = "Changing it moves each person or thing to the role of the same name; when some have none, it asks first (the Change kind dialog).";
+/** How a family is said: no kind of its own, so nothing said twice can disagree. */
+const FAMILY = "A family is Partnership and Parenthood arrangements: parents with their children in one, and a grandparent is a parent's parent.";
 // Said once, for the first role: the map prints every slot, and the others point back to it.
 const ROLE = (n: number) =>
 	n
@@ -481,13 +484,13 @@ export const ui = declarePlugin({
 			fields: {
 				// The drawer's heading: how it reads when it has no name of its own.
 				name: { label: "Name", type: "text", describe: "Optional: its own name (Car insurance, policy HM-2231); without one it reads as its kind says." },
-				kind: { label: "Kind", type: "combobox", options: { vocabulary: "arrangement-kind-names" }, freeform: true, describe: ARRANGEMENT_KIND },
+				kind: { label: "Kind", type: "combobox", options: { vocabulary: "arrangement-kind-names" }, freeform: true, describe: `${ARRANGEMENT_KIND} ${KIND_CHANGE}` },
 				...ROLE_FIELDS,
 				starts: { label: "Starts", type: "datetime", time: false },
 				renews: { label: "Renews", type: "datetime", time: false, describe: "When it next renews or comes up for renewal." },
 				ends: { label: "Ends", type: "datetime", time: false, describe: "When it ends or ended; after that it shows under Ended." },
 				replaces: { label: "Replaces", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one replaces (last year's policy, the lease before)") },
-				// Not `parent`: a field goes by its id as well as its label, and Parent is a role's name (Parent and child).
+				// Not `parent`: a field goes by its id as well as its label, and Parent is a role's name (Parenthood).
 				partOf: { label: "Part of", type: "combobox", options: { rows: ARRANGEMENTS }, describe: LINK("The arrangement this one is part of (a rider of a policy, a plan of a contract)") },
 				notes: { label: "Notes", type: "textarea" },
 			},
@@ -496,7 +499,7 @@ export const ui = declarePlugin({
 			effect: "view",
 			fields: {
 				name: { label: "Name", type: "text", describe: "Optional: its own name (Car insurance, policy HM-2231)." },
-				kind: { label: "Kind", type: "combobox", options: { vocabulary: "arrangement-kind-names" }, freeform: true, describe: `${ARRANGEMENT_KIND} Set it first: the role fields are its roles.` },
+				kind: { label: "Kind", type: "combobox", options: { vocabulary: "arrangement-kind-names" }, freeform: true, describe: `${ARRANGEMENT_KIND} ${FAMILY} Set it first: the role fields are its roles.` },
 				...ROLE_FIELDS,
 				starts: { label: "Starts", type: "datetime", time: false },
 				renews: { label: "Renews", type: "datetime", time: false },

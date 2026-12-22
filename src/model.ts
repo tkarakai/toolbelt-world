@@ -88,10 +88,9 @@ export const DEFAULT_ARRANGEMENT_KINDS: { name: string; verb: string; color: Hue
 	{ name: "Loan", verb: "lends to", color: "red", icon: "landmark", roles: [{ name: "Lender", participation: "participant" }, { name: "Borrower", participation: "participant" }, { name: "Servicer", participation: "participant", kinds: ["Organization"] }, { name: "Secured by", participation: "subject" }] },
 	{ name: "Bank account", verb: "holds an account for", color: "lime", icon: "wallet", roles: [{ name: "Bank", participation: "participant", kinds: ["Organization"] }, { name: "Account holder", participation: "participant", kinds: ["Person", "Organization"] }] },
 	{ name: "Credit card", verb: "issues a card to", color: "pink", icon: "credit-card", roles: [{ name: "Issuer", participation: "participant", kinds: ["Organization"] }, { name: "Cardholder", participation: "participant", kinds: ["Person", "Organization"] }] },
-	// Family: who people are to each other. Two of them have one role, which everyone in it shares (`title`).
+	// Family: who people are to each other, assembled from two kinds (a grandparent is a parent's parent). Partners share one role (`title`).
 	{ name: "Partnership", verb: "are partners", color: "fuchsia", icon: "heart", roles: [{ name: "Partner", participation: "participant", kinds: ["Person"] }] },
-	{ name: "Parent and child", verb: "is a parent of", color: "orange", icon: "baby", roles: [{ name: "Parent", participation: "participant", kinds: ["Person"] }, { name: "Child", participation: "participant", kinds: ["Person"] }] },
-	{ name: "Family", verb: "are family", color: "violet", icon: "users", roles: [{ name: "Relative", participation: "participant", kinds: ["Person"] }] },
+	{ name: "Parenthood", verb: "is a parent of", color: "orange", icon: "baby", roles: [{ name: "Parent", participation: "participant", kinds: ["Person"] }, { name: "Child", participation: "participant", kinds: ["Person"] }] },
 ];
 
 // ── things ──────────────────────────────────────────────────────────────
@@ -1557,7 +1556,7 @@ export class World {
 	title(a: Pick<ArrangementState, "name" | "kind" | "assignments">, labels = this.labels()): string {
 		if (a.name) return a.name;
 		const kind = this.arrangementKindOf(a);
-		// Me, while it keeps that name, reads as English does: "Sam and I own", "care for me".
+		// Me, while it keeps that name, reads as English does, and last: "Sam and I own", "care for Sam and me".
 		const self = this.selfId();
 		const plain = labels.get(self) === "Me";
 		const ids = (role?: Role) => (role ? this.inRole(a, role.id) : []);
@@ -1566,7 +1565,8 @@ export class World {
 		const subject = [...first.filter((id) => !me || id !== self).map((id) => labels.get(id) ?? "—"), ...(me ? ["I"] : [])];
 		if (kind.verb && kind.roles.length === 1 && first.length > 1) return `${listWords(subject)} ${kind.verb}`;
 		if (kind.verb && first.length && second.length) {
-			const object = second.map((id) => (plain && id === self ? "me" : (labels.get(id) ?? "—")));
+			const mine = plain && second.includes(self);
+			const object = [...second.filter((id) => !mine || id !== self).map((id) => labels.get(id) ?? "—"), ...(mine ? ["me"] : [])];
 			return `${listWords(subject)} ${first.length > 1 ? pluralVerb(kind.verb) : me ? selfVerb(kind.verb) : kind.verb} ${listWords(object)}`;
 		}
 		const all = this.parties(a).map((id) => labels.get(id) ?? "—");
