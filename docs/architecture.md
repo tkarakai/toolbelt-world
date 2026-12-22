@@ -1046,7 +1046,8 @@ for a kind World doesn't know), each with its icon; with `ui.card-icon` the card
 account's icon. Both forms open an account with `open-money-account`, which navigates with
 `ctx.navigate(screen, { plugin: <the provider>, select })`.
 
-- **One account** (the usual case): **Balance**, with the account's name as its description and
+- **One account** (the usual case): **Balance**, with the account's name as its description (none when it reads as the
+  arrangement's name, the drawer's title, case and spacing aside) and
   one figure (`stats`), Balance (typed money). It is alone so it gets the drawer's width: a
   mortgage's "-$255,598.63" doesn't fit two to a row in a 340 px drawer. Its hint says "Cleared …"
   (or "All cleared"), then the kind, the chart of accounts and "Archived" for one the person

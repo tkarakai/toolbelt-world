@@ -905,6 +905,12 @@ test("Balance card: the accounts linked to an arrangement in Money with their ba
 	const asked = calls.length;
 	await host!.open(A);
 	expect(calls).toHaveLength(asked);
+	// An account named as the arrangement is: the drawer's title already says it.
+	linked[String(ids.insurance)] = [account(7, "car  Insurance", "checking", 396_701)];
+	await host!.serviceChange("accounts", { ids: [String(ids.insurance)] });
+	await host!.idle();
+	await host!.open(A);
+	expect(card(row(A, "Car insurance"), "Balance").description).toBeUndefined();
 	// The card unlinked: one account again, all of it cleared.
 	linked[String(ids.insurance)] = [account(7, "Everyday checking", "checking", 396_701)];
 	await host!.serviceChange("accounts", { ids: [String(ids.insurance)] });

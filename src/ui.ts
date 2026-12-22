@@ -555,7 +555,7 @@ const accountKind = (a: LinkedAccount) => ACCOUNT_KINDS[a.kind] ?? { label: "Acc
  * account as figures, several as a list, never added up. Nothing until Money has answered, and nothing for an arrangement no account is linked to; when
  * the person could allow Money's `accounts` but hasn't, the Money card says so (`balancesReason`).
  */
-function balancesCard(view: BalancesView, id: number, ctx: Context): Node[] {
+function balancesCard(view: BalancesView, id: number, title: string, ctx: Context): Node[] {
 	const accounts = view.available ? view.linked.get(String(id)) : undefined;
 	if (!view.available || !accounts?.length) return [];
 	const opens = ctx.capabilities.has("navigate.plugins");
@@ -571,7 +571,8 @@ function balancesCard(view: BalancesView, id: number, ctx: Context): Node[] {
 				id: "balances",
 				title: "Balance",
 				...(ctx.capabilities.has("ui.card-icon") && { icon: accountKind(a).icon }),
-				description: a.name,
+				// The account's name, unless it's the arrangement's own, already the drawer's title.
+				...(!sameName(a.name, title) && { description: a.name }),
 				// The card's own button opens it in Money (`navigate.plugins`).
 				...(opens && { actions: [ui.action("open-money-account")] }),
 				children: [
@@ -613,6 +614,9 @@ function balancesCard(view: BalancesView, id: number, ctx: Context): Node[] {
 		},
 	];
 }
+
+/** Two names that read the same, whatever their case and spacing. */
+const sameName = (a: string, b: string) => a.trim().replace(/\s+/g, " ").toLocaleLowerCase() === b.trim().replace(/\s+/g, " ").toLocaleLowerCase();
 
 /** Why the Money card can't show linked accounts' balances: the person could allow it, but hasn't. */
 const balancesReason = (view: BalancesView): string | undefined => (!view.available ? view.reason : undefined);
@@ -918,7 +922,7 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 				},
 			}),
 			// A bank account's or a card's balance first: what Money's books say it holds or owes now.
-			...balancesCard(balances, a.id, ctx),
+			...balancesCard(balances, a.id, a.name, ctx),
 			// Its reminder tasks are about its terms' occurrences: they're its tasks too.
 			...tasksCard(tasks, w.today(), [a.id], [ui.action("make-task"), ...(facts.dated ? [ui.action("make-renewal-task")] : [])], facts.dated ? "No open tasks about it." : "No open tasks about it. Give it a renewal or end date to make a renewal task.", ctx, (s) => {
 				const o = parseOccurrenceId(s);
