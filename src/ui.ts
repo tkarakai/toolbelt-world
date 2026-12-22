@@ -103,6 +103,8 @@ export function occurrencePill(o: Occurrence, s: OccurrenceState, today: string)
 	if (inGrace(o, today)) return { text: `${GRACE} ${nearDateWords(o.lateAfter!, today)}`, color: "warning" };
 	// Without Money nothing says whether a past one was paid: it's unconfirmed, not overdue.
 	if (n < 0 && s.unconfirmed) return { text: "Not confirmed", color: "muted", tooltip: `${s.unconfirmed}, so World can't tell whether it was paid` };
+	// Money's books don't have it (it was due before they start, or it was deleted there): nothing says it's unpaid.
+	if (n < 0 && s.absent) return { text: "Not in Money", color: "muted", tooltip: "Money's books don't have this payment, so World can't tell whether it was paid" };
 	if (n < 0) return { text: "Overdue", color: "danger" };
 	if (n === 0) return { text: "Due today", color: "warning" };
 	if (n === 1) return { text: "Due tomorrow", color: "warning" };

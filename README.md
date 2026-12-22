@@ -111,7 +111,8 @@ changes it.
   pill (Settled, Overdue, Due in 5 days), from Money for payments and from your events for
   services, with how many are overdue and the next date in its header; a payment opens in Money.
   A payment past its due date but within its days of grace is "Due, late after Dec 16", not
-  overdue. Without Money, a past payment is Not confirmed rather than overdue.
+  overdue. Without Money, a past payment is Not confirmed rather than overdue; one Money's books
+  don't have (it was due before they start) is Not in Money.
 - **Money's totals**: with Money installed and World allowed to use its attributions (Settings →
   Plugins → Services), the drawers of things, arrangements and events show what Money's books
   say was spent on and earned from them this year (Spent this year, Earned this year) and the

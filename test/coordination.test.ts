@@ -486,6 +486,21 @@ test("on a host without pills, a payment's icon is its status and a reminder's a
 	expect(list(card(lease, "Terms"), "terms").items.map((i: any) => i.icon)).toEqual(["calendar-clock"]);
 });
 
+test("a past payment Money's books don't have is Not in Money, not overdue: it was due before they start, or deleted there", async () => {
+	await start({ obligations: money({}) });
+	await host!.open(A);
+	await settled();
+	const payments = card(row(A, "Harbor View lease"), "Payments");
+	expect(list(payments, "occurrences").items.map((i: any) => [i.suffix.text, i.suffix.color])).toEqual([
+		["Not in Money", "muted"],
+		["Not in Money", "muted"],
+		["Due in 13 days", "info"],
+	]);
+	expect(list(payments, "occurrences").items[0].suffix.tooltip).toBe("Money's books don't have this payment, so World can't tell whether it was paid");
+	// Nothing says it's unpaid, so the card counts none overdue.
+	expect([payments.description, payments.descriptionTone]).toEqual(["next Jan 1, 2027", undefined]);
+});
+
 test("without Money, a past payment is Not confirmed, not overdue: nothing can say whether it was paid", async () => {
 	await start();
 	await host!.open(A);

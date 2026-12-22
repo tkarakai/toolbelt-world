@@ -77,7 +77,7 @@ export const inGrace = (o: Pick<Occurrence, "date" | "lateAfter">, today: string
  * schedule's occurrence is paid, why (`unconfirmed`: Money can't be asked, so a past one isn't called
  * overdue) or that World is still asking (`checking`: Money is starting or its answer is on its way).
  */
-export type OccurrenceState = { facets: RecordFacets; status: RecordStatusFacet; paid?: { select: string; screen: string }; unconfirmed?: string; checking?: boolean };
+export type OccurrenceState = { facets: RecordFacets; status: RecordStatusFacet; paid?: { select: string; screen: string }; unconfirmed?: string; checking?: boolean; absent?: boolean };
 
 /**
  * An occurrence's facets. A payment's status (a commitment schedule's, a deposit's) is Money's (`paid`, the key's answer, its
@@ -97,7 +97,7 @@ export function occurrenceFacets(o: Occurrence, today: string, money: PaidView |
 	const p = key ? view.paid.get(key) : undefined;
 	if (!p && key && view.absent.has(key)) {
 		const status: RecordStatusFacet = { state: "open", reason: "Not in Money's books" };
-		return { status, facets: { existence: "active", status, dates, summary: cut(`${due} · ${status.reason}`, FACET_LIMITS.summary) } };
+		return { status, absent: true, facets: { existence: "active", status, dates, summary: cut(`${due} · ${status.reason}`, FACET_LIMITS.summary) } };
 	}
 	if (!p) {
 		// Unknown: Money is starting, its answer is on its way, or it can't be asked (why, then).

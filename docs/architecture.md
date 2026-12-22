@@ -592,7 +592,9 @@ counts each kind.
   status pill (`ui.cell-suffix`: Settled or Done, Canceled, Failed, Overdue, Due today, Due
   tomorrow, Due in N days (warning within a week, info within 30), Upcoming; a past payment
   is Checking, muted, while World asks Money (it's starting, or its answer is on its way), and Not
-  confirmed, muted, when Money can't be asked, since nothing can say whether it was paid; one past
+  confirmed, muted, when Money can't be asked, since nothing can say whether it was paid, and Not
+  in Money, muted, when Money's books don't have it (it was due before they start, or it was
+  deleted there), so the header counts neither as overdue; one past
   due but within its schedule's days of grace is "Due, late after Dec 16", warning, whatever Money
   can say, unless it is settled or canceled, or Money is still being asked), when it was
   due with what's paid below, and the amount on the right ("≈" for an estimate). Its header says
