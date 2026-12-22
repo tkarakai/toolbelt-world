@@ -14,6 +14,7 @@ its notes. Select one to change its name,
 kind or notes in the details drawer; each change saves as you make it.
 
 - **Search** finds words in names, kinds and notes. **Kind** narrows the list to some kinds.
+  **Missing** shows what's in no arrangement yet.
 - **Archive** (A) keeps something you no longer need out of the way; the **Archive** filter shows
   what you archived. **Delete** removes it for good.
 - **Nothing is overwritten.** World keeps every version of everything you change, with when it
@@ -27,13 +28,19 @@ kind or notes in the details drawer; each change saves as you make it.
 
 **Arrangements** are the continuing relationships between them: who owns, insures, services,
 employs or cares for what, a lease, a membership, a subscription, a warranty, a loan (with its
-servicer and what secures it), a bank account, a credit card. Each has its
+servicer and what secures it), a bank account, a credit card, and who people are to each other:
+a partnership and parenthood ("Sam and I are partners", "Sam and I are parents of Robin"). Each has its
 roles (Insurer, Insured, Policyholder), with any number of your people and things in each, added
 and removed like tags; each keeps when it was in the arrangement, so "Sam joined the lease in
 March" stays true. It has when it starts, renews and ends, what it replaced (last year's policy)
 and what it's part of. It reads as "Harbor Mutual insures Blue hatchback" until you give it a name
 of its own. Ended ones move to the bottom. A thing's drawer lists its arrangements; click one to go
 there, and an arrangement's people and things take you back.
+
+- **Add to role…**, in an arrangement's Dates & history, puts someone in a role with the days it
+  holds in one step: someone who joined on a known day, or who was in it before.
+- **Missing** shows the arrangements that don't say something yet: no terms, no dates, or a role
+  nobody is in.
 
 - **Arrangement kinds** are yours too, on the same settings page: how each reads ("insures"), its
   roles and what kinds each role takes, edited in one dialog (Edit, or E on a row). Roles belong to the kind: every arrangement of it has them,
@@ -105,7 +112,8 @@ changes it.
   it's due), an arrangement's last day to cancel, its last day to give notice or its end, or a
   document's expiry, and World makes one task in OnTrack for each, shortly before it's needed,
   never twice. The drawer shows it ("5 days before each due date · next: Rent, Feb 2027 →
-  OnTrack #142") and turns it off; tasks already made stay. With OnTrack's tasks 1.3, each task is
+  OnTrack #142") and turns it off; tasks already made stay. **Remind me before** sets one as you
+  add a term, an arrangement that ends or a document that expires: type how many days before. With OnTrack's tasks 1.3, each task is
   linked to what it's about, so OnTrack settles it when the rent is paid or the service logged.
 - **Is it paid?**: an arrangement's Payments card shows each payment's and service's state as a
   pill (Settled, Overdue, Due in 5 days), from Money for payments and from your events for
@@ -124,7 +132,10 @@ changes it.
   with what's cleared under it, and a button to open it in Money. Several
   linked accounts are listed each with its balance, never added up. A change in Money shows within a moment.
 - **Agents** you allow in Settings → Agent Access can read World and add or change things; each
-  change asks you first.
+  change asks you first. An assistant can set your World up from what you tell it ("I rent my flat
+  from Jordan, $2,000 on the 1st; Sam and I own the car"): what it reads about World says where
+  each thing goes and each kind of arrangement's roles, and the Missing filters show what you
+  haven't covered yet.
 
 Your data stays on your Mac, in World's data folder. World never touches your files.
 

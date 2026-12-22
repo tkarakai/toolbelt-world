@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkDate, checkPath, KIND, measured, parseNumber, pluralVerb, World } from "../src/model";
+import { checkDate, checkPath, KIND, measured, parseNumber, pluralName, pluralVerb, selfVerb, World } from "../src/model";
 import { Invalid, Store } from "../src/store";
 
 /** A kind's or an arrangement kind's id by its name. */
@@ -64,13 +64,54 @@ test("a new World starts with kinds and kinds of arrangement, once, in order, an
 	w.store.close();
 	w = new World(new Store(join(dir, "world.sqlite")));
 	expect(w.kinds()).toHaveLength(7);
-	expect(w.arrangementKinds()).toHaveLength(12);
+	expect(w.arrangementKinds()).toHaveLength(14);
+});
+
+test("family kinds: partners share one role and read together; a parent reads in the first person; a family is assembled from the two", () => {
+	const person = kindId(w, "Person");
+	const [sam, zoe, ilona] = ["Sam", "Zoe", "Ilona"].map((name) => w.addThing({ name, kind: person }).id);
+	const me = w.selfId();
+	const kind = (name: string) => w.arrangementKindNamed(name)!;
+	expect(["Partnership", "Parenthood"].map((n) => [kind(n).verb, kind(n).roles.map((r) => [r.name, r.participation, r.kinds])])).toEqual([
+		["are partners", [["Partner", "participant", [person]]]],
+		["is a parent of", [["Parent", "participant", [person]], ["Child", "participant", [person]]]],
+	]);
+	// One role, two or more in it: what they are together, the verb as written.
+	const partners = w.addArrangement({ kind: kind("Partnership").id, parties: [[me, sam]] });
+	expect(w.title(partners)).toBe("Sam and I are partners");
+	// No kind for a family as a whole: it is its partnerships and who is a parent of whom.
+	expect(w.arrangementKindNamed("Family")).toBeUndefined();
+	// One alone in it has nobody to be it with: it reads as its kind.
+	expect(w.title(w.addArrangement({ kind: kind("Partnership").id, parties: [[sam]] }))).toBe("Partnership: Sam");
+	// Parents: one, several, and the person alone.
+	const parents = w.addArrangement({ kind: kind("Parenthood").id, parties: [[sam], [zoe]] });
+	expect(w.title(parents)).toBe("Sam is a parent of Zoe");
+	w.setRole(parents.id, 1, [sam, me]);
+	expect(w.title(w.arrangement(parents.id)!)).toBe("Sam and I are parents of Zoe");
+	expect(w.title(w.addArrangement({ kind: kind("Parenthood").id, parties: [[ilona], [me]] }))).toBe("Ilona is a parent of me");
+	expect(w.title(w.addArrangement({ kind: kind("Parenthood").id, parties: [[me], [zoe]] }))).toBe("I am a parent of Zoe");
+	// A family of four is two arrangements, and each generation up is one more.
+	const robin = w.addThing({ name: "Robin", kind: person }).id;
+	expect(w.title(w.addArrangement({ kind: kind("Parenthood").id, parties: [[me, sam], [robin, zoe]] }))).toBe("Sam and I are parents of Robin and Zoe");
+	expect(w.title(w.addArrangement({ kind: kind("Parenthood").id, parties: [[ilona], [me, sam]] }))).toBe("Ilona is a parent of Sam and me");
+	// A role takes people only.
+	const car = w.addThing({ name: "Blue hatchback", kind: kindId(w, "Vehicle") }).id;
+	expect(() => w.addArrangement({ kind: kind("Partnership").id, parties: [[me, car]] })).toThrow("Partner takes person: Blue hatchback is vehicle.");
+});
+
+test("the person alone reads in the first person: I own, I am a member of", () => {
+	const gym = w.addThing({ name: "City Gym", kind: kindId(w, "Organization") }).id;
+	const me = w.selfId();
+	expect(w.title(w.addArrangement({ kind: w.arrangementKindNamed("Membership")!.id, parties: [[me], [gym]] }))).toBe("I am a member of City Gym");
+	expect(w.title(w.addArrangement({ kind: w.arrangementKindNamed("Ownership")!.id, parties: [[me], [gym]] }))).toBe("I own City Gym");
+	expect(["owns", "is a member of", "was insured by", "has", "cares for"].map(selfVerb)).toEqual(["own", "am a member of", "was insured by", "have", "care for"]);
+	expect(["Partner", "Party", "Witness", "Relative", "Child"].map(pluralName)).toEqual(["Partners", "Parties", "Witnesses", "Relatives", "Children"]);
 });
 
 test("a new World's Loan has a servicer and what secures it; Bank account and Credit card are kinds of arrangement", () => {
 	const org = kindId(w, "Organization");
 	const person = kindId(w, "Person");
-	expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Bank account", "Credit card"]);
+	expect(w.arrangementKinds().map((k) => k.name)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Bank account", "Credit card", "Partnership", "Parenthood"]);
 	expect(w.arrangementKindNamed("Loan")!.roles.map((r) => [r.id, r.name, r.participation, r.kinds])).toEqual([
 		[1, "Lender", "participant", []],
 		[2, "Borrower", "participant", []],

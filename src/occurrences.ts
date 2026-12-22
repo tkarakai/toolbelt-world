@@ -15,6 +15,16 @@ export const SERVICE = "service-interval";
 export const DEPOSIT = "deposit";
 /** The types of term whose due points are occurrences. */
 export const OCCURRENCE_TERMS = [SCHEDULE, SERVICE, DEPOSIT] as const;
+/** The types of term a reminder can be set with, as the term is added. */
+export const REMINDED_TERMS = [...OCCURRENCE_TERMS, "renewal", "notice-period"] as const;
+/**
+ * What a new term's reminder is for: a schedule's, a deposit's or a service interval's own
+ * occurrences; a renewal's last day to cancel and a notice period's last day to give notice, which
+ * are its arrangement's.
+ */
+export function termReminder(type: string): "occurrences" | "cancel-by" | "notice-by" | undefined {
+	return (OCCURRENCE_TERMS as readonly string[]).includes(type) ? "occurrences" : type === "renewal" ? "cancel-by" : type === "notice-period" ? "notice-by" : undefined;
+}
 export type OccurrenceTerm = (typeof OCCURRENCE_TERMS)[number];
 /** How far back and ahead `subjects.list` answers occurrences, in days from today. */
 export const OCCURRENCE_PAST_DAYS = 60;

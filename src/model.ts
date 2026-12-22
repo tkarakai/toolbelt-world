@@ -88,6 +88,9 @@ export const DEFAULT_ARRANGEMENT_KINDS: { name: string; verb: string; color: Hue
 	{ name: "Loan", verb: "lends to", color: "red", icon: "landmark", roles: [{ name: "Lender", participation: "participant" }, { name: "Borrower", participation: "participant" }, { name: "Servicer", participation: "participant", kinds: ["Organization"] }, { name: "Secured by", participation: "subject" }] },
 	{ name: "Bank account", verb: "holds an account for", color: "lime", icon: "wallet", roles: [{ name: "Bank", participation: "participant", kinds: ["Organization"] }, { name: "Account holder", participation: "participant", kinds: ["Person", "Organization"] }] },
 	{ name: "Credit card", verb: "issues a card to", color: "pink", icon: "credit-card", roles: [{ name: "Issuer", participation: "participant", kinds: ["Organization"] }, { name: "Cardholder", participation: "participant", kinds: ["Person", "Organization"] }] },
+	// Family: who people are to each other, assembled from two kinds (a grandparent is a parent's parent). Partners share one role (`title`).
+	{ name: "Partnership", verb: "are partners", color: "fuchsia", icon: "heart", roles: [{ name: "Partner", participation: "participant", kinds: ["Person"] }] },
+	{ name: "Parenthood", verb: "is a parent of", color: "orange", icon: "baby", roles: [{ name: "Parent", participation: "participant", kinds: ["Person"] }, { name: "Child", participation: "participant", kinds: ["Person"] }] },
 ];
 
 // ── things ──────────────────────────────────────────────────────────────
@@ -212,6 +215,20 @@ export function pluralVerb(verb: string): string {
 	}
 	if (word === "are" && rest[0] === "a" && rest.length > 1) return ["are", `${rest[1]}s`, ...rest.slice(2)].join(" ");
 	return [word, ...rest].join(" ");
+}
+/** A verb for "I": "owns" → "own", "is a member of" → "am a member of", "was" stays. */
+export function selfVerb(verb: string): string {
+	const [first, ...rest] = verb.split(" ");
+	const word = { is: "am", was: "was" }[first.toLowerCase()] ?? pluralVerb(first);
+	return [word, ...rest].join(" ");
+}
+/** A role's name for several: "Partner" → "Partners", "Party" → "Parties", "Witness" → "Witnesses". */
+export function pluralName(name: string): string {
+	const irregular: Record<string, string> = { child: "children", person: "people" };
+	const known = irregular[name.toLowerCase()];
+	if (known) return /^[A-Z]/.test(name) ? known[0].toUpperCase() + known.slice(1) : known;
+	if (/[^aeiou]y$/i.test(name)) return `${name.slice(0, -1)}ies`;
+	return /(s|sh|ch|x|z)$/i.test(name) ? `${name}es` : `${name}s`;
 }
 
 export const listWords = (items: string[], and = "and") => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} ${and} ${items.at(-1)}`);
@@ -986,6 +1003,27 @@ export class World {
 		return this.store.change<ArrangementState>(ARRANGEMENT, id, checked, this.now());
 	}
 
+	/**
+	 * Puts a thing in a role with the days it holds, as Add to role does: someone who joined or left
+	 * on a known day, or was in it before. `from` empty is from the arrangement's start, `to` empty
+	 * still. The same thing can't be in the same role twice on a day.
+	 */
+	addAssignment(id: number, roleId: number, thing: number, more: { from?: string; to?: string; share?: number | null } = {}) {
+		const a = this.arrangement(id);
+		if (!a) throw new Invalid("That arrangement is no longer here.");
+		const role = this.roles(a).find((r) => r.id === roleId);
+		if (!role) throw new Invalid("That role is no longer here.");
+		this.checkFits(role, thing);
+		const from = checkDate(more.from ?? "", "From");
+		const to = checkDate(more.to ?? "", "Until");
+		const meets = (s: Assignment) => (!s.to || !from || s.to >= from) && (!to || !s.from || s.from <= to);
+		if (a.assignments.some((s) => s.role === roleId && s.thing === thing && meets(s))) throw new Invalid(`${this.thing(thing)!.name} is ${role.name} on those days already: Edit dates changes when.`);
+		const next: Assignment = { id: Math.max(0, ...a.assignments.map((s) => s.id)) + 1, role: roleId, thing, from, to, added: this.today(), ...(role.shares && typeof more.share === "number" && { share: more.share }) };
+		const checked = this.checkArrangement(id, { assignments: [...a.assignments, next] });
+		this.checkShares(this.roles(a), checked.assignments!);
+		return this.store.change<ArrangementState>(ARRANGEMENT, id, checked, this.now());
+	}
+
 	/** Corrects when a thing was in a role (`from`, `to`) and its share (null: none recorded). */
 	changeAssignment(id: number, assignment: number, patch: Partial<Pick<Assignment, "from" | "to">> & { share?: number | null }) {
 		const a = this.arrangement(id);
@@ -1511,21 +1549,25 @@ export class World {
 
 	/**
 	 * How an arrangement reads: its own name, or its first role's things, its kind's verb and its
-	 * second role's ("Harbor Mutual insures Blue hatchback"), or its kind with its parties.
+	 * second role's ("Harbor Mutual insures Blue hatchback"), or its kind with its parties. A kind
+	 * with one role reads as what the two or more in it are together ("Sam and I are partners"):
+	 * its verb is written for several, and isn't changed.
 	 */
 	title(a: Pick<ArrangementState, "name" | "kind" | "assignments">, labels = this.labels()): string {
 		if (a.name) return a.name;
 		const kind = this.arrangementKindOf(a);
-		// Me, while it keeps that name, reads as English does: "Sam and I own", "care for me".
+		// Me, while it keeps that name, reads as English does, and last: "Sam and I own", "care for Sam and me".
 		const self = this.selfId();
 		const plain = labels.get(self) === "Me";
 		const ids = (role?: Role) => (role ? this.inRole(a, role.id) : []);
 		const [first, second] = [ids(kind.roles[0]), ids(kind.roles[1])];
+		const me = plain && first.includes(self);
+		const subject = [...first.filter((id) => !me || id !== self).map((id) => labels.get(id) ?? "—"), ...(me ? ["I"] : [])];
+		if (kind.verb && kind.roles.length === 1 && first.length > 1) return `${listWords(subject)} ${kind.verb}`;
 		if (kind.verb && first.length && second.length) {
-			const me = plain && first.includes(self);
-			const subject = [...first.filter((id) => !me || id !== self).map((id) => labels.get(id) ?? "—"), ...(me ? ["I"] : [])];
-			const object = second.map((id) => (plain && id === self ? "me" : (labels.get(id) ?? "—")));
-			return `${listWords(subject)} ${first.length > 1 || me ? pluralVerb(kind.verb) : kind.verb} ${listWords(object)}`;
+			const mine = plain && second.includes(self);
+			const object = [...second.filter((id) => !mine || id !== self).map((id) => labels.get(id) ?? "—"), ...(mine ? ["me"] : [])];
+			return `${listWords(subject)} ${first.length > 1 ? pluralVerb(kind.verb) : me ? selfVerb(kind.verb) : kind.verb} ${listWords(object)}`;
 		}
 		const all = this.parties(a).map((id) => labels.get(id) ?? "—");
 		return all.length ? `${kind.name}: ${listWords(all)}` : kind.name;

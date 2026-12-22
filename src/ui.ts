@@ -5,16 +5,16 @@
 import { typed, type Context, type Facts, type Field, type Hue, type Node, type Row, type Segment, type Tag, type TagCatalog, type TagKey, type TextValue, type View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
 
-import { ARCHIVED, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, termCountFact, THINGS, thingFacts, ui } from "./declared";
+import { ARCHIVED, ARRANGEMENT_MISSING, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, termCountFact, THINGS, thingFacts, ui } from "./declared";
 import { NO_MONEY, type As, type MoneyView } from "./money";
 import { NO_BALANCES, type BalancesView, type LinkedAccount } from "./balances";
 import type { Task } from "./services";
-import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
+import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, pluralName, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
 import { currencyChoices, daysBetween, decimalsOf, moneyWords, nearDateWords, nearStyle, numberWords, preferences, suggestedUnits } from "./format";
 import { formId, IDENTIFIER, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, switchValue, TERM_FACT_CHOICES, TERM_REF_FIELDS, termRefFieldId, termRefs, termType, type RawFields, type TermField, type TermRef } from "./terms";
 import { parseRecurrence } from "@toolbelt/sdk";
 import { inGrace, renewalDates, type OccurrenceState } from "./facets";
-import { DEPOSIT, depositOccurrences, isPayment, OCCURRENCE_TERMS, parseOccurrenceId, SCHEDULE, SERVICE, shortMonth, type Occurrence } from "./occurrences";
+import { DEPOSIT, depositOccurrences, isPayment, OCCURRENCE_TERMS, parseOccurrenceId, termReminder, SCHEDULE, SERVICE, shortMonth, type Occurrence } from "./occurrences";
 import { nextDeadline, reminderWords, type Reminder, type ReminderFor } from "./reminders";
 import { shiftDate } from "./terms";
 
@@ -23,18 +23,23 @@ export type ThingDraft = { dialog: "thing-new"; name: string; kind: string; note
 /** A thing in a role of a draft, with its share (null: none given). */
 export type DraftParty = { thing: number; share: number | null };
 /** New arrangement's draft: its kind's id (0: none chosen yet) or a new kind's name, and the things in each of its kind's roles, by position. */
-export type ArrangementDraft = { dialog: "arrangement-new"; kind: number; newKind: string; roles: DraftParty[][]; name: string; starts: string; renews: string; ends: string; replaces: string; parent: string; notes: string; error?: string };
+export type ArrangementDraft = { dialog: "arrangement-new"; kind: number; newKind: string; roles: DraftParty[][]; name: string; starts: string; renews: string; ends: string; remind: Days; replaces: string; parent: string; notes: string; error?: string };
+/** A Remind me before field as typed: a number of days, text an agent sent, or null for no reminder. */
+export type Days = number | string | null;
 export type EventDraft = { dialog: "event-new"; error?: string } & EventState;
 /** `value` as the number field sends it (an agent's may be text). */
 export type MeasurementDraft = { dialog: "measurement-new"; thing: number; quantity: string; value: number | string | null; unit: string; date: string; notes: string; error?: string };
 /** Add document's draft, or Edit document's (with the document's id). */
-export type DocumentDraft = { dialog: "document-new" | "document-edit"; thing: number; doc?: number; path: string; title: string; expires: string; notes: string; error?: string };
+/** `reminded`: the days of the reminder a document being edited has on, so only a change to it is saved. */
+export type DocumentDraft = { dialog: "document-new" | "document-edit"; thing: number; doc?: number; path: string; title: string; expires: string; remind: Days; reminded?: number | null; notes: string; error?: string };
 /** Make a task's draft, until Save makes it in OnTrack. */
 export type TaskDraft = { dialog: "task-new"; title: string; due: string; about: number[]; notes: string; error?: string };
 /** Change kind: an arrangement moving to a kind where some of its people and things have no role. */
 /** Change kind's draft: the kind an arrangement is changing to, or the name of a new one (`kind` 0), made on confirm. */
 export type KindChangeDraft = { dialog: "kind-change"; arrangement: number; kind: number; newKind: string; error?: string };
 /** Edit dates' draft: when a thing was in a role, and its share where the role carries shares (a percentage as the number field sends it; null: not known). */
+/** Add to role: `role` is the role's place in the kind (1 the first), `who` the thing's id as its choice sends it. */
+export type AssignmentNewDraft = { dialog: "assignment-new"; arrangement: number; role: number; who: string; from: string; to: string; share: number | string | null; error?: string };
 export type AssignmentDraft = { dialog: "assignment-edit"; arrangement: number; assignment: number; from: string; to: string; share: number | string | null; error?: string };
 /**
  * A term's dialogs' draft: Add term (`term-new`), Edit (`term-edit`: corrects the segment `segment`,
@@ -43,7 +48,7 @@ export type AssignmentDraft = { dialog: "assignment-edit"; arrangement: number; 
  * `filled`: the amount World put in a new schedule's Amount from the loan it repays (minor units),
  * while the person hasn't typed another.
  */
-export type TermDraft = { dialog: "term-new" | "term-edit" | "term-change"; arrangement: number; term?: number; type: string; name: string; notes: string; at: string; from: string; segment: number; raw: RawFields; touched: boolean; filled?: number; error?: string };
+export type TermDraft = { dialog: "term-new" | "term-edit" | "term-change"; arrangement: number; term?: number; type: string; name: string; notes: string; at: string; from: string; segment: number; raw: RawFields; touched: boolean; filled?: number; remind?: Days; error?: string };
 /** The kind dialog's draft: a new kind, or the kind `id` being edited, until Save. */
 export type KindDraft = { dialog: "kind"; id?: number; name: string; plural: string; color: Hue; icon: string; error?: string };
 /** A role in the kind of arrangement dialog: `key` keeps it through renames and moves; `id` is the kind's role it edits (none: new). */
@@ -54,7 +59,7 @@ export type ArrangementKindDraft = { dialog: "arrangement-kind"; id?: number; na
 export type MoveDraft = { dialog: "kind-delete" | "arrangement-kind-delete"; id: number; to: string; error?: string };
 /** Remind me's draft: the reminder's target and kind, on or off, and its days before as typed. */
 export type ReminderDraft = { dialog: "reminder"; target: number; for: ReminderFor; title: string; active: boolean; days: number | string | null; error?: string };
-export type Draft = ThingDraft | ArrangementDraft | EventDraft | MeasurementDraft | DocumentDraft | TaskDraft | KindChangeDraft | AssignmentDraft | TermDraft | KindDraft | ArrangementKindDraft | MoveDraft | ReminderDraft;
+export type Draft = ThingDraft | ArrangementDraft | EventDraft | MeasurementDraft | DocumentDraft | TaskDraft | KindChangeDraft | AssignmentDraft | AssignmentNewDraft | TermDraft | KindDraft | ArrangementKindDraft | MoveDraft | ReminderDraft;
 
 /**
  * What the drawers show of occurrences and reminders: each term's recent and next occurrences with
@@ -256,7 +261,7 @@ export type TasksView = { available: boolean; reason?: string; answer?: { tasks:
 export const NO_TASKS: TasksView = { available: false };
 export const thingDraft = (kind: string): ThingDraft => ({ dialog: "thing-new", name: "", kind, notes: "" });
 /** New arrangement starts empty: no kind, nobody in it. */
-export const arrangementDraft = (): ArrangementDraft => ({ dialog: "arrangement-new", kind: 0, newKind: "", roles: [], name: "", starts: "", renews: "", ends: "", replaces: "", parent: "", notes: "" });
+export const arrangementDraft = (): ArrangementDraft => ({ dialog: "arrangement-new", kind: 0, newKind: "", roles: [], name: "", starts: "", renews: "", ends: "", remind: null, replaces: "", parent: "", notes: "" });
 /**
  * New from a kind group's + (`ui.group-add`): the table groups by kind, so its group's key (the
  * first of `groups`) is the kind's id. A kind that's gone starts as New does.
@@ -267,8 +272,13 @@ export const arrangementDraftIn = (w: World, groups: readonly unknown[]): Arrang
 export const eventDraft = (today: string, involved: number[] = []): EventDraft => ({ dialog: "event-new", title: "", date: today, involved, notes: "" });
 
 export const measurementDraft = (thing: number, today: string, last?: { quantity: string; unit: string }): MeasurementDraft => ({ dialog: "measurement-new", thing, quantity: last?.quantity ?? "", value: null, unit: last?.unit ?? "", date: today, notes: "" });
-export const documentDraft = (thing: number, d?: Document, shown = ""): DocumentDraft =>
-	d ? { dialog: "document-edit", thing, doc: d.id, path: shown, title: d.title, expires: d.expires, notes: d.notes } : { dialog: "document-new", thing, path: "", title: "", expires: "", notes: "" };
+export const documentDraft = (thing: number, d?: Document, shown = "", reminded: number | null = null): DocumentDraft =>
+	d ? { dialog: "document-edit", thing, doc: d.id, path: shown, title: d.title, expires: d.expires, remind: reminded, reminded, notes: d.notes } : { dialog: "document-new", thing, path: "", title: "", expires: "", remind: null, notes: "" };
+
+/** How a Remind me before field is drawn: whole days, none when empty. */
+const remindField = (before: string) => ({ placeholder: "No reminder", decimals: 0, min: 0, max: 366, unit: "days", description: `Makes a task in OnTrack that many days before ${before}.` });
+/** The days as the field holds them: a number in its range; anything else (text an agent sent, a number out of range) is refused on Save. */
+const daysOf = (v: Days) => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 366 ? v : null);
 
 export const taskDraft = (about: number[], title = "", due = ""): TaskDraft => ({ dialog: "task-new", title, due, about, notes: "" });
 
@@ -341,12 +351,23 @@ export function matches(t: Thing, kindName: string, search: string, self = false
 	return words(search).every((w) => text.includes(w));
 }
 
-/** The things a view shows: its search and filters applied. Without the Archive filter, archived ones are left out. */
+/** The things in an arrangement, whenever: the rest are what the Missing filter shows. */
+const arranged = (w: World) => new Set(w.arrangements().flatMap((a) => a.assignments.map((s) => s.thing)));
+/** The things a view shows: its search and filters applied. Without the Archive filter, archived ones are left out; Missing keeps those in no arrangement. */
 export function visible(w: World, things: Thing[], view: Pick<View, "search" | "filters">): Thing[] {
 	const kinds = view.filters.kind ?? [];
 	const archived = (view.filters.archived ?? []).includes(ARCHIVED);
+	const inOne = (view.filters.missing ?? []).includes("arrangement") ? arranged(w) : undefined;
 	const self = w.selfId();
-	return things.filter((t) => t.archived === archived && (!kinds.length || kinds.includes(String(t.kind))) && matches(t, w.kindOf(t).name, view.search, t.id === self));
+	return things.filter((t) => t.archived === archived && (!kinds.length || kinds.includes(String(t.kind))) && !inOne?.has(t.id) && matches(t, w.kindOf(t).name, view.search, t.id === self));
+}
+/**
+ * What an arrangement doesn't say yet (the Missing filter's options): no terms, no date at all, or
+ * a role of its kind nobody is in now. One that has ended misses nothing: the past needn't be filled in.
+ */
+export function arrangementMissing(w: World, a: Arrangement, withTerms: Set<number>): string[] {
+	if (w.ended(a)) return [];
+	return [withTerms.has(a.id) ? "" : "terms", a.starts || a.renews || a.ends ? "" : "dates", w.roles(a).some((r) => !w.inRole(a, r.id).length) ? "role" : ""].filter(Boolean);
 }
 
 /** When a thing was in a role, in words: "Since Mar 3, 2021", "Until …", "Mar 3, 2021 – Feb 1, 2025", or "". */
@@ -678,13 +699,15 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 	const at = (t: Thing) => kindOrder.get(t.kind) ?? kinds.length;
 	const shown = visible(w, all, view).sort((a, b) => at(a) - at(b) || Number(b.id === self) - Number(a.id === self) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id - b.id);
 	const archived = (view.filters.archived ?? []).includes(ARCHIVED);
-	const filtered = !!view.search.trim() || !!(view.filters.kind ?? []).length;
+	const filtered = !!view.search.trim() || !!(view.filters.kind ?? []).length || !!(view.filters.missing ?? []).length;
+	const inOne = arranged(w);
+	const missing = { arrangement: { count: all.filter((t) => t.archived === archived && !inOne.has(t.id)).length } };
 	const counts = Object.fromEntries(kinds.map((k) => [String(k.id), { count: all.filter((t) => t.kind === k.id && t.archived === archived).length }]));
 	return {
 		type: "page",
 		search: { placeholder: "Search people & things" },
 		actions: ui.toolbar(THINGS),
-		filters: [ui.filter(THINGS, "kind", { options: counts }), ui.filter(THINGS, "archived")],
+		filters: [ui.filter(THINGS, "kind", { options: counts }), ui.filter(THINGS, "archived"), ui.filter(THINGS, "missing", { options: missing })],
 		summary: plural(shown.length, archived ? "archived" : "thing", archived ? "archived" : "things"),
 		children: [
 			{
@@ -748,14 +771,17 @@ function documentDialog(d: DocumentDraft) {
 		children: [
 			...errorText(d.error),
 			ui.form("document-draft", {
-				values: { path: d.path, title: d.title, expires: d.expires, notes: d.notes },
-				fields: { path: { placeholder: "~/Documents/Car insurance policy.pdf", autofocus: d.dialog === "document-new" }, title: { placeholder: d.path.trim() ? fileName(d.path.trim()) : "The file's name" } },
+				values: { path: d.path, title: d.title, expires: d.expires, remind: daysOf(d.remind), notes: d.notes },
+				fields: { path: { placeholder: "~/Documents/Car insurance policy.pdf", autofocus: d.dialog === "document-new" }, title: { placeholder: d.path.trim() ? fileName(d.path.trim()) : "The file's name" }, remind: remindField("it expires") },
 			}),
 		],
 	});
 }
 
 // ── Arrangements ────────────────────────────────────────────────────────
+
+/** The arrangements one can replace or be part of, as choices by how they read (`labels`, read once for a page): every one but itself. */
+const linkChoices = (labels: Map<number, string>, but?: number) => [...labels].filter(([id]) => id !== but).map(([id, label]) => ({ value: String(id), label }));
 
 /** Ended arrangements, after the kinds: no + on its header, as nothing new starts ended. */
 const ENDED = { id: "ended", label: "Ended", icon: "history", add: false as const };
@@ -878,6 +904,7 @@ function dueCard(w: World, terms: Term[], c: CoordinationView, ctx?: Context): N
 function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView, c: CoordinationView = NO_COORDINATION, balances: BalancesView = NO_BALANCES): Row {
 	const labels = subjects.thing;
 	const arrangementLabels = subjects.arrangement;
+	const others = linkChoices(arrangementLabels, a.id);
 	const kind = w.arrangementKindOf(a);
 	const roles = kind.roles;
 	const facts = arrangementFacts(a, roles, tasks.available);
@@ -913,12 +940,12 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 			ui.form("arrangement", {
 				appearance: "inline",
 				facts,
-				values: { name: a.name, kind: kind.name, ...slots.values, starts: a.starts, renews: a.renews, ends: a.ends, replaces: a.replaces === null ? "" : String(a.replaces), parent: a.parent === null ? "" : String(a.parent), notes: a.notes },
+				values: { name: a.name, kind: kind.name, ...slots.values, starts: a.starts, renews: a.renews, ends: a.ends, replaces: a.replaces === null ? "" : String(a.replaces), partOf: a.parent === null ? "" : String(a.parent), notes: a.notes },
 				fields: {
 					...slots.fields,
 					name: { heading: true, placeholder: w.title({ ...a, name: "" }, labels) },
-					replaces: { placeholder: "None" },
-					parent: { placeholder: "None" },
+					replaces: { placeholder: "None", options: others },
+					partOf: { placeholder: "None", options: others },
 					notes: { markdown: true, placeholder: "Policy number, terms, who to call" },
 				},
 			}),
@@ -933,39 +960,36 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 			...remindersCard(w, a, c, ctx),
 			...moneyCard(money, w.today(), "context", a.id, ctx, balancesReason(balances)),
 			// The role fields say who is in it now; this says since when, and who was before.
-			...(assignments.length
-				? [
-						{
-							type: "card",
-							id: "dates",
-							title: "Dates & history",
-							...(ctx.capabilities.has("ui.collapsible-cards") && { collapsible: true }),
-							description: [past ? `${past} who left` : "", dated ? `${dated} with dates` : ""].filter(Boolean).join(" · ") || "Everyone since its start",
-							children: [
-								{
-									type: "list",
-									id: "assignments",
-									of: "assignments",
-									items: assignments.map((s) => {
-										const t = w.thing(s.thing);
-										const role = roles.find((r) => r.id === s.role);
-										const current = w.current(s);
-										return {
-											id: String(s.id),
-											title: labels.get(s.thing) ?? "—",
-											subtitle: role ? `${role.name}${role.shares && s.share !== undefined ? ` · ${shareWords(s.share)}` : ""}` : "—",
-											...((s.from || s.to) && { meta: assignmentSpan(s, w.today()) }),
-											icon: t ? w.kindOf(t).icon : "user",
-											...(!current && { titleStyle: { color: "muted" as const } }),
-											actions: ui.itemActions("assignments"),
-										};
-									}),
-									...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-party") }),
-								},
-							],
-						} satisfies Node,
-					]
-				: []),
+			{
+				type: "card",
+				id: "dates",
+				title: "Dates & history",
+				actions: [ui.action("add-assignment")],
+				...(ctx.capabilities.has("ui.collapsible-cards") && { collapsible: true }),
+				description: assignments.length ? [past ? `${past} who left` : "", dated ? `${dated} with dates` : ""].filter(Boolean).join(" · ") || "Everyone since its start" : "Nobody is in it",
+				children: [
+					{
+						type: "list",
+						id: "assignments",
+						of: "assignments",
+						items: assignments.map((s) => {
+							const t = w.thing(s.thing);
+							const role = roles.find((r) => r.id === s.role);
+							const current = w.current(s);
+							return {
+								id: String(s.id),
+								title: labels.get(s.thing) ?? "—",
+								subtitle: role ? `${role.name}${role.shares && s.share !== undefined ? ` · ${shareWords(s.share)}` : ""}` : "—",
+								...((s.from || s.to) && { meta: assignmentSpan(s, w.today()) }),
+								icon: t ? w.kindOf(t).icon : "user",
+								...(!current && { titleStyle: { color: "muted" as const } }),
+								actions: ui.itemActions("assignments"),
+							};
+						}),
+						...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-party") }),
+					},
+				],
+			} satisfies Node,
 			...(links.length ? [{ type: "card", title: "Linked arrangements", children: [{ type: "list", id: "linked", items: links, ...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-linked") }) }] } satisfies Node] : []),
 			happenedCard(w, a.id, subjects, ctx),
 			...history(ctx, a.id, a.created),
@@ -973,7 +997,8 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 	});
 }
 
-function arrangementDialog(w: World, d: ArrangementDraft) {
+function arrangementDialog(w: World, d: ArrangementDraft, arrangementLabels: Map<number, string>) {
+	const links = linkChoices(arrangementLabels);
 	const kind = d.kind ? w.arrangementKind(d.kind) : undefined;
 	// A kind typed as a new name has a new kind's roles until it's saved; no kind, no roles.
 	const roles = kind?.roles ?? (d.newKind ? World.NEW_ROLES : []);
@@ -985,8 +1010,8 @@ function arrangementDialog(w: World, d: ArrangementDraft) {
 			...errorText(d.error),
 			ui.form("arrangement-draft", {
 				facts: roleFacts(roles),
-				values: { name: d.name, kind: kind?.name ?? d.newKind, ...slots.values, starts: d.starts, renews: d.renews, ends: d.ends, replaces: d.replaces, parent: d.parent, notes: d.notes },
-				fields: { name: { placeholder: "Optional: Car insurance, policy HM-2231…", autofocus: true }, kind: { placeholder: "Choose a kind…" }, ...slots.fields, replaces: { placeholder: "None" }, parent: { placeholder: "None" }, notes: { markdown: true, rows: 3 } },
+				values: { name: d.name, kind: kind?.name ?? d.newKind, ...slots.values, starts: d.starts, renews: d.renews, ends: d.ends, remind: daysOf(d.remind), replaces: d.replaces, partOf: d.parent, notes: d.notes },
+				fields: { name: { placeholder: "Optional: Car insurance, policy HM-2231…", autofocus: true }, kind: { placeholder: "Choose a kind…" }, ...slots.fields, remind: remindField("it ends"), replaces: { placeholder: "None", options: links }, partOf: { placeholder: "None", options: links }, notes: { markdown: true, rows: 3 } },
 			}),
 		],
 	});
@@ -1031,6 +1056,36 @@ function assignmentDialog(w: World, d: AssignmentDraft) {
 				facts,
 				values: { from: d.from, to: d.to, ...(role?.shares && { share: typeof d.share === "number" ? d.share : null }) },
 				fields: { from: { placeholder: "From its start" }, to: { placeholder: "Still" }, ...(role?.shares && { share: { placeholder: "Not known", decimals: 2, min: 0, max: 100, unit: "%" } }) },
+			}),
+		],
+	});
+}
+
+/** Add to role: a role, who or what comes into it, and the days it holds. */
+function assignmentNewDialog(w: World, d: AssignmentNewDraft) {
+	const a = w.arrangement(d.arrangement);
+	const roles = a ? w.roles(a).slice(0, MAX_ROLES) : [];
+	const role = roles[d.role - 1];
+	const facts: Facts = { roles: String(roles.length), ...(role?.shares && { shares: true }) };
+	const into = `into${roles.length}`;
+	// Those of a kind the role takes.
+	const fits = [...w.labels()].filter(([id]) => !role?.kinds.length || role.kinds.includes(w.thing(id)?.kind ?? -1));
+	return ui.dialog("assignment-new", {
+		facts,
+		submit: { label: "Add" },
+		children: [
+			...errorText(d.error),
+			...(a ? [{ type: "text", text: w.title(a), tone: "muted" } satisfies Node] : []),
+			ui.form("assignment-new-draft", {
+				facts,
+				values: { [into]: String(d.role), who: d.who, from: d.from, to: d.to, ...(role?.shares && { share: typeof d.share === "number" ? d.share : null }) },
+				fields: {
+					[into]: { options: roles.map((r, i) => ({ value: String(i + 1), label: r.name })) },
+					who: { placeholder: "Choose…", autofocus: true, options: fits.map(([id, label]) => ({ value: String(id), label })) },
+					from: { placeholder: "From its start" },
+					to: { placeholder: "Still" },
+					...(role?.shares && { share: { placeholder: "Not known", decimals: 2, min: 0, max: 100, unit: "%" } }),
+				},
 			}),
 		],
 	});
@@ -1113,7 +1168,8 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 	const values = Object.fromEntries(shown.map((f) => [key(f), valueOf(f)]));
 	/** How a field is drawn, beyond what its declaration says. */
 	const drawn = (f: TermField): Partial<Field> & Record<string, unknown> => {
-		if (f.type === "role") return { options: [...(f.none ? [{ value: "0", label: f.none }] : []), ...roles.slice(0, count).map((r, i) => ({ value: String(i + 1), label: r.name }))] };
+		// A role slot is every type's, declared under a template: its label here is this type's ("Pays", "Lender").
+		if (f.type === "role") return { label: f.label, options: [...(f.none ? [{ value: "0", label: f.none }] : []), ...roles.slice(0, count).map((r, i) => ({ value: String(i + 1), label: r.name }))] };
 		// The one term it can name is in its label ("Repays Loan"); several are its choices, by name.
 		if (f.type === "term") return named(f).length === 1 ? { label: `${f.label} ${named(f)[0].name}` } : { options: [{ value: "0", label: f.none! }, ...named(f).map((t, i, all) => ({ value: String(i + 1), label: refLabel(t, all) }))] };
 		if (f.type === "recurrence") {
@@ -1147,6 +1203,8 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 	);
 	if (count) for (const f of type.fields.filter((x) => x.type === "role")) if (!values[key(f)]) delete values[key(f)];
 	const seg = term?.timeline[d.segment];
+	// A new term of a type with due dates or a deadline can be reminded about from the start.
+	const reminds = mode === "new" ? termReminder(type.id) : undefined;
 	// How the whole term would read, once its fields make sense: with the period corrected, or the
 	// change added from its day.
 	let reads = "";
@@ -1192,7 +1250,11 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 				},
 			}),
 			ui.form("term-fields", { facts, values, fields }),
-			ui.form("term-notes", { facts, values: mode !== "change" ? { notes: d.notes } : {}, fields: mode !== "change" ? { notes: { markdown: true, rows: 2, placeholder: "Anything else it says" } } : {} }),
+			ui.form("term-notes", {
+				facts,
+				values: { ...(reminds && { remind: daysOf(d.remind ?? null) }), ...(mode !== "change" && { notes: d.notes }) },
+				fields: { ...(reminds && { remind: remindField(reminds === "occurrences" ? "each time it's due" : reminds === "cancel-by" ? "the last day to cancel" : "the last day to give notice") }), ...(mode !== "change" && { notes: { markdown: true, rows: 2, placeholder: "Anything else it says" } }) },
+			}),
 			...(count < rolesNeeded(type) ? [{ type: "text", text: `${type.label} names ${rolesNeeded(type) === 1 ? "one" : "two"} of the arrangement's roles: its kind has ${count === 1 ? "one" : "none"}. Add roles to its kind in Settings.`, tone: "warning" } satisfies Node] : []),
 		],
 	});
@@ -1213,16 +1275,21 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 	const order = new Map(kinds.map((k, i) => [k.id, i]));
 	const at = (a: Arrangement) => order.get(a.kind) ?? kinds.length;
 	const chosen = view.filters.kind ?? [];
+	// Missing: those that lack any of what is chosen.
+	const lacking = view.filters.missing ?? [];
+	const withTerms = new Set(w.terms().map((t) => t.arrangement));
+	const lacks = new Map(all.map((a) => [a.id, arrangementMissing(w, a, withTerms)]));
 	const shown = all
-		.filter((a) => (!chosen.length || chosen.includes(String(a.kind))) && arrangementMatches(w, a, labels, view.search))
+		.filter((a) => (!chosen.length || chosen.includes(String(a.kind))) && (!lacking.length || lacks.get(a.id)!.some((m) => lacking.includes(m))) && arrangementMatches(w, a, labels, view.search))
 		.sort((x, y) => Number(w.ended(x)) - Number(w.ended(y)) || at(x) - at(y) || w.title(x, labels).localeCompare(w.title(y, labels)) || x.id - y.id);
 	const counts = Object.fromEntries(kinds.map((k) => [String(k.id), { count: all.filter((a) => a.kind === k.id).length }]));
-	const filtered = !!view.search.trim() || !!chosen.length;
+	const filtered = !!view.search.trim() || !!chosen.length || !!lacking.length;
+	const missing = Object.fromEntries(ARRANGEMENT_MISSING.map((m) => [m.value, { count: all.filter((a) => lacks.get(a.id)!.includes(m.value)).length }]));
 	return {
 		type: "page",
 		search: { placeholder: "Search arrangements" },
 		actions: ui.toolbar(ARRANGEMENTS),
-		filters: [ui.filter(ARRANGEMENTS, "kind", { options: counts })],
+		filters: [ui.filter(ARRANGEMENTS, "kind", { options: counts }), ui.filter(ARRANGEMENTS, "missing", { options: missing })],
 		summary: plural(shown.length, "arrangement"),
 		children: [
 			{
@@ -1245,9 +1312,10 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 					: { title: "No arrangements yet", description: "Who insures, owns, employs or cares for what: your car insurance, your doctor, your lease.", icon: "link" },
 			},
 		],
-		...(draft?.dialog === "arrangement-new" && { dialog: arrangementDialog(w, draft) }),
+		...(draft?.dialog === "arrangement-new" && { dialog: arrangementDialog(w, draft, subjects.arrangement) }),
 		...(draft?.dialog === "kind-change" && { dialog: kindChangeDialog(w, draft) }),
 		...(draft?.dialog === "assignment-edit" && { dialog: assignmentDialog(w, draft) }),
+		...(draft?.dialog === "assignment-new" && { dialog: assignmentNewDialog(w, draft) }),
 		...((draft?.dialog === "term-new" || draft?.dialog === "term-edit" || draft?.dialog === "term-change") && { dialog: termDialog(w, draft, ctx) }),
 		...(draft?.dialog === "event-new" && { dialog: eventDialog(draft, subjects, ctx) }),
 		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
@@ -1396,9 +1464,9 @@ function moveDialog(w: World, d: MoveDraft) {
 	});
 }
 
-/** How a kind of arrangement reads: "Insurer insures Insured", or its name and roles without a verb. */
+/** How a kind of arrangement reads: "Insurer insures Insured", "Partners are partners" for one role, or its name and roles without a verb. */
 const readsAs = (k: { name: string; verb: string; roles: { name: string }[] }) =>
-	k.roles.length >= 2 && k.verb ? `${k.roles[0].name} ${k.verb} ${k.roles[1].name}` : k.roles.length ? `${k.name}: ${listWords(k.roles.map((r) => r.name))}` : k.name;
+	k.roles.length >= 2 && k.verb ? `${k.roles[0].name} ${k.verb} ${k.roles[1].name}` : k.roles.length === 1 && k.verb && k.roles[0].name.trim() ? `${pluralName(k.roles[0].name.trim())} ${k.verb}` : k.roles.length ? `${k.name}: ${listWords(k.roles.map((r) => r.name))}` : k.name;
 
 /** A role's place, what it takes and its shares, in words: "Participant · takes any kind · holds shares, owning the subject". */
 const roleWords = (w: World, r: RoleInput) =>
@@ -1483,8 +1551,8 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 		]),
 	);
 	// Nothing to read yet without a name, unless a verb already joins two roles.
-	const reads = d.name.trim() || (d.roles.length >= 2 && d.verb.trim()) ? readsAs(d) : "";
-	const sentence: Node = reads ? { type: "text", text: `${reads}.` } : { type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured.", tone: "muted" };
+	const reads = d.name.trim() || (d.verb.trim() && (d.roles.length >= 2 || (d.roles.length === 1 && d.roles[0].name.trim()))) ? readsAs(d) : "";
+	const sentence: Node = reads ? { type: "text", text: `${reads}.` } : { type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured. With one role, as what those in it are: Partners are partners.", tone: "muted" };
 	const boxed = ctx.capabilities.has("ui.card-boxed") && { boxed: true };
 	return ui.dialog("arrangement-kind", {
 		values: { title: kind ? `Edit ${kind.name}` : "New kind of arrangement" },
@@ -1501,7 +1569,7 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 					({ type: "card", id: "kind-reads", title: "How it reads", tone: "info", ...boxed, children: [sentence] } satisfies Node),
 			ui.form("arrangement-kind-draft", {
 				values: { name: d.name, verb: d.verb, color: d.color, icon: iconValue(d.icon) },
-				fields: { name: { placeholder: "Guardianship, Partnership…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: iconField(ctx) },
+				fields: { name: { placeholder: "Guardianship, Tutoring…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: iconField(ctx) },
 				// Hosts without `ui.form-row` get the fields as rows (the SDK takes it out).
 				appearance: "row",
 			}),

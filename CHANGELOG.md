@@ -2,6 +2,19 @@
 
 ## Unreleased
 - **An arrangement's balance.** A financial account linked to an arrangement in Money (its Arrangement in World) shows in the arrangement's drawer, first: **Balance**, the account's balance as a large figure, with what's cleared under it and a button to open it in Money. Several linked accounts are listed under **Balances**, each with its own balance and opening in Money; they're never added up. and a change in Money shows within a moment. Needs a Money that provides the new `accounts` service and your permission for World to use it in Settings → Plugins → Services; until you allow it, the arrangement's Money card says how.
+- **An assistant can set your World up from what you say.** What an agent reads about World is rewritten for it:
+  - Each kind of arrangement comes with its roles, in order, and what each takes ("Roles: Insurer (takes Organization), Insured (what it's about), Policyholder (takes Person or Organization)"), and a role goes by its name. Before, an agent saw `role1` to `role6` and had to guess.
+  - Nothing World says is cut short any more. ToolBelt shortens what it shows an agent (a field's description to 400 characters, an action's to its first sentence, a term type's to 200), and about thirty of World's ran over, every type of term among them. They all fit now, and a test fails one that doesn't.
+  - It's a third smaller (about 68,000 characters, from 102,000). A term's roles were declared six times for each type; the types now share two sets.
+  - It says where things go: search before adding, who someone is to you is an arrangement, a birthday goes in Notes, something to do is a task in OnTrack, and an account number is passed only when you gave it in the conversation.
+  - It no longer lists your arrangements: Replaces and Part of take one by your words for it. Their choices no longer offer the arrangement itself.
+  - To an agent, Part of is `partOf`. It was `parent`, which is also a role's name, so "Parent" set the wrong field.
+- **Family.** Two new kinds of arrangement for who people are to each other: **Partnership** ("Sam and I are partners") and **Parenthood** ("Sam and I are parents of Robin and Alex"). A family is assembled from them: a couple is a partnership, parents with their children a parenthood, and each generation up one more ("Ilona and Viktor are parents of me"). A kind with one role reads as what those in it are. Updating upgrades your data (schema 7): the kinds are added after your own, and a kind of yours by one of those names stays yours.
+- You come last among those an arrangement is about, as you do among those it's by: "Ilona is a parent of Sam and me" (it read "me and Sam").
+- **Missing.** A filter on both screens for what isn't said yet: people and things in no arrangement; arrangements with no terms, no dates, or a role nobody is in.
+- **Add to role…**, in an arrangement's Dates & history, puts someone in a role with the days it holds in one step: Sam, a tenant from March 1; a co-owner until last year. It took adding them (from today) and then Edit dates.
+- **Remind me before.** Add term (a schedule, a deposit, a service interval, a renewal, a notice period), New arrangement and Add document take how many days before to be reminded, so the reminder isn't a second step. Edit document shows it and changes it.
+- "I am a member of City Gym": an arrangement with you alone as its subject read "I are members of".
 
 ## 0.7.0 — 2026-12-22
 - **Terms for real accounts, cards and mortgages.** Two new types of term and more to say in the others:

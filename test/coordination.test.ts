@@ -717,6 +717,80 @@ test("an older OnTrack (tasks before 1.3) gets reminder tasks without a link pol
 	expect(reminders.children[0]).toMatchObject({ type: "text", tone: "muted", text: expect.stringContaining("without a link") });
 });
 
+test("Remind me before is set in the step that adds a term, an arrangement or a document: no second change", async () => {
+	const made: Made[] = [];
+	await start({ tasks: ontrack(made) });
+	await host!.open(A);
+	await host!.open(T);
+	const fields = (s: string) => tree(s).dialog.children.filter((n: any) => n.type === "form").flatMap((f: any) => f.fields);
+	const remind = (s: string) => fields(s).find((f: any) => f.id === "remind");
+	// A term with due dates: parking, $50 on the 1st, reminded 20 days before each.
+	await host!.event(A, "add-term", { rowId: String(ids.lease) });
+	expect(remind(A)).toMatchObject({ label: "Remind me before", type: "number", value: null, placeholder: "No reminder", unit: "days", description: "Makes a task in OnTrack that many days before each time it's due." });
+	await host!.event(A, "field", { form: "term-head", field: "name", value: "Parking" });
+	await host!.event(A, "field", { form: "term-fields", field: "amount", value: { minor: 5_000, currency: "USD" } });
+	await host!.event(A, "field", { form: "term-fields", field: "due", value: "2027-01-01" });
+	await host!.event(A, "field", { form: "term-notes", field: "remind", value: 400 });
+	expect((await host!.event(A, "save-term", { dialog: "term-new" })).error).toContain("Remind me before: a whole number of days from 0 to 366, or empty for no reminder.");
+	expect(withWorld((w) => w.terms().map((t) => t.name))).not.toContain("Parking");
+	// An agent's number may come as text.
+	await host!.event(A, "field", { form: "term-notes", field: "remind", value: "20" });
+	const parking = Number(((await host!.event(A, "save-term", { dialog: "term-new" })) as any).data.id);
+	expect(withWorld((w) => reminderOf(w, parking, "occurrences"))).toMatchObject({ days: 20, active: true });
+	// A type with nothing to be reminded of has no such field; a renewal's is its arrangement's last day to cancel.
+	await host!.event(A, "add-term", { rowId: String(ids.lease) });
+	await host!.event(A, "field", { form: "term-head", field: "type", value: "identifier" });
+	expect(remind(A)).toBeUndefined();
+	await host!.event(A, "field", { form: "term-head", field: "type", value: "notice-period" });
+	expect(remind(A).description).toBe("Makes a task in OnTrack that many days before the last day to give notice.");
+	await host!.event(A, "field", { form: "term-fields", field: "noticeLength", value: 60 });
+	await host!.event(A, "field", { form: "term-notes", field: "remind", value: 10 });
+	expect((await host!.event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	expect(withWorld((w) => reminderOf(w, ids.lease, "notice-by"))).toMatchObject({ days: 10, active: true });
+	// A new arrangement that ends: reminded before its end; without Ends there's nothing to count back from.
+	await host!.event(A, "new-arrangement", {});
+	await host!.event(A, "field", { form: "arrangement-draft", field: "kind", value: "Membership" });
+	await host!.event(A, "field", { form: "arrangement-draft", field: "name", value: "Gym membership" });
+	await host!.event(A, "field", { form: "arrangement-draft", field: "role1", value: [{ key: String(ids.me) }] });
+	await host!.event(A, "field", { form: "arrangement-draft", field: "role2", value: [{ key: String(ids.insurer) }] });
+	await host!.event(A, "field", { form: "arrangement-draft", field: "remind", value: 5 });
+	expect((await host!.event(A, "save-arrangement", { dialog: "arrangement-new" })).error).toContain("A reminder counts back from Ends");
+	expect(withWorld((w) => w.arrangements().length)).toBe(3);
+	await host!.event(A, "field", { form: "arrangement-draft", field: "ends", value: "2026-12-22" });
+	const membership = Number(((await host!.event(A, "save-arrangement", { dialog: "arrangement-new" })) as any).data.id);
+	expect(withWorld((w) => reminderOf(w, membership, "ends"))).toMatchObject({ days: 5, active: true });
+	// A document that expires, as it's added; Edit shows the days, and emptying them turns the reminder off.
+	await host!.event(T, "add-document", { rowId: String(ids.car) });
+	await host!.event(T, "field", { form: "document-draft", field: "path", value: "/tmp/World test/registration.pdf" });
+	await host!.event(T, "field", { form: "document-draft", field: "title", value: "Registration" });
+	await host!.event(T, "field", { form: "document-draft", field: "remind", value: 30 });
+	expect((await host!.event(T, "save-document", { dialog: "document-new" })).error).toContain("A reminder counts back from Expires");
+	await host!.event(T, "field", { form: "document-draft", field: "expires", value: "2027-01-10" });
+	const registration = Number(((await host!.event(T, "save-document", { dialog: "document-new" })) as any).data.id);
+	expect(withWorld((w) => reminderOf(w, registration, "expires"))).toMatchObject({ days: 30, active: true });
+	await settled();
+	// Each made its task where one was due: the rent-like schedule's first date, the membership's end, the registration's expiry.
+	expect(made.map((m) => [m.title, m.due])).toEqual([
+		["Pay Parking, Jan 2027", "2027-01-01"],
+		["Gym membership ends", "2026-12-22"],
+		["Renew Registration", "2027-01-10"],
+	]);
+	await host!.event(T, "edit-document", { rowId: String(ids.car), list: "documents", item: String(registration) });
+	expect(remind(T).value).toBe(30);
+	// Saved as it was, nothing changes.
+	expect(await host!.event(T, "save-document-edit", { dialog: "document-edit" })).toMatchObject({ unchanged: true });
+	await host!.event(T, "edit-document", { rowId: String(ids.car), list: "documents", item: String(registration) });
+	await host!.event(T, "field", { form: "document-draft", field: "remind", value: null });
+	expect((await host!.event(T, "save-document-edit", { dialog: "document-edit" })).error).toBeUndefined();
+	expect(withWorld((w) => reminderOf(w, registration, "expires"))).toMatchObject({ days: 30, active: false });
+	// The policy had none: Edit turns one on.
+	await host!.event(T, "edit-document", { rowId: String(ids.car), list: "documents", item: String(ids.policy) });
+	expect(remind(T).value).toBeNull();
+	await host!.event(T, "field", { form: "document-draft", field: "remind", value: 7 });
+	await host!.event(T, "save-document-edit", { dialog: "document-edit" });
+	expect(withWorld((w) => reminderOf(w, ids.policy, "expires"))).toMatchObject({ days: 7, active: true });
+});
+
 test("a service interval, a last day to cancel, an end and a document's expiry each remind as set", async () => {
 	const made: Made[] = [];
 	await start({ tasks: ontrack(made) });

@@ -52,6 +52,8 @@ export const SAMPLE_ARRANGEMENTS: { kind: string; parties: SampleParty[][]; name
 	{ kind: "Insurance", parties: [["Harbor Mutual Insurance"], ["Blue hatchback"], ["Me"]], name: "Car insurance", starts: "2026-03-01", renews: "2027-03-01", notes: "Policy HM-2231-B.", replaces: "Car insurance 2025" },
 	{ kind: "Insurance", parties: [["Harbor Mutual Insurance"], ["Maple Street house"], ["Me", "Sam Rivera"]], name: "Home insurance", renews: "2027-09-01" },
 	{ kind: "Care", parties: [["Dr. Mira Okafor", "Lakeside Clinic"], ["Me"]], starts: "2020-01-10" },
+	// Family: who Sam is to the person.
+	{ kind: "Partnership", parties: [["Me", "Sam Rivera"]], starts: "2022-06-18" },
 	{ kind: "Service", parties: [["Northside Garage"], ["Blue hatchback"]], name: "Car servicing", starts: "2021-05-14" },
 	// A mortgage: the bank that lent, the two who borrowed, the company that collects the payments, and the house that secures it.
 	{ kind: "Loan", parties: [["Cedar Bank"], ["Me", "Sam Rivera"], ["Summit Loan Servicing"], ["Maple Street house"]], name: "Maple Street mortgage", starts: "2018-09-01", ends: "2043-09-01", notes: "Refinanced to a variable rate in 2023 (fictional)." },

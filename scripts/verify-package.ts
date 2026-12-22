@@ -1,7 +1,7 @@
 // Runs the built archive the way Toolbelt does: extracted into a temporary folder with no source
 // checkout or node_modules and a fresh data directory. Its screen renders with Me only; New and
 // Save add a thing of a kind, which the next render shows and world.sqlite keeps; then a clean
-// prepare and shutdown. Its migration then upgrades a World 0.1.0, a World 0.4.0 and a World 0.6.0
+// prepare and shutdown. Its migration then upgrades a World 0.1.0, a World 0.4.0, a World 0.6.0 and a World 0.7.0
 // database, as ToolBelt runs it.
 import { $ } from "bun";
 import { Database } from "bun:sqlite";
@@ -79,11 +79,11 @@ try {
 	db.close();
 	if (!vehicle || !kept.some((t) => t.name === "Blue hatchback" && t.kind === vehicle)) throw Error(`Expected world.sqlite to keep the new vehicle, got ${JSON.stringify(kept)}`);
 
-	// The migration, on copies of a World 0.1.0, a World 0.4.0, a schema 3 and 4 (unreleased) and two World 0.6.0
-	// databases in staged folders: the second 0.6.0 one has the person's own kind named "bank account" and their
-	// own "servicer" role on Loan.
+	// The migration, on copies of a World 0.1.0, a World 0.4.0, a schema 3 and 4 (unreleased), two World 0.6.0 and
+	// two World 0.7.0 databases in staged folders: the second 0.6.0 one has the person's own kind named "bank
+	// account" and their own "servicer" role on Loan, the second 0.7.0 one their own kind named "partnership".
 	if (!m.migration) throw Error("Expected the manifest to declare a migration");
-	for (const [fromVersion, fromSchema, fixture] of [["0.1.0", 1, "world-0.1.0"], ["0.4.0", 2, "world-0.4.0"], ["0.4.0", 3, "world-schema-3"], ["0.4.0", 4, "world-schema-4"], ["0.6.0", 5, "world-0.6.0"], ["0.6.0", 5, "world-0.6.0-own-kinds"]] as const) {
+	for (const [fromVersion, fromSchema, fixture] of [["0.1.0", 1, "world-0.1.0"], ["0.4.0", 2, "world-0.4.0"], ["0.4.0", 3, "world-schema-3"], ["0.4.0", 4, "world-schema-4"], ["0.6.0", 5, "world-0.6.0"], ["0.6.0", 5, "world-0.6.0-own-kinds"], ["0.7.0", 6, "world-0.7.0"], ["0.7.0", 6, "world-0.7.0-own-kinds"]] as const) {
 		const staged = join(root, `staged-${fixture}`);
 		mkdirSync(staged);
 		copyFileSync(`test/fixtures/${fixture}.sqlite`, join(staged, "world.sqlite"));
@@ -110,16 +110,19 @@ try {
 		// and what the person made themselves is as they made it.
 		const own = fixture === "world-0.6.0-own-kinds";
 		const roles = (name: string) => kinds.filter((k) => k.name.toLowerCase() === name.toLowerCase()).map((k) => [k.name, ...k.roles.map((r: any) => r.name)].join(", "));
+		// The family kinds are there once each too: the person's own "partnership" stays theirs.
 		const expected = {
 			Loan: own ? "Loan, Lender, Borrower, servicer" : "Loan, Lender, Borrower, Servicer, Secured by",
 			"Bank account": own ? "bank account, Customer, Institution" : "Bank account, Bank, Account holder",
 			"Credit card": "Credit card, Issuer, Cardholder",
+			Partnership: fixture === "world-0.7.0-own-kinds" ? "partnership, Senior partner, Junior partner" : "Partnership, Partner",
+			Parenthood: "Parenthood, Parent, Child",
 		};
 		for (const [name, want] of Object.entries(expected)) {
 			if (roles(name).length !== 1 || roles(name)[0] !== want) throw Error(`Expected the migration from ${fixture} to leave one ${name} kind (${want}), got ${JSON.stringify(roles(name))}`);
 		}
 	}
-	console.log("Clean package: screen, adding a thing, its revision in world.sqlite, prepare, shutdown and the migrations from World 0.1.0, 0.4.0, schemas 3 and 4 and World 0.6.0 pass.");
+	console.log("Clean package: screen, adding a thing, its revision in world.sqlite, prepare, shutdown and the migrations from World 0.1.0, 0.4.0, schemas 3 and 4 and World 0.6.0 and 0.7.0 pass.");
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }
