@@ -88,6 +88,10 @@ export const DEFAULT_ARRANGEMENT_KINDS: { name: string; verb: string; color: Hue
 	{ name: "Loan", verb: "lends to", color: "red", icon: "landmark", roles: [{ name: "Lender", participation: "participant" }, { name: "Borrower", participation: "participant" }, { name: "Servicer", participation: "participant", kinds: ["Organization"] }, { name: "Secured by", participation: "subject" }] },
 	{ name: "Bank account", verb: "holds an account for", color: "lime", icon: "wallet", roles: [{ name: "Bank", participation: "participant", kinds: ["Organization"] }, { name: "Account holder", participation: "participant", kinds: ["Person", "Organization"] }] },
 	{ name: "Credit card", verb: "issues a card to", color: "pink", icon: "credit-card", roles: [{ name: "Issuer", participation: "participant", kinds: ["Organization"] }, { name: "Cardholder", participation: "participant", kinds: ["Person", "Organization"] }] },
+	// Family: who people are to each other. Two of them have one role, which everyone in it shares (`title`).
+	{ name: "Partnership", verb: "are partners", color: "fuchsia", icon: "heart", roles: [{ name: "Partner", participation: "participant", kinds: ["Person"] }] },
+	{ name: "Parent and child", verb: "is a parent of", color: "orange", icon: "baby", roles: [{ name: "Parent", participation: "participant", kinds: ["Person"] }, { name: "Child", participation: "participant", kinds: ["Person"] }] },
+	{ name: "Family", verb: "are family", color: "violet", icon: "users", roles: [{ name: "Relative", participation: "participant", kinds: ["Person"] }] },
 ];
 
 // ── things ──────────────────────────────────────────────────────────────
@@ -212,6 +216,20 @@ export function pluralVerb(verb: string): string {
 	}
 	if (word === "are" && rest[0] === "a" && rest.length > 1) return ["are", `${rest[1]}s`, ...rest.slice(2)].join(" ");
 	return [word, ...rest].join(" ");
+}
+/** A verb for "I": "owns" → "own", "is a member of" → "am a member of", "was" stays. */
+export function selfVerb(verb: string): string {
+	const [first, ...rest] = verb.split(" ");
+	const word = { is: "am", was: "was" }[first.toLowerCase()] ?? pluralVerb(first);
+	return [word, ...rest].join(" ");
+}
+/** A role's name for several: "Partner" → "Partners", "Party" → "Parties", "Witness" → "Witnesses". */
+export function pluralName(name: string): string {
+	const irregular: Record<string, string> = { child: "children", person: "people" };
+	const known = irregular[name.toLowerCase()];
+	if (known) return /^[A-Z]/.test(name) ? known[0].toUpperCase() + known.slice(1) : known;
+	if (/[^aeiou]y$/i.test(name)) return `${name.slice(0, -1)}ies`;
+	return /(s|sh|ch|x|z)$/i.test(name) ? `${name}es` : `${name}s`;
 }
 
 export const listWords = (items: string[], and = "and") => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} ${and} ${items.at(-1)}`);
@@ -1511,7 +1529,9 @@ export class World {
 
 	/**
 	 * How an arrangement reads: its own name, or its first role's things, its kind's verb and its
-	 * second role's ("Harbor Mutual insures Blue hatchback"), or its kind with its parties.
+	 * second role's ("Harbor Mutual insures Blue hatchback"), or its kind with its parties. A kind
+	 * with one role reads as what the two or more in it are together ("Sam and I are partners"):
+	 * its verb is written for several, and isn't changed.
 	 */
 	title(a: Pick<ArrangementState, "name" | "kind" | "assignments">, labels = this.labels()): string {
 		if (a.name) return a.name;
@@ -1521,11 +1541,12 @@ export class World {
 		const plain = labels.get(self) === "Me";
 		const ids = (role?: Role) => (role ? this.inRole(a, role.id) : []);
 		const [first, second] = [ids(kind.roles[0]), ids(kind.roles[1])];
+		const me = plain && first.includes(self);
+		const subject = [...first.filter((id) => !me || id !== self).map((id) => labels.get(id) ?? "—"), ...(me ? ["I"] : [])];
+		if (kind.verb && kind.roles.length === 1 && first.length > 1) return `${listWords(subject)} ${kind.verb}`;
 		if (kind.verb && first.length && second.length) {
-			const me = plain && first.includes(self);
-			const subject = [...first.filter((id) => !me || id !== self).map((id) => labels.get(id) ?? "—"), ...(me ? ["I"] : [])];
 			const object = second.map((id) => (plain && id === self ? "me" : (labels.get(id) ?? "—")));
-			return `${listWords(subject)} ${first.length > 1 || me ? pluralVerb(kind.verb) : kind.verb} ${listWords(object)}`;
+			return `${listWords(subject)} ${first.length > 1 ? pluralVerb(kind.verb) : me ? selfVerb(kind.verb) : kind.verb} ${listWords(object)}`;
 		}
 		const all = this.parties(a).map((id) => labels.get(id) ?? "—");
 		return all.length ? `${kind.name}: ${listWords(all)}` : kind.name;

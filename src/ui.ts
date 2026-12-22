@@ -9,7 +9,7 @@ import { ARCHIVED, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts,
 import { NO_MONEY, type As, type MoneyView } from "./money";
 import { NO_BALANCES, type BalancesView, type LinkedAccount } from "./balances";
 import type { Task } from "./services";
-import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
+import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, pluralName, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
 import { currencyChoices, daysBetween, decimalsOf, moneyWords, nearDateWords, nearStyle, numberWords, preferences, suggestedUnits } from "./format";
 import { formId, IDENTIFIER, parseFields, roleFieldId, rolesNeeded, shown as fieldShown, switchValue, TERM_FACT_CHOICES, TERM_REF_FIELDS, termRefFieldId, termRefs, termType, type RawFields, type TermField, type TermRef } from "./terms";
 import { parseRecurrence } from "@toolbelt/sdk";
@@ -1396,9 +1396,9 @@ function moveDialog(w: World, d: MoveDraft) {
 	});
 }
 
-/** How a kind of arrangement reads: "Insurer insures Insured", or its name and roles without a verb. */
+/** How a kind of arrangement reads: "Insurer insures Insured", "Partners are partners" for one role, or its name and roles without a verb. */
 const readsAs = (k: { name: string; verb: string; roles: { name: string }[] }) =>
-	k.roles.length >= 2 && k.verb ? `${k.roles[0].name} ${k.verb} ${k.roles[1].name}` : k.roles.length ? `${k.name}: ${listWords(k.roles.map((r) => r.name))}` : k.name;
+	k.roles.length >= 2 && k.verb ? `${k.roles[0].name} ${k.verb} ${k.roles[1].name}` : k.roles.length === 1 && k.verb && k.roles[0].name.trim() ? `${pluralName(k.roles[0].name.trim())} ${k.verb}` : k.roles.length ? `${k.name}: ${listWords(k.roles.map((r) => r.name))}` : k.name;
 
 /** A role's place, what it takes and its shares, in words: "Participant · takes any kind · holds shares, owning the subject". */
 const roleWords = (w: World, r: RoleInput) =>
@@ -1483,8 +1483,8 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 		]),
 	);
 	// Nothing to read yet without a name, unless a verb already joins two roles.
-	const reads = d.name.trim() || (d.roles.length >= 2 && d.verb.trim()) ? readsAs(d) : "";
-	const sentence: Node = reads ? { type: "text", text: `${reads}.` } : { type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured.", tone: "muted" };
+	const reads = d.name.trim() || (d.verb.trim() && (d.roles.length >= 2 || (d.roles.length === 1 && d.roles[0].name.trim()))) ? readsAs(d) : "";
+	const sentence: Node = reads ? { type: "text", text: `${reads}.` } : { type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured. With one role, as what those in it are: Partners are partners.", tone: "muted" };
 	const boxed = ctx.capabilities.has("ui.card-boxed") && { boxed: true };
 	return ui.dialog("arrangement-kind", {
 		values: { title: kind ? `Edit ${kind.name}` : "New kind of arrangement" },
@@ -1501,7 +1501,7 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 					({ type: "card", id: "kind-reads", title: "How it reads", tone: "info", ...boxed, children: [sentence] } satisfies Node),
 			ui.form("arrangement-kind-draft", {
 				values: { name: d.name, verb: d.verb, color: d.color, icon: iconValue(d.icon) },
-				fields: { name: { placeholder: "Guardianship, Partnership…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: iconField(ctx) },
+				fields: { name: { placeholder: "Guardianship, Tutoring…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: iconField(ctx) },
 				// Hosts without `ui.form-row` get the fields as rows (the SDK takes it out).
 				appearance: "row",
 			}),

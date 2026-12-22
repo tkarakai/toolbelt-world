@@ -557,7 +557,7 @@ test("deleting an unused kind is one step; a used one asks where its things go",
 test("Kinds of arrangement has no drawers: its columns say how each reads, its roles with what they take, and how many there are", async () => {
 	await start(insured);
 	await host!.open(S);
-	expect(titles(AK)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Bank account", "Credit card"]);
+	expect(titles(AK)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Bank account", "Credit card", "Partnership", "Parent and child", "Family"]);
 	expect(table(AK).columns.map((c: any) => c.title)).toEqual(["Kind", "Reads as", "Roles", "Arrangements"]);
 	const ins = row(AK, "Insurance");
 	expect(ins.pane).toBeUndefined();
@@ -739,7 +739,7 @@ test("a new kind of arrangement starts with a Party and a Subject; a used one is
 	// The dialog starts with how an arrangement of the kind reads, in a box: nothing yet, so it says how it will.
 	const kindReads = () => tree(AK).dialog.children.find((n: any) => n.type === "card" && n.id === "kind-reads");
 	expect(tree(AK).dialog.children[0]).toMatchObject({ type: "card", id: "kind-reads", title: "How it reads", tone: "info" });
-	expect(kindReads().children).toEqual([{ type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured.", tone: "muted" }]);
+	expect(kindReads().children).toEqual([{ type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured. With one role, as what those in it are: Partners are partners.", tone: "muted" }]);
 	await event(AK, "field", { form: "arrangement-kind-draft", field: "name", value: "Guardianship" });
 	// Without a verb it reads as its name and roles.
 	expect(kindReads().children).toEqual([{ type: "text", text: "Guardianship: Party and Subject." }]);
