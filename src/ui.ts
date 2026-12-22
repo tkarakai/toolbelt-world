@@ -1298,12 +1298,16 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 				...(r.shares && r.participation !== "subject" ? [[`owns${i + 1}`, { label: `${r.name} owns the subject`, description: "Its shares are ownership", indent: true }]] : []),
 			]),
 		);
+	// Nothing to read yet without a name, unless a verb already joins two roles.
+	const reads = d.name.trim() || (d.roles.length >= 2 && d.verb.trim()) ? readsAs(d) : "";
 	return ui.dialog("arrangement-kind", {
 		values: { title: kind ? `Edit ${kind.name}` : "New kind of arrangement" },
 		facts,
 		submit: { label: "Save", ...(losses.length && { confirm: `${who}${people > 4 ? " and others" : ""} ${people === 1 ? "leaves" : "leave"} ${plural(arrangements, `${kind!.name.toLowerCase()} arrangement`)}: ${listWords(gone)} ${gone.length === 1 ? "is" : "are"} removed. Save anyway?` }) },
 		children: [
 			...errorText(d.error),
+			// How an arrangement of this kind reads, first and apart from the fields, as a term's dialog says its type.
+			{ type: "card", id: "kind-reads", title: "How it reads", tone: "info", ...(ctx.capabilities.has("ui.card-boxed") && { boxed: true }), children: [reads ? { type: "text", text: `${reads}.` } : { type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured.", tone: "muted" }] } satisfies Node,
 			ui.form("arrangement-kind-draft", {
 				values: { name: d.name, verb: d.verb, color: d.color, icon: iconValue(d.icon) },
 				fields: { name: { placeholder: "Guardianship, Partnership…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: { keys: iconKeys(ctx), required: true } },
@@ -1322,7 +1326,6 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 						{ type: "list", id: "losses", items: losses.map((l) => ({ id: `${l.arrangement.id}-${l.assignment.id}`, title: labels.get(l.assignment.thing) ?? "—", subtitle: `${l.role} in ${w.title(l.arrangement, labels)}`, icon: "user-minus" })) } satisfies Node,
 					]
 				: []),
-			{ type: "text", text: `Reads as: ${readsAs(d)}.`, tone: "muted" },
 		],
 	});
 }

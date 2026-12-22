@@ -2,6 +2,7 @@
 
 ## Unreleased
 - **A term's dialog says what type of term it is, first.** Add term, Edit and Change from a date start with a tinted box named by the type (Commitment schedule, Interest rate, Loan…) that holds how the term reads as you fill it in: "Tenants pay Landlord $2,000.00 monthly from Jan 1, 2027." Until it reads, the box says what that type is for. Edit and Change from a date never showed the type before, and the sentence was the dialog's last line ("Reads: …").
+- **A kind of arrangement's dialog shows how it reads, first,** in the same tinted box: "Insurer insures Insured." It was the dialog's last line, under every role's settings.
 - **Each type of term has its own icon:** a calendar with a clock for a commitment schedule, a percent sign for an interest rate, a hand with coins for a loan, a padlock for a deposit, a receipt for a billing rate, an hourglass for a notice period, arrows in a circle for a renewal and a wrench for a service interval. An arrangement's Terms list shows them (every term had the same receipt), and so do its Payments and Reminders, where the pill beside each row already says Settled, Overdue, On or Off. The last day to cancel has the renewal's icon and the end a crossed-out calendar. OnTrack's pickers show a payment or a service with its term's icon.
 
 ## 0.6.0 — 2026-12-21

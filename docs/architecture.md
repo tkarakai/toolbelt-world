@@ -536,8 +536,11 @@ changes nothing until Save, which records each field it changed on the row. On a
   emptying it is refused either way. Delete is at once for an unused kind, else through
   `kind-delete`, which asks for the kind its things move to.
 - **Kinds of arrangement**: the table `arrangement-kinds`: Kind, Reads as, Roles (a pill each in
-  the role's color; hovering one says its place and what it takes) and Arrangements. The `arrangement-kind` dialog:
-  `arrangement-kind-draft` (Name, Reads as, Color, Icon), then `arrangement-kind-roles`: Roles as
+  the role's color; hovering one says its place and what it takes) and Arrangements. The `arrangement-kind` dialog starts,
+  as a term's does, with a box (the card `kind-reads`, How it reads, tone `info`, `boxed` with
+  `ui.card-boxed`) holding how an arrangement of the kind reads as it's filled in ("Insurer
+  insures Insured."; its name and roles without a verb; a muted line saying how until it has a
+  name), then `arrangement-kind-draft` (Name, Reads as, Color, Icon), then `arrangement-kind-roles`: Roles as
   an `options` field (`ui.options-field`: renamed in place, added, removed, dragged; each item
   counts who is in it now; with `colors` each item's dot opens the swatches, and a new item comes
   with the hue the host gives it, the list's least used), and for each role in the list, Place (`placeN`, Participant or Subject as a segmented control), Takes (`takesN`),

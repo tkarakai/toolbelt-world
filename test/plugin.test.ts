@@ -580,6 +580,7 @@ test("Edit opens a kind of arrangement with its roles: renamed, added, moved and
 	await event(AK, "edit-arrangement-kind", { rowId: ins });
 	const roles = () => tree(AK).dialog.children.find((n: any) => n.type === "form" && n.id === "arrangement-kind-roles");
 	expect(tree(AK).dialog).toMatchObject({ id: "arrangement-kind", title: "Edit Insurance" });
+	expect(tree(AK).dialog.children[0]).toMatchObject({ type: "card", id: "kind-reads", title: "How it reads", children: [{ type: "text", text: "Insurer insures Insured." }] });
 	// The list counts who is in each role now, each with its color's dot to pick another.
 	expect(roles().fields[0]).toMatchObject({ colors: true, reorder: true });
 	expect(roles().fields[0].value).toEqual([
@@ -683,8 +684,17 @@ test("a new kind of arrangement starts with a Party and a Subject; a used one is
 	await start(insured);
 	await host!.open(S);
 	await event(AK, "new-arrangement-kind", {});
+	// The dialog starts with how an arrangement of the kind reads, in a box: nothing yet, so it says how it will.
+	const kindReads = () => tree(AK).dialog.children.find((n: any) => n.type === "card" && n.id === "kind-reads");
+	expect(tree(AK).dialog.children[0]).toMatchObject({ type: "card", id: "kind-reads", title: "How it reads", tone: "info" });
+	expect(kindReads().children).toEqual([{ type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured.", tone: "muted" }]);
 	await event(AK, "field", { form: "arrangement-kind-draft", field: "name", value: "Guardianship" });
+	// Without a verb it reads as its name and roles.
+	expect(kindReads().children).toEqual([{ type: "text", text: "Guardianship: Party and Subject." }]);
 	await event(AK, "field", { form: "arrangement-kind-draft", field: "verb", value: "looks after" });
+	expect(kindReads().children).toEqual([{ type: "text", text: "Party looks after Subject." }]);
+	// It was the dialog's last line: now the roles' form is.
+	expect(tree(AK).dialog.children.at(-1).type).toBe("form");
 	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBeUndefined();
 	expect(row(AK, "Guardianship").cells.reads).toBe("Party looks after Subject");
 	const lease = row(AK, "Lease");
