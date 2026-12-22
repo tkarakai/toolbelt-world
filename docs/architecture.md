@@ -1047,9 +1047,9 @@ account's icon. Both forms open an account with `open-money-account`, which navi
 `ctx.navigate(screen, { plugin: <the provider>, select })`.
 
 - **One account** (the usual case): **Balance**, with the account's name as its description (none when it reads as the
-  arrangement's name, the drawer's title, case and spacing aside) and
-  one figure (`stats`), Balance (typed money). It is alone so it gets the drawer's width: a
-  mortgage's "-$255,598.63" doesn't fit two to a row in a 340 px drawer. Its hint says "Cleared …"
+  arrangement's name, the drawer's title, case and spacing aside) and one figure (`stats`): the
+  balance (typed money), without a label, as the card's title says it. It is alone so it gets the
+  drawer's width: a mortgage's "-$255,598.63" doesn't fit two to a row in a 340 px drawer. Its hint says "Cleared …"
   (or "All cleared"), then the kind, the chart of accounts and "Archived" for one the person
   archived. With `navigate.plugins` the card's button, Open in Money, opens it (no `item`: the
   only account).

@@ -875,7 +875,7 @@ test("Balance card: the accounts linked to an arrangement in Money with their ba
 	expect(insurance.pane.findIndex((n: any) => n === balance)).toBe(1);
 	// One account: its balance as one figure, what's cleared under it; the card names the account.
 	expect([balance.icon, balance.description]).toEqual(["landmark", "Everyday checking"]);
-	expect(balance.children[0]).toEqual({ type: "stats", items: [{ label: "Balance", value: "€3,987.01", hint: "Cleared €3,000.00 · Checking · Personal" }] });
+	expect(balance.children[0]).toEqual({ type: "stats", items: [{ label: "", value: "€3,987.01", hint: "Cleared €3,000.00 · Checking · Personal" }] });
 	// An arrangement nothing is linked to has no card.
 	expect(tree(A).children[0].rows.filter((r: any) => r.pane.some((n: any) => n.id === "balances")).map((r: any) => r.cells.title.text)).toEqual(["Car insurance"]);
 	// The card's button opens it where Money shows it; the provider is whoever serves `accounts` now.
@@ -916,7 +916,7 @@ test("Balance card: the accounts linked to an arrangement in Money with their ba
 	await host!.serviceChange("accounts", { ids: [String(ids.insurance)] });
 	await host!.idle();
 	await host!.open(A);
-	expect(card(row(A, "Car insurance"), "Balance").children[0].items).toEqual([{ label: "Balance", value: "€3,967.01", hint: "All cleared · Checking · Personal" }]);
+	expect(card(row(A, "Car insurance"), "Balance").children[0].items).toEqual([{ label: "", value: "€3,967.01", hint: "All cleared · Checking · Personal" }]);
 });
 
 test("Balance card: not allowed, the Money card says how to allow it; without Money or when it fails, no card", async () => {

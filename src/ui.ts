@@ -578,7 +578,8 @@ function balancesCard(view: BalancesView, id: number, title: string, ctx: Contex
 				children: [
 					{
 						type: "stats",
-						items: [{ label: "Balance", value: typed.money(a.balance, a.currency), hint: `${a.cleared === a.balance ? "All cleared" : `Cleared ${moneyWords(a.cleared, a.currency)}`} · ${about(a)}` }],
+						// No label: the card's title, right above, already says "Balance".
+						items: [{ label: "", value: typed.money(a.balance, a.currency), hint: `${a.cleared === a.balance ? "All cleared" : `Cleared ${moneyWords(a.cleared, a.currency)}`} · ${about(a)}` }],
 					},
 					...errors,
 				],
