@@ -1,6 +1,6 @@
 {
   "name": "toolbelt-world",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "The people, things and arrangements in your life and what happened to them, beside OnTrack. A Toolbelt plugin.",
   "type": "module",
