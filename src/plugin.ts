@@ -1545,7 +1545,7 @@ export function world(options: Options = {}): PluginDefinition {
 					return;
 				case "field": {
 					const { form, field, value, rowId } = payload ?? {};
-					if (typeof form === "string" && (form.endsWith("-draft") || form === "arrangement-kind-roles" || form === "term-head" || form === "term-fields" || form === "term-notes")) return draftField(k, field, value, ctx);
+					if (typeof form === "string" && (form.endsWith("-draft") || form === "arrangement-kind-roles" || form === "term-type" || form === "term-head" || form === "term-fields" || form === "term-notes")) return draftField(k, field, value, ctx);
 					const done = (r: { before: unknown; after: unknown } | undefined) => {
 						ctx.invalidate();
 						return r && r.before === r.after ? { unchanged: true } : undefined;

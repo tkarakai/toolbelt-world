@@ -599,12 +599,13 @@ by the person's words) and Notes. Then **Tasks** and **Terms**
 - New arrangement starts empty, Name first and no kind; choosing a kind shows its roles, and a
   Kind typed as a new name shows a new kind's roles and adds the kind on Save.
 - **The term dialogs** (`term-new` "Add term", `term-edit` "Edit Rent", `term-change` "Change Rent
-  from a date") start with which type of term it is, since a title names only the term: a box
+  from a date") start with which type of term it is, since a title names only the term. Add term's
+  first field picks it (the form `term-type`: Type, a select over `term-types`; changing it starts
+  the type's fields again from its `initial`). Then, first in the other two, comes a box
   (the card `term-type`, tone `info`, `boxed` with `ui.card-boxed`) titled by the type's label,
   holding how the whole term would read as it's filled in ("Tenants pay Landlord $2,000.00 monthly
   from Jan 1, 2027."), or, until its fields make sense, the type's `summary` in muted text. A
-  refusal comes before it. They share three forms. `term-head`: Type (new only, a select over `term-types`; changing
-  it starts its fields again from the type's `initial`), Name (new and edit), Period on
+  refusal comes before it. They share three forms. `term-head`: Name (new and edit), Period on
   (edit: the day whose period it corrects, today unless set; changing it loads that period) and
   From (edit: when that period starts; change: from when the new fields hold, which loads the
   fields in effect that day until one is changed). `term-fields`: the type's fields, each shown by

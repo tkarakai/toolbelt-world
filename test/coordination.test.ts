@@ -739,9 +739,9 @@ test("Remind me before is set in the step that adds a term, an arrangement or a 
 	expect(withWorld((w) => reminderOf(w, parking, "occurrences"))).toMatchObject({ days: 20, active: true });
 	// A type with nothing to be reminded of has no such field; a renewal's is its arrangement's last day to cancel.
 	await host!.event(A, "add-term", { rowId: String(ids.lease) });
-	await host!.event(A, "field", { form: "term-head", field: "type", value: "identifier" });
+	await host!.event(A, "field", { form: "term-type", field: "type", value: "identifier" });
 	expect(remind(A)).toBeUndefined();
-	await host!.event(A, "field", { form: "term-head", field: "type", value: "notice-period" });
+	await host!.event(A, "field", { form: "term-type", field: "type", value: "notice-period" });
 	expect(remind(A).description).toBe("Makes a task in OnTrack that many days before the last day to give notice.");
 	await host!.event(A, "field", { form: "term-fields", field: "noticeLength", value: 60 });
 	await host!.event(A, "field", { form: "term-notes", field: "remind", value: 10 });

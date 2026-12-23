@@ -434,7 +434,7 @@ export const ui = declarePlugin({
 				shares: { describe: "The role chosen carries shares: field share shows." },
 			},
 		},
-		"term-new": { title: "Add term", forms: ["term-head", "term-fields", "term-notes"], submit: ["save-term"], facts: TERM_DIALOG_FACTS },
+		"term-new": { title: "Add term", forms: ["term-type", "term-head", "term-fields", "term-notes"], submit: ["save-term"], facts: TERM_DIALOG_FACTS },
 		"term-edit": { title: "Edit {name}", forms: ["term-head", "term-fields", "term-notes"], submit: ["save-term-edit"], facts: TERM_DIALOG_FACTS },
 		"term-change": { title: "Change {name} from a date", forms: ["term-head", "term-fields", "term-notes"], submit: ["save-term-change"], facts: TERM_DIALOG_FACTS },
 		kind: { title: "{title}", forms: ["kind-draft"], submit: ["save-kind"] },
@@ -524,11 +524,16 @@ export const ui = declarePlugin({
 						share: { label: "Share", type: "number" as const, when: { shares: true }, describe: "Its share of the role as a percentage, as Edit dates takes it." },
 					},
 				},
-				// A term's dialogs: its name and notes (and type, when new), then its type's fields.
-				"term-head": {
+				// A term's dialogs: its type (when new), its name, its type's fields, then its notes.
+				"term-type": {
 					effect: "view",
 					fields: {
 						type: { label: "Type", type: "select", options: { vocabulary: "term-types" }, when: { mode: "new" }, required: true, describe: 'What kind of term it is, by its label or id (Vocabulary "term-types" says what each is for): its fields follow.' },
+					},
+				},
+				"term-head": {
+					effect: "view",
+					fields: {
 						name: { label: "Name", type: "text", when: { mode: ["new", "edit"], termType: NAMED_FREELY }, describe: "What the person calls it (Rent, Premium, Deposit); its type's name when empty." },
 						idName: { label: "Name", type: "combobox", options: IDENTIFIER_NAMES.map((n) => ({ value: n, label: n })), freeform: true, when: { mode: ["new", "edit"], termType: IDENTIFIER.id }, describe: `What a number or ID is: one of the common names (${IDENTIFIER_NAMES.join(", ")}) or any other text. Left empty, it's named ${IDENTIFIER_NAMES[0]}.` },
 						at: { label: "Period on", type: "datetime", time: false, when: { mode: "edit" }, describe: "A day in the period to correct: its fields show (the period in effect today unless set)." },

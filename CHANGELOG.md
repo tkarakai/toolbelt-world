@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Add term starts with Type.** The type of term is the dialog's first field, above the box that says how the term reads, since everything below follows from it.
 
 ## 0.9.0 — 2026-12-23
 - **An assistant asks about what you didn't say, and can lead you through setting World up.** World now tells an assistant how to work in it: what is a person or thing and what an arrangement between them, the order to record a new one in, to record only what you said, and to ask one short question after a change about what such an arrangement usually has (for a card: its limit, statement day, payment due day and rate). Say "lead me through setting up my world" and it goes through your life by areas: home, vehicles, money, insurance, family, pets, health, work, memberships. Telling it everything in one message works too. Needs ToolBelt 0.55.0.

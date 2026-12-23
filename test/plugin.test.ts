@@ -1350,11 +1350,13 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 		{ value: "3", label: "Leased" },
 	]);
 	// The dialog starts with which type of term it is, in a box of its own; until it reads, what the type says.
-	expect(dialog.children[0]).toMatchObject({ type: "card", id: "term-type", title: "Commitment schedule", tone: "info", boxed: true });
+	// What picks that type comes before it, as the dialog's first field.
+	expect(dialog.children[0]).toMatchObject({ type: "form", id: "term-type", fields: [{ id: "type" }] });
+	expect(dialog.children[1]).toMatchObject({ type: "card", id: "term-type", title: "Commitment schedule", tone: "info", boxed: true });
 	expect(typeCard()).toEqual(["Commitment schedule", "Who pays whom, how much and how often.", "muted"]);
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toContain("Give the amount, or mark it variable.");
 	// A refusal comes first, then the type.
-	expect(tree(A).dialog.children.slice(0, 2).map((n: any) => n.type)).toEqual(["text", "card"]);
+	expect(tree(A).dialog.children.slice(0, 3).map((n: any) => n.type)).toEqual(["text", "form", "card"]);
 	await event(A, "field", { form: "term-head", field: "name", value: "Rent" });
 	await event(A, "field", { form: "term-fields", field: "amount", value: { minor: 200_000, currency: "USD" } });
 	// How it reads shows under the type's name as it's filled in, and no longer at the end.
@@ -1384,7 +1386,7 @@ test("a term's short choices are segmented controls; a host without them gets dr
 	const segmented = (caps: string[]) => async () => {
 		await start(leased, { caps });
 		await event(A, "add-term", { rowId: row(A, "Oak lease").id });
-		await event(A, "field", { form: "term-head", field: "type", value: "loan" });
+		await event(A, "field", { form: "term-type", field: "type", value: "loan" });
 		const fields = tree(A).dialog.children.flatMap((n: any) => (n.type === "form" ? n.fields : []));
 		const out = Object.fromEntries(fields.filter((f: any) => f.type === "select" && !["lender", "borrower"].includes(f.id)).map((f: any) => [f.id, [f.appearance ?? "dropdown", f.value]]));
 		host!.close();
@@ -1453,7 +1455,7 @@ const dialogField = (id: string) => tree(A).dialog.children.filter((n: any) => n
 /** Opens Add term on Oak lease with a type, sets these fields and saves; returns Save's answer. */
 async function addTerm(type: string, fields: Record<string, unknown>) {
 	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
-	await event(A, "field", { form: "term-head", field: "type", value: type });
+	await event(A, "field", { form: "term-type", field: "type", value: type });
 	for (const [field, value] of Object.entries(fields)) await event(A, "field", { form: field === "name" ? "term-head" : "term-fields", field, value });
 	return event(A, "save-term", { dialog: "term-new" });
 }
@@ -1554,7 +1556,7 @@ test("an assistant's second term of the same name is refused, pointing at the fi
 	// An assistant's copy: the same name again is a detail of the one there.
 	await host!.open(A, AGENT);
 	await agentEvent(A, "add-term", { rowId: row(A, "Oak lease").id });
-	await agentEvent(A, "field", { form: "term-head", field: "type", value: "deposit" });
+	await agentEvent(A, "field", { form: "term-type", field: "type", value: "deposit" });
 	await agentEvent(A, "field", { form: "term-fields", field: "depositAmount", value: { minor: 50_000, currency: "USD" } });
 	const refused = await agentEvent(A, "save-term", { dialog: "term-new" });
 	expect(refused.error).toContain('It already has a term named Deposit. To add a detail to that one or correct it, use its Edit (item "Deposit")');
@@ -1564,7 +1566,7 @@ test("an assistant's second term of the same name is refused, pointing at the fi
 	// A renewal (and a credit line) is one term, whatever a second is named: its details are that term's fields.
 	const renewal = async (name: string) => {
 		await agentEvent(A, "add-term", { rowId: row(A, "Oak lease").id });
-		await agentEvent(A, "field", { form: "term-head", field: "type", value: "renewal" });
+		await agentEvent(A, "field", { form: "term-type", field: "type", value: "renewal" });
 		await agentEvent(A, "field", { form: "term-head", field: "name", value: name });
 		return agentEvent(A, "save-term", { dialog: "term-new" });
 	};
@@ -1580,7 +1582,7 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
 	expect(nodeIn(tree(A).dialog.children, "form").fields.find((f: any) => f.id === "type")).toMatchObject({ type: "select", value: "commitment-schedule" });
 	// A deposit: Landlord holds it, Tenants paid it, refundable, due from the lease's start; its amount's placeholder in the currency's way.
-	await event(A, "field", { form: "term-head", field: "type", value: "deposit" });
+	await event(A, "field", { form: "term-type", field: "type", value: "deposit" });
 	expect(dialogFields()).toEqual({
 		type: ["Type", "deposit"],
 		name: ["Name", ""],
@@ -1599,7 +1601,7 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
 	// A notice period: given by either party unless a role is chosen.
 	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
-	await event(A, "field", { form: "term-head", field: "type", value: "notice-period" });
+	await event(A, "field", { form: "term-type", field: "type", value: "notice-period" });
 	expect(typeCard()).toEqual(["Notice period", "How much notice must be given, by whom, for what and how.", "muted"]);
 	expect(dialogField("noticeBy")).toMatchObject({ value: "0", options: [{ value: "0", label: "Either party" }, { value: "1", label: "Landlord" }, { value: "2", label: "Tenant" }, { value: "3", label: "Leased" }] });
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toContain("Give the notice's length");
@@ -1607,7 +1609,7 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
 	// A renewal: its notice shows only while it renews automatically.
 	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
-	await event(A, "field", { form: "term-head", field: "type", value: "renewal" });
+	await event(A, "field", { form: "term-type", field: "type", value: "renewal" });
 	expect(tree(A).dialog.facts).toMatchObject({ termType: "renewal", autoRenews: true });
 	expect(Object.keys(dialogFields())).toEqual(["type", "name", "autoRenews", "renewalMonths", "renewalUnit", "cancelNotice", "cancelNoticeUnit", "remind", "notes"]);
 	// It renews for a year to start with: a number with months or years beside it.
@@ -1620,7 +1622,7 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
 	// An interest rate: Index and margin shows only while it's variable.
 	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
-	await event(A, "field", { form: "term-head", field: "type", value: "interest-rate" });
+	await event(A, "field", { form: "term-type", field: "type", value: "interest-rate" });
 	await event(A, "field", { form: "term-fields", field: "rateOn", value: "borrowing" });
 	expect(tree(A).dialog.facts).toMatchObject({ termType: "interest-rate", rateType: "fixed" });
 	expect(dialogField("rateIndex")).toBeUndefined();
@@ -1633,7 +1635,7 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
 	// A loan: its term in months, or until a date.
 	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
-	await event(A, "field", { form: "term-head", field: "type", value: "loan" });
+	await event(A, "field", { form: "term-type", field: "type", value: "loan" });
 	expect(tree(A).dialog.facts.loanTermBy).toBe("months");
 	expect([dialogField("loanMonths")?.label, dialogField("maturity")]).toEqual(["Months", undefined]);
 	await event(A, "field", { form: "term-fields", field: "loanTermBy", value: "maturity" });
@@ -1647,7 +1649,7 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	expect((await addTerm("billing-rate", { billingAmount: { minor: 9_500, currency: "USD" } })).error).toBeUndefined();
 	// A service interval: a reading chosen brings its unit.
 	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
-	await event(A, "field", { form: "term-head", field: "type", value: "service-interval" });
+	await event(A, "field", { form: "term-type", field: "type", value: "service-interval" });
 	expect(dialogField("serviceQuantity")).toMatchObject({ type: "combobox", placeholder: "Odometer", freeform: true, options: [{ value: "Boiler hours", label: "Boiler hours" }] });
 	await event(A, "field", { form: "term-fields", field: "serviceWhat", value: "Boiler inspection" });
 	await event(A, "field", { form: "term-fields", field: "serviceQuantity", value: "Boiler hours" });
@@ -1689,7 +1691,7 @@ function banked(w: World) {
 /** Opens Add term on an arrangement with a type. */
 async function openTerm(title: string, type: string) {
 	await event(A, "add-term", { rowId: row(A, title).id });
-	await event(A, "field", { form: "term-head", field: "type", value: type });
+	await event(A, "field", { form: "term-type", field: "type", value: type });
 }
 const setField = (field: string, value: unknown) => event(A, "field", { form: "term-fields", field, value });
 const termsOf = (title: string) => nodeIn(row(A, title).pane, "card", "Terms").children[0].items;
