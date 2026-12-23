@@ -8,7 +8,7 @@ import { DEFAULT_PREFERENCES, PERSON, type Preferences } from "@toolbelt/sdk";
 import { fakeHost } from "@toolbelt/sdk/testing";
 import { ARRANGEMENTS, EVENTS, SETTINGS, surface, THINGS } from "../src/declared";
 import { World } from "../src/model";
-import { world } from "../src/plugin";
+import { namedAlike, world } from "../src/plugin";
 import { SAMPLE, SAMPLE_ARRANGEMENTS, SAMPLE_DOCUMENTS, SAMPLE_EVENTS, SAMPLE_MEASUREMENTS } from "../src/sample";
 import { Store } from "../src/store";
 import { TERM_TYPES } from "../src/terms";
@@ -1333,8 +1333,8 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 		name: ["Name", ""],
 		remind: ["Remind me before", null],
 		notes: ["Notes", ""],
-		roleA: ["Pays", "2"],
-		roleB: ["Receives", "1"],
+		pays: ["Pays", "2"],
+		receives: ["Receives", "1"],
 		variable: ["Fixed or variable", "fixed"],
 		amount: ["Amount", null],
 		recurrence: ["Repeats", { freq: "monthly", interval: 1 }],
@@ -1343,7 +1343,7 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 		graceDays: ["Late after", null],
 		lateFee: ["Late fee", ""],
 	});
-	const pays = dialog.children.find((n: any) => n.type === "form" && n.fields.some((f: any) => f.id === "roleA")).fields[0];
+	const pays = dialog.children.find((n: any) => n.type === "form" && n.fields.some((f: any) => f.id === "pays")).fields[0];
 	expect(pays.options).toEqual([
 		{ value: "1", label: "Landlord" },
 		{ value: "2", label: "Tenant" },
@@ -1372,7 +1372,7 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 	expect([amountKind.type, amountKind.appearance, amountKind.options.map((o: any) => o.label)]).toEqual(["select", "segmented", ["Fixed", "Variable"]]);
 	await event(A, "field", { form: "term-fields", field: "variable", value: "variable" });
 	expect(tree(A).dialog.facts.variable).toBe(true);
-	expect(Object.keys(dialogFields())).toEqual(["type", "name", "roleA", "roleB", "variable", "estimate", "recurrence", "due", "autopay", "graceDays", "lateFee", "remind", "notes"]);
+	expect(Object.keys(dialogFields())).toEqual(["type", "name", "pays", "receives", "variable", "estimate", "recurrence", "due", "autopay", "graceDays", "lateFee", "remind", "notes"]);
 	await event(A, "field", { form: "term-fields", field: "recurrence", value: null });
 	await event(A, "field", { form: "term-head", field: "name", value: "Repairs" });
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
@@ -1386,7 +1386,7 @@ test("a term's short choices are segmented controls; a host without them gets dr
 		await event(A, "add-term", { rowId: row(A, "Oak lease").id });
 		await event(A, "field", { form: "term-head", field: "type", value: "loan" });
 		const fields = tree(A).dialog.children.flatMap((n: any) => (n.type === "form" ? n.fields : []));
-		const out = Object.fromEntries(fields.filter((f: any) => f.type === "select" && !/^role[AB]$/.test(f.id)).map((f: any) => [f.id, [f.appearance ?? "dropdown", f.value]]));
+		const out = Object.fromEntries(fields.filter((f: any) => f.type === "select" && !["lender", "borrower"].includes(f.id)).map((f: any) => [f.id, [f.appearance ?? "dropdown", f.value]]));
 		host!.close();
 		return out;
 	};
@@ -1429,7 +1429,7 @@ test("a term's Edit corrects the period in effect on a day; Change from a date a
 	// Change from a date: the fields in effect that day, until one is changed.
 	await event(A, "change-term", { rowId: lease.id, item: item.id });
 	expect(tree(A).dialog).toMatchObject({ id: "term-change", title: "Change Rent from a date", facts: { mode: "change" } });
-	expect(Object.keys(dialogFields())).toEqual(["from", "roleA", "roleB", "variable", "amount", "recurrence", "due", "autopay", "graceDays", "lateFee"]);
+	expect(Object.keys(dialogFields())).toEqual(["from", "pays", "receives", "variable", "amount", "recurrence", "due", "autopay", "graceDays", "lateFee"]);
 	expect((await event(A, "save-term-change", { dialog: "term-change" })).error).toContain("Say from when it changes.");
 	await event(A, "field", { form: "term-head", field: "from", value: "2028-03-01" });
 	expect(dialogFields().amount).toEqual(["Amount", { minor: 215_000, currency: "EUR" }]);
@@ -1458,6 +1458,120 @@ async function addTerm(type: string, fields: Record<string, unknown>) {
 	return event(A, "save-term", { dialog: "term-new" });
 }
 
+// A small model told of "Daniel" and later of "Daniel Reyes" added him twice.
+test("an assistant adding a thing named like one of its kind is asked once whether it's the same; the person adds what they like", async () => {
+	await start(leased);
+	const add = async (as: typeof event, name: string, kind: string, notes?: string) => {
+		await as(T, "new-thing", {});
+		await as(T, "field", { form: "thing-draft", field: "name", value: name });
+		await as(T, "field", { form: "thing-draft", field: "kind", value: kind });
+		if (notes) await as(T, "field", { form: "thing-draft", field: "notes", value: notes });
+		return as(T, "save", { dialog: "thing-new" });
+	};
+	await host!.open(T, AGENT);
+	const refused = await add(agentEvent, "Robin Vale", "Person");
+	expect(refused.error).toBe(`World already has "Robin" (Person), so "Robin Vale" wasn't added. If it is the same one, use that row, and set its name if this one is fuller (row "Robin", values {"Name": "Robin Vale"}). If the person's words don't say whether it is the same, ask them. When it is another one, add it with a note of who or what it is (Notes).`);
+	expect(withWorld((w) => w.things().filter((t) => t.name.startsWith("Robin")).length)).toBe(1);
+	// Another kind, or a name that only shares a word, is no such question.
+	await agentEvent(T, "dialog-close", { dialog: "thing-new" });
+	expect((await add(agentEvent, "Robin", "Pet")).error).toBeUndefined();
+	expect((await add(agentEvent, "Jo Vale's flat", "Home")).error).toBeUndefined();
+	// Said to be another one, by a note or by sending it again, it's added.
+	expect((await add(agentEvent, "Dr. Jo", "Person", "The dentist")).error).toBeUndefined();
+	expect((await add(agentEvent, "Robin Vale", "Person")).error).toBeUndefined();
+	// The same name again is asked about too; the person's own screen never is.
+	expect((await add(agentEvent, "oak flat", "Home")).error).toContain(`World already has "Oak flat" (Home), so "oak flat" wasn't added. If it is the same one, use that row. If`);
+	await agentEvent(T, "dialog-close", { dialog: "thing-new" });
+	expect((await add(event, "Oak flat", "Home")).error).toBeUndefined();
+	expect([namedAlike("Subaru Outback", "Gray Subaru Outback"), namedAlike("Dr. Amara Singh", "amara singh"), namedAlike("Daniel Reyes", "Theo Reyes"), namedAlike("Lena", "Lena's school")]).toEqual([true, true, false, false]);
+});
+
+// A small model told a policy's dates after adding it added the policy again, with the dates.
+test("an assistant's second arrangement of a kind, with the same in every role and the same name, is refused; a name of its own adds it", async () => {
+	await start(leased);
+	await host!.open(A, AGENT);
+	await host!.open(T, AGENT);
+	const [me, robin, jo, flat] = ["Me", "Robin", "Jo", "Oak flat"].map((t) => row(T, t).id);
+	const lease = async (as: typeof event, name: string, tenants: string[], replaces?: string) => {
+		await as(A, "new-arrangement", {});
+		await as(A, "field", { form: "arrangement-draft", field: "kind", value: "Lease" });
+		if (name) await as(A, "field", { form: "arrangement-draft", field: "name", value: name });
+		if (replaces) await as(A, "field", { form: "arrangement-draft", field: "replaces", value: replaces });
+		await as(A, "field", { form: "arrangement-draft", field: "role1", value: [{ key: me }] });
+		await as(A, "field", { form: "arrangement-draft", field: "role2", value: tenants.map((key) => ({ key })) });
+		await as(A, "field", { form: "arrangement-draft", field: "role3", value: [{ key: flat }] });
+		await as(A, "field", { form: "arrangement-draft", field: "starts", value: "2027-02-01" });
+		return as(A, "save-arrangement", { dialog: "arrangement-new" });
+	};
+	const refused = await lease(agentEvent, "Oak lease", [jo, robin]);
+	expect(refused.error).toBe(`World already has this lease: "Oak lease", with the same in every role, so nothing was added. To set its dates or correct it, set that row's fields (row "Oak lease", values such as {"Starts": "2026-06-15"}); a number or a payment goes in with Add term on it. If it is a second one between them (another account at the same bank), give it a Name that tells them apart.`);
+	await agentEvent(A, "dialog-close", { dialog: "arrangement-new" });
+	// Another name, or others in a role, is another arrangement.
+	expect((await lease(agentEvent, "Oak sublease", [jo, robin])).error).toBeUndefined();
+	// The person's own screen adds a twin.
+	expect((await lease(event, "Oak lease", [robin, jo])).error).toBeUndefined();
+});
+
+// A small model told "I switched my car insurance to Harbor Mutual" added the new policy under the
+// old one's name and left the old one running: the new premium went to the old policy.
+test("an assistant's arrangement named like one of its kind, or replacing one that has no end date, is refused with both said at once", async () => {
+	await start(leased);
+	await host!.open(A, AGENT);
+	await host!.open(T, AGENT);
+	const [me, jo, flat] = ["Me", "Jo", "Oak flat"].map((t) => row(T, t).id);
+	const old = row(A, "Oak lease").id;
+	const lease = async (as: typeof event, name: string, replaces?: string) => {
+		await as(A, "new-arrangement", {});
+		await as(A, "field", { form: "arrangement-draft", field: "kind", value: "Lease" });
+		await as(A, "field", { form: "arrangement-draft", field: "name", value: name });
+		if (replaces) await as(A, "field", { form: "arrangement-draft", field: "replaces", value: replaces });
+		await as(A, "field", { form: "arrangement-draft", field: "role1", value: [{ key: me }] });
+		await as(A, "field", { form: "arrangement-draft", field: "role2", value: [{ key: jo }] });
+		await as(A, "field", { form: "arrangement-draft", field: "role3", value: [{ key: flat }] });
+		await as(A, "field", { form: "arrangement-draft", field: "starts", value: "2027-02-01" });
+		return as(A, "save-arrangement", { dialog: "arrangement-new" });
+	};
+	const NAMED = 'World already has a lease named "Oak lease": give this one a Name that tells them apart, such as who it is with';
+	const OPEN = '"Oak lease", the one it replaces, has no end date: set it in a step before this one (row "Oak lease", values {"Ends": "2027-01-31"}), the day before this one starts unless the person said another day';
+	expect((await lease(agentEvent, "Oak lease")).error).toBe(`Nothing was added. ${NAMED}. Then send this again.`);
+	await agentEvent(A, "dialog-close", { dialog: "arrangement-new" });
+	expect((await lease(agentEvent, "Oak lease", old)).error).toBe(`Nothing was added. ${NAMED}; and ${OPEN}. Then send this again.`);
+	await agentEvent(A, "dialog-close", { dialog: "arrangement-new" });
+	expect((await lease(agentEvent, "Jo's lease", old)).error).toBe(`Nothing was added. ${OPEN}. Then send this again.`);
+	await agentEvent(A, "dialog-close", { dialog: "arrangement-new" });
+	// The old one ended, and a name of its own: it is added, and replaces the old one.
+	expect((await agentEvent(A, "field", { form: "arrangement", field: "ends", value: "2027-01-31", rowId: old })).error).toBeUndefined();
+	expect((await lease(agentEvent, "Jo's lease", old)).error).toBeUndefined();
+	// The person's own screen is never refused.
+	expect((await lease(event, "Oak lease", old)).error).toBeUndefined();
+});
+
+test("an assistant's second term of the same name is refused, pointing at the first's Edit; the person may name two alike", async () => {
+	await start(leased);
+	expect((await addTerm("deposit", { depositAmount: { minor: 400_000, currency: "USD" } })).error).toBeUndefined();
+	// The person's own screen: a second Deposit is theirs to make.
+	expect((await addTerm("deposit", { depositAmount: { minor: 100_000, currency: "USD" } })).error).toBeUndefined();
+	// An assistant's copy: the same name again is a detail of the one there.
+	await host!.open(A, AGENT);
+	await agentEvent(A, "add-term", { rowId: row(A, "Oak lease").id });
+	await agentEvent(A, "field", { form: "term-head", field: "type", value: "deposit" });
+	await agentEvent(A, "field", { form: "term-fields", field: "depositAmount", value: { minor: 50_000, currency: "USD" } });
+	const refused = await agentEvent(A, "save-term", { dialog: "term-new" });
+	expect(refused.error).toContain('It already has a term named Deposit. To add a detail to that one or correct it, use its Edit (item "Deposit")');
+	// With a name of its own it's added.
+	await agentEvent(A, "field", { form: "term-head", field: "name", value: "Pet deposit" });
+	expect((await agentEvent(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	// A renewal (and a credit line) is one term, whatever a second is named: its details are that term's fields.
+	const renewal = async (name: string) => {
+		await agentEvent(A, "add-term", { rowId: row(A, "Oak lease").id });
+		await agentEvent(A, "field", { form: "term-head", field: "type", value: "renewal" });
+		await agentEvent(A, "field", { form: "term-head", field: "name", value: name });
+		return agentEvent(A, "save-term", { dialog: "term-new" });
+	};
+	expect((await renewal("Renewal")).error).toBeUndefined();
+	expect((await renewal("Notice to cancel")).error).toContain('It already has its renewal, named Renewal: all of a renewal\'s details are fields of that one term. Set this one with its Edit (item "Renewal")');
+});
+
 test("Add term offers every type; a choice or a switch shows the fields that depend on it; each reads in words", async () => {
 	await start((w) => {
 		leased(w);
@@ -1472,8 +1586,8 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 		name: ["Name", ""],
 		remind: ["Remind me before", null],
 		notes: ["Notes", ""],
-		roleA: ["Held by", "1"],
-		roleB: ["Paid by", "2"],
+		depositHeldBy: ["Held by", "1"],
+		depositPaidBy: ["Paid by", "2"],
 		depositAmount: ["Amount", null],
 		refundable: ["Refundable", true],
 		depositDue: ["Due", "2027-01-01"],
@@ -1526,8 +1640,8 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	expect([dialogField("loanMonths"), dialogField("maturity")?.label]).toEqual([undefined, "Matures"]);
 	await event(A, "field", { form: "term-fields", field: "principal", value: { minor: 25_000_000, currency: "USD" } });
 	await event(A, "field", { form: "term-fields", field: "maturity", value: "2037-01-01" });
-	await event(A, "field", { form: "term-fields", field: "roleA", value: "1" });
-	await event(A, "field", { form: "term-fields", field: "roleB", value: "2" });
+	await event(A, "field", { form: "term-fields", field: "lender", value: "1" });
+	await event(A, "field", { form: "term-fields", field: "borrower", value: "2" });
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
 	// A billing rate: hourly, invoiced monthly, net 30 to start with.
 	expect((await addTerm("billing-rate", { billingAmount: { minor: 9_500, currency: "USD" } })).error).toBeUndefined();
@@ -1595,15 +1709,15 @@ test("an interest rate follows what it's on: Savings offers APY and balances, Bo
 	expect(dialogField("rateOn")).toMatchObject({ label: "Interest on", type: "select", appearance: "segmented", options: [{ value: "savings", label: "Savings" }, { value: "borrowing", label: "Borrowing" }] });
 	expect(dialogField("quoted").options.map((o: any) => o.label)).toEqual(["APR", "Nominal"]);
 	expect([dialogField("quotedSavings"), dialogField("rateBalanceFrom"), dialogField("compounding").value]).toEqual([undefined, undefined, "monthly"]);
-	expect([dialogField("roleA").value, dialogField("roleA").description, dialogField("roleB").description]).toEqual(["2", "The borrower or cardholder, who is charged it.", "The lender or the card's issuer."]);
+	expect([dialogField("pays").value, dialogField("pays").description, dialogField("receives").description]).toEqual(["2", "The borrower or cardholder, who is charged it.", "The lender or the card's issuer."]);
 	await event(A, "dialog-close", { dialog: "term-new" });
 	// Anywhere else (an account) it starts on savings: the bank pays, quoted as APY, compounding daily, on balances it may name.
 	await openTerm("Everyday account", "interest-rate");
 	expect(tree(A).dialog.facts.rateOn).toBe("savings");
 	expect(dialogField("quoted")).toBeUndefined();
 	expect([dialogField("quotedSavings").label, dialogField("quotedSavings").value, dialogField("quotedSavings").options.map((o: any) => o.label)]).toEqual(["Quoted as", "apy", ["APY", "Nominal"]]);
-	expect([dialogField("roleA").value, dialogField("roleB").value, dialogField("compounding").value]).toEqual(["1", "2", "daily"]);
-	expect([dialogField("roleA").description, dialogField("roleB").description]).toEqual(["The bank, which pays the interest.", "The account holder, who earns it."]);
+	expect([dialogField("pays").value, dialogField("receives").value, dialogField("compounding").value]).toEqual(["1", "2", "daily"]);
+	expect([dialogField("pays").description, dialogField("receives").description]).toEqual(["The bank, which pays the interest.", "The account holder, who earns it."]);
 	expect(dialogField("compounding").options.map((o: any) => o.label)).toEqual(["Daily", "Monthly", "Quarterly", "Annually", "Simple"]);
 	expect([dialogField("rateBalanceFrom").label, dialogField("rateBalanceTo").label, dialogField("rateBalanceFrom").placeholder]).toEqual(["On balances from", "Up to", "Optional"]);
 	await setField("rate", 4);
@@ -1615,7 +1729,7 @@ test("an interest rate follows what it's on: Savings offers APY and balances, Bo
 	await setField("rateBalanceTo", { minor: 5_000_000, currency: "USD" });
 	// Switching back and forth starts each kind from its own: nothing of the other's is kept.
 	await setField("rateOn", "borrowing");
-	expect([dialogField("quoted").value, dialogField("compounding").value, dialogField("roleA").value]).toEqual(["apr", "monthly", "2"]);
+	expect([dialogField("quoted").value, dialogField("compounding").value, dialogField("pays").value]).toEqual(["apr", "monthly", "2"]);
 	await setField("rateOn", "savings");
 	expect([dialogField("quotedSavings").value, dialogField("rateBalanceFrom").value, dialogField("rateBalanceTo").value]).toEqual(["apy", null, null]);
 	await setField("rateBalanceFrom", { minor: 1_000_000, currency: "USD" });
@@ -1628,7 +1742,7 @@ test("an interest rate follows what it's on: Savings offers APY and balances, Bo
 	// Edit only shows and hides: on borrowing the balances go, Quoted as takes that kind's first, the rest stays.
 	await event(A, "edit-term", { rowId: row(A, "Everyday account").id, item: termsOf("Everyday account")[0].id });
 	await setField("rateOn", "borrowing");
-	expect([dialogField("quoted").value, dialogField("compounding").value, dialogField("roleA").value, dialogField("rateBalanceFrom")]).toEqual(["apr", "none", "1", undefined]);
+	expect([dialogField("quoted").value, dialogField("compounding").value, dialogField("pays").value, dialogField("rateBalanceFrom")]).toEqual(["apr", "none", "1", undefined]);
 	await setField("rateOn", "savings");
 	expect([dialogField("quotedSavings").value, dialogField("rateBalanceFrom").value]).toEqual(["apy", { minor: 1_000_000, currency: "USD" }]);
 	await event(A, "dialog-close", { dialog: "term-edit" });
@@ -1655,13 +1769,13 @@ test("a schedule repays the arrangement's loan: a switch for one, a choice among
 	expect(tree(A).dialog.facts).toMatchObject({ loans: "1" });
 	expect(dialogField("repaysOne")).toMatchObject({ type: "switch", label: "Repays Loan", value: false });
 	expect(dialogField("escrow")).toBeUndefined();
-	expect([dialogField("roleA").value, dialogField("roleB").value]).toEqual(["2", "1"]);
+	expect([dialogField("pays").value, dialogField("receives").value]).toEqual(["2", "1"]);
 	await setField("repaysOne", true);
 	expect(tree(A).dialog.facts.repays).toBe(true);
 	// A loan's payments go to its servicer when the arrangement has one; without Repays, to the lender again.
-	expect(dialogField("roleB").value).toBe("3");
+	expect(dialogField("receives").value).toBe("3");
 	await setField("repaysOne", false);
-	expect(dialogField("roleB").value).toBe("1");
+	expect(dialogField("receives").value).toBe("1");
 	await setField("repaysOne", true);
 	expect(dialogField("escrow")).toMatchObject({ type: "money", label: "Escrow included", placeholder: "Optional", description: "The part of each payment kept for taxes and insurance." });
 	// No rate yet: nothing to work out.
@@ -1673,7 +1787,7 @@ test("a schedule repays the arrangement's loan: a switch for one, a choice among
 	});
 	await openTerm("Birch mortgage", "commitment-schedule");
 	await setField("repaysOne", true);
-	expect(dialogField("roleB").value).toBe("3");
+	expect(dialogField("receives").value).toBe("3");
 	// $320,000 over 25 years at 4.6%: said under Amount, and put in it while it's empty.
 	expect([dialogField("amount").value, dialogField("amount").description]).toEqual([{ minor: 179_688, currency: "USD" }, "Principal and interest come to about $1,796.88 a month."]);
 	// Escrow goes on top, while the amount is still the one worked out.
@@ -1754,8 +1868,8 @@ test("a loan with a balloon says how much; a credit line reads with its days and
 		type: ["Type", "credit-line"],
 		name: ["Name", ""],
 		notes: ["Notes", ""],
-		roleA: ["Granted by", "1"],
-		roleB: ["Held by", "2"],
+		grantedBy: ["Granted by", "1"],
+		creditHeldBy: ["Held by", "2"],
 		creditLimit: ["Limit", null],
 		cashLimit: ["Cash advance limit", null],
 		statementDay: ["Statement closes on day", null],
@@ -1936,7 +2050,7 @@ test("a new type's Edit and Change from a date work as a schedule's: by its own 
 	});
 	const item = termItems()[0];
 	await event(A, "edit-term", { rowId: row(A, "Oak lease").id, item: item.id });
-	expect(dialogFields()).toMatchObject({ roleA: ["Held by", "1"], roleB: ["Paid by", "2"], depositAmount: ["Amount", { minor: 400_000, currency: "EUR" }] });
+	expect(dialogFields()).toMatchObject({ depositHeldBy: ["Held by", "1"], depositPaidBy: ["Paid by", "2"], depositAmount: ["Amount", { minor: 400_000, currency: "EUR" }] });
 	// The amount's field carries its currency: the term's, offered first.
 	expect(dialogField("depositAmount")).toMatchObject({ type: "money", currency: "EUR", placeholder: "4,000" });
 	expect(dialogField("depositAmount").currencies[0]).toBe("EUR");
