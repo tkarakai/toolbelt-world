@@ -1319,13 +1319,15 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 		submit: { label: "Save" },
 		children: [
 			...errorText(d.error),
-			// Which type of term this is, first and apart from the fields: the type's name over how the term reads.
+			// A new term's type comes first: everything below follows from it.
+			...(mode === "new" ? [ui.form("term-type", { facts, values: { type: d.type } })] : []),
+			// Which type of term this is, apart from the fields: the type's name over how the term reads.
 			{ type: "card", id: "term-type", title: type.label, tone: "info", ...(ctx.capabilities.has("ui.card-boxed") && { boxed: true }), children: [reads ? { type: "text", text: `${reads}.` } : { type: "text", text: type.summary, tone: "muted" }] } satisfies Node,
 			...(about ? [{ type: "text", text: about, tone: "muted" } satisfies Node] : []),
 			ui.form("term-head", {
 				facts,
 				// A number or ID's name is one of the common ones, or any other: a field of its own.
-				values: { ...(mode === "new" && { type: d.type }), ...(mode !== "change" && { [type === IDENTIFIER ? "idName" : "name"]: d.name }), ...(mode === "edit" && { at: d.at }), ...(mode !== "new" && { from: d.from }) },
+				values: { ...(mode !== "change" && { [type === IDENTIFIER ? "idName" : "name"]: d.name }), ...(mode === "edit" && { at: d.at }), ...(mode !== "new" && { from: d.from }) },
 				fields: {
 					...(mode !== "change" && (type === IDENTIFIER ? { idName: { placeholder: type.unnamed ?? type.label, ...(mode === "new" && { autofocus: true }) } } : { name: { placeholder: type.label, ...(mode === "new" && { autofocus: true }) } })),
 					...(mode === "edit" && { at: { placeholder: "Today" } }),

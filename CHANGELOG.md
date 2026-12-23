@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Add term starts with Type.** The type of term is the dialog's first field, above the box that says how the term reads, since everything below follows from it.
 
 ## 0.10.0 — 2026-12-23
 - **A kind of arrangement can say what it is.** In Settings, a kind of arrangement has **Understood as**: ownership, a loan, an account, a credit card or line, a partnership, parenthood, insurance, a lease or employment, or "Only in World" for a kind that is just yours. Each role then says which part it plays (in a loan: the lender, the borrower, who collects the payments, what secures it). Other plugins can rely on this whatever you named things: your own "Mortgage" and "Student loan" kinds are both loans, and "Bank" can be the lender.
