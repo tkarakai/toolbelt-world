@@ -519,8 +519,19 @@ adds the record, records the add, shows a toast and, for the person, selects the
 instance drops the draft. Drawer forms save each field as it changes, adding a revision; ToolBelt
 records and reverts form fields itself. With `ui.history`, every drawer ends with History.
 
+**Colors.** A thing and an arrangement show their kind's `color` and a role its own (`roleColor`),
+wherever they appear, by one rule: something named is a dot in its color, a kind or a role named is a
+pill in its color. A table row has the dot before its icon; a list item has it on the drawer's rail
+with `ui.list-rail-dot`, else before its title (`itemColor`); a role or kind is a pill on the item's
+second line (`taggedLine`; words in the subtitle without `ui.list-open`). With `ui.section-pill` the
+kind groups of both tables are declared as `sections` with a `pill` (`kindSections`: only the kinds
+with rows, as a declared section shows even when empty). The Kind filters' options carry the dots.
+In tags fields the pills are in their things' colors (`withKeyColors`, `subjectKeys`); in rows'
+drawers only the keys the field holds are colored, since every drawer carries every thing as a key
+and a screen has a limit of values.
+
 **People & things** (`screen:things`, the default): the table `things`, Name (with the kind's
-icon; Me marked You), Kind (a tag in its color) and Updated, grouped by kind in the person's order
+icon and its color as a dot; Me marked You), Kind and Updated, grouped by kind in the person's order
 (each group named by its plural), Me first among people, then by name. With the optional
 `ui.group-add`, the table carries `groupAdd: new-thing-in` (on `page:things`, `agent: false`, key
 `n`): a kind header's + sends the kind's id as the first of `groups`, and New opens with that kind
@@ -534,7 +545,7 @@ a setup hasn't placed yet.
   and takes the thing out of its arrangements (a record each). Me offers neither.
 - The drawer: the `thing` form (the name as the heading, Kind as a free-form combobox over the
   `kind-names` vocabulary, where a new name adds a kind and empty is refused, Notes in Markdown), then
-  **Arrangements**: each arrangement it is in, how it reads, its roles in it (with their dates once
+  **Arrangements**: each arrangement it is in, how it reads, its roles in it as pills in their colors (with their dates once
   ended) and its next date (Renews, Ends or Ended), ended ones last. With `ui.list-open`, clicking one shows it on the
   Arrangements screen (`open-arrangement`). Then **What happened**: its ten newest events, each
   with the date and who else was involved (the rest counted, on Events); clicking one shows it
@@ -576,7 +587,7 @@ by the person's words) and Notes. Then **Tasks** and **Terms**
   (`terms`): each term by its name, read in words over its whole timeline, with Edit, Change from
   a date and Delete (a number or ID's item starts with Show or Hide and Copy, on the person's own
   screen: "Number or ID terms" below); Add term (empty, the card says what terms are for). Then **Dates & history** (`dates`, collapsible and closed with `ui.collapsible-cards`):
-  every assignment, its role (with its share: "Owner · 60%") and dates, ended ones muted; **Add to
+  every assignment, its role as a pill in its color (then its share, "60%") and dates, ended ones muted; **Add to
   role…** (`add-assignment`) opens `assignment-new` (Role, one of the kind's; Who or what, among
   the things the role takes; From, today unless the arrangement is new today; Until; Share in a
   role that shares), whose Add (`save-new-assignment`) is one change; Edit
@@ -672,7 +683,7 @@ Repays) has no vocabulary to follow and is declared by how many such terms the a
 `{loan1}`… after "No loan" for two to four.
 
 **Events** (`screen:events`): the table `events`, What happened, When and Involved (When first so a phone folds both, date first, under the title),
-newest first, grouped by month. Search matches what happened, who it involved and its notes.
+newest first, grouped by month. Involved ends with a mark for each, its kind's icon in its color. Search matches what happened, who it involved and its notes.
 
 - Row action: Delete, which asks first.
 - The drawer: the `event` form (What happened as the heading, When, Involved, Notes), then
@@ -682,7 +693,7 @@ newest first, grouped by month. Search matches what happened, who it involved an
   first, then which one by its label: `thing` (Person or thing) and `arrangement`, and for About
   `event` too (`subjectKeys`, vocabularies `involve-tag` and `about-tag`). Each key holds
   several (`ui.tag-multiple`, required). With `ui.rich-tag-picker` the values come from the
-  page's `things`, `arrangements` and `events` catalogs, with their icons, kinds and dates.
+  page's `things`, `arrangements` and `events` catalogs, with their icons, kinds (as pills in their colors) and dates.
 - New event starts today.
 
 **Settings** (`screen:settings`, `role: "settings"`: ToolBelt 0.46 shows it in its Settings under

@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **Colors show everywhere.** The color you pick for a kind of person or thing, a kind of arrangement or a role in Settings now goes with it across World, instead of showing only in Settings:
+  - People & things and Arrangements head each kind with its name in its color, and each row has its kind's dot, also under Ended. The Kind filters show the dots too.
+  - In an arrangement, who is in each role is a pill in the color of what they are (a person, an organization, a home). Dates & history shows each one's role in the role's color, and a person's or thing's Arrangements shows its roles there the same way.
+  - An event's Involved column ends with an icon in its color for each person, thing or arrangement, and its drawer shows them in their colors. So do the pickers for who or what is involved, and the kinds a role takes.
 
 ## 0.8.0 — 2026-12-22
 - **An arrangement's balance.** A financial account linked to an arrangement in Money (its Arrangement in World) shows in the arrangement's drawer, first: **Balance**, the account's balance as a large figure, with what's cleared under it and a button to open it in Money. Several linked accounts are listed under **Balances**, each with its own balance and opening in Money; they're never added up. and a change in Money shows within a moment. Needs a Money that provides the new `accounts` service and your permission for World to use it in Settings → Plugins → Services; until you allow it, the arrangement's Money card says how.
