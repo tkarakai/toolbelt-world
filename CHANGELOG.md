@@ -2,6 +2,8 @@
 
 ## Unreleased
 - **Add term starts with Type.** The type of term is the dialog's first field, above the box that says how the term reads, since everything below follows from it.
+
+## 0.10.0 — 2026-12-23
 - **A kind of arrangement can say what it is.** In Settings, a kind of arrangement has **Understood as**: ownership, a loan, an account, a credit card or line, a partnership, parenthood, insurance, a lease or employment, or "Only in World" for a kind that is just yours. Each role then says which part it plays (in a loan: the lender, the borrower, who collects the payments, what secures it). Other plugins can rely on this whatever you named things: your own "Mortgage" and "Student loan" kinds are both loans, and "Bank" can be the lender.
   - Choosing one offers each role its part by its name, for you to check before saving. The dialog says what the meaning is and which part still needs a role.
   - A role that plays a part is a party or the subject as its part is, and the owner holds shares that own. A part the meaning needs can't be removed while the kind means it.
@@ -9,6 +11,7 @@
   - A new World's own kinds say what they are from the start (all but Care, Service, Membership, Subscription and Warranty). **Your existing kinds are not changed by updating:** each stays "Only in World" until you choose, in Settings → Kinds of arrangement → Edit.
   - Changing an arrangement's kind to another one understood as the same thing moves everyone to the role with the same part, even when the roles are named differently.
 - The roles' Place column is now **Party or Subject**, with the choices Party and Subject (it said Participant).
+- A role nobody is in shows only its **Add** button: "Add…" no longer stands before it, in the dialogs and in an arrangement's drawer.
 - For plugin authors: `subjects` 1.9 answers `means`, `meansFrom` and each role's `part` in `arrangements`. Nothing a 1.4–1.8 consumer reads changes.
 
 ## 0.9.0 — 2026-12-23
