@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **An assistant asks about what you didn't say, and can lead you through setting World up.** World now tells an assistant how to work in it: what is a person or thing and what an arrangement between them, the order to record a new one in, to record only what you said, and to ask one short question after a change about what such an arrangement usually has (for a card: its limit, statement day, payment due day and rate). Say "lead me through setting up my world" and it goes through your life by areas: home, vehicles, money, insurance, family, pets, health, work, memberships. Telling it everything in one message works too. Needs ToolBelt 0.55.0.
 - **Colors show everywhere.** The color you pick for a kind of person or thing, a kind of arrangement or a role in Settings now goes with it across World, instead of showing only in Settings:
   - People & things and Arrangements head each kind with its name in its color, and each row has its kind's dot, also under Ended. The Kind filters show the dots too.
   - In an arrangement, who is in each role is a pill in the color of what they are (a person, an organization, a home). Dates & history shows each one's role in the role's color, and a person's or thing's Arrangements shows its roles there the same way.
