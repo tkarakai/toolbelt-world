@@ -4,7 +4,7 @@
   "name": "World",
   "description": "The people, things and places in your life (your car, your home, your doctor), the arrangements between them and what happened to them, with notes and a history of every change. Tasks about them live in OnTrack.",
   "icon": "earth",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "protocol": 3,
   "agent": {
     "access": "act"

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.12.1 — 2026-12-23
 - **New arrangement starts with Kind.** The kind is the dialog's first field, above a divider, since the roles below follow from it. The other fields come in the same order as in an arrangement's drawer.
 
 ## 0.12.0 — 2026-12-23
