@@ -820,6 +820,53 @@ function money(books: { subject: Books; context: Books }, calls: any[] = []): Fa
 const fuel = { date: "2026-12-04", amount: -6_000, counterparty: "Northside Garage", account: "Transport: Fuel", entry: 31 };
 const repair = { date: "2026-11-02", amount: -118_000, counterparty: "", account: "Transport: Car upkeep", entry: 12 };
 
+test("what an arrangement tells Money isn't said without Money", async () => {
+	await start();
+	await host!.open(A);
+	expect(tree(A).children[0].rows.flatMap((r: any) => r.pane.filter((n: any) => n.id === "tells-money"))).toEqual([]);
+});
+
+test("what an arrangement tells Money: who plays each part and which usual terms it says and lacks, with Add term", async () => {
+	await start({ attributions: money({ subject: {}, context: {} }) }, [...CAPS, "services.changes"]);
+	await host!.open(A);
+	const tells = (title: string) => row(A, title).pane.find((n: any) => n.id === "tells-money");
+	const says = (title: string) => tells(title).children.map((n: any) => (n.tone ? `${n.text} [${n.tone}]` : n.text));
+	// Ownership is who owns what: it has no usual terms, so nothing to add.
+	expect([tells("I own Blue hatchback").title, tells("I own Blue hatchback").actions]).toEqual(["What this ownership tells Money", undefined]);
+	expect(says("I own Blue hatchback")).toEqual(["Money reads it as ownership, whatever its kind and roles are named. [muted]", "The owner: Me", "What is owned: Blue hatchback"]);
+	// Insurance: nobody is the policyholder, which is optional and so not said; none of its usual terms is in yet.
+	expect([tells("Car insurance").title, tells("Car insurance").actions.map((a: any) => a.id)]).toEqual(["What this insurance tells Money", ["add-term"]]);
+	expect(says("Car insurance")).toEqual([
+		"Money reads it as insurance, whatever its kind and roles are named. [muted]",
+		"The insurer: Harbor Mutual",
+		"Who or what is insured: Blue hatchback",
+		"It doesn't say the premium, what it covers, how it renews, its notice period or its policy number yet. [warning]",
+	]);
+	// With a coverage and its number in, it says those; a needed part nobody is in is named with the role to fill.
+	withWorld((w) => {
+		const a = w.arrangement(ids.insurance)!;
+		w.addTerm({ arrangement: a.id, type: "coverage", name: "Collision", fields: { limit: 5_000_000, limitPer: "claim", deductible: null, deductiblePer: "", currency: "USD", conditions: "" } });
+		w.addTerm({ arrangement: a.id, type: "identifier", name: "Policy number", fields: { value: "HM-2231-B", hidden: false } });
+		const s = a.assignments.find((x) => x.thing === ids.insurer)!;
+		w.changeAssignment(a.id, s.id, { from: "", to: "2026-01-01" });
+	});
+	await host!.idle();
+	await host!.open(A);
+	expect(says("Car insurance").slice(1)).toEqual([
+		"The insurer: nobody yet. Add them to Insurer. [warning]",
+		"Who or what is insured: Blue hatchback",
+		"It says what it covers and its policy number.",
+		"It doesn't say the premium, how it renews or its notice period yet. [warning]",
+	]);
+	// The lease has ended: the past needn't be filled in.
+	expect(tells("Harbor Mutual rents to me")).toBeUndefined();
+	// A kind that is only the person's tells Money nothing by its meaning.
+	withWorld((w) => w.saveArrangementKind(w.arrangementKindNamed("Insurance")!.id, {}, w.arrangementKindNamed("Insurance")!.roles.map((r) => ({ id: r.id, name: r.name, participation: r.participation, kinds: r.kinds ?? [], shares: r.shares, owns: r.owns })), { means: undefined }));
+	await host!.idle();
+	await host!.open(A);
+	expect(tells("Car insurance")).toBeUndefined();
+});
+
 test("Money's card: spent and earned this year for a thing (as subject), an arrangement and an event (as context); lines open in Money", async () => {
 	const calls: any[] = [];
 	const books = { subject: {} as Books, context: {} as Books };

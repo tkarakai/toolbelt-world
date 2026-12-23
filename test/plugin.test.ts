@@ -306,6 +306,8 @@ test("Missing shows what isn't said yet: things in no arrangement; arrangements 
 	const missingA = () => tree(A).filters.find((f: any) => f.id === "missing");
 	expect(missingA().options).toEqual([
 		{ value: "terms", label: "Terms", count: 0 },
+		// The insurance says its premium, not what it covers, how it renews, its notice or its policy number.
+		{ value: "usual", label: "A usual term", count: 1 },
 		{ value: "dates", label: "Dates", count: 0 },
 		{ value: "role", label: "Someone in a role", count: 1 },
 	]);
@@ -315,7 +317,10 @@ test("Missing shows what isn't said yet: things in no arrangement; arrangements 
 	withWorld((w) => w.addArrangement({ kind: akindId(w, "Care"), parties: [[w.things().find((t) => t.name === "Harbor Mutual")!.id], [w.selfId()]] }));
 	await host!.setView(A, PERSON, { filters: { missing: ["terms"] } });
 	expect(titles(A)).toEqual(["Harbor Mutual cares for me"]);
-	expect(missingA().options.map((o: any) => o.count)).toEqual([1, 1, 1]);
+	// Care is only the person's: nothing says which terms it usually has.
+	expect(missingA().options.map((o: any) => o.count)).toEqual([1, 1, 1, 1]);
+	await host!.setView(A, PERSON, { filters: { missing: ["usual"] } });
+	expect(titles(A)).toEqual(["Harbor Mutual insures Blue hatchback"]);
 	await host!.setView(A, PERSON, { filters: { missing: ["dates", "role"] } });
 	expect(titles(A)).toEqual(["Harbor Mutual insures Blue hatchback", "Harbor Mutual cares for me"]);
 	// With a filter and nothing to show, the table says nothing matches.
@@ -1589,8 +1594,16 @@ test("Add term: a commitment schedule's fields name the arrangement's roles; Sav
 	expect(tree(A).dialog).toBeUndefined();
 	expect(termItems().map((i: any) => [i.title, i.subtitle, i.actions.map((a: any) => a.id)])).toEqual([["Rent", "$2,000.00 monthly", ["edit-term", "change-term", "delete-term"]]]);
 	expect(termTexts()).toEqual(["Rent: Tenants pay Landlord $2,000.00 monthly from Jan 1, 2027"]);
-	// A variable one hides Amount and shows Estimate.
+	// With its rent in, the person's Add term starts with what a lease usually also has, most telling first: its deposit.
 	await event(A, "add-term", { rowId: lease.id });
+	expect(tree(A).dialog.facts.termType).toBe("deposit");
+	expect(tree(A).dialog.children.filter((n: any) => n.type === "text").map((n: any) => n.text)).toEqual(["A lease usually also says its deposit, its notice period and how it renews."]);
+	// An assistant's starts as a commitment schedule, as it always did: it says the Type, and one that leaves it out means that.
+	await host!.open(A, AGENT);
+	await agentEvent(A, "add-term", { rowId: lease.id });
+	expect(tree(A, AGENT).dialog.facts.termType).toBe("commitment-schedule");
+	// A variable one hides Amount and shows Estimate.
+	await event(A, "field", { form: "term-type", field: "type", value: "commitment-schedule" });
 	const amountKind = dialog.children.flatMap((n: any) => (n.type === "form" ? n.fields : [])).find((f: any) => f.id === "variable");
 	expect([amountKind.type, amountKind.appearance, amountKind.options.map((o: any) => o.label)]).toEqual(["select", "segmented", ["Fixed", "Variable"]]);
 	await event(A, "field", { form: "term-fields", field: "variable", value: "variable" });

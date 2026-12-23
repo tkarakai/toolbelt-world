@@ -27,6 +27,7 @@ export const ARCHIVED = "yes";
 export const THING_MISSING = [{ value: "arrangement", label: "An arrangement" }];
 export const ARRANGEMENT_MISSING = [
 	{ value: "terms", label: "Terms" },
+	{ value: "usual", label: "A usual term" },
 	{ value: "dates", label: "Dates" },
 	{ value: "role", label: "Someone in a role" },
 ];

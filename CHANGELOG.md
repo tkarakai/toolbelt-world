@@ -5,6 +5,11 @@
   - **Pay** says what a job pays as its contract states it: who pays whom, how much per year, month, week, day or hour, gross or net, how often it's paid and for how many hours a week (37.5 works), with what comes with it in the contract's words ("13th month, bonus up to 10%"). It reads "Employer pays Employee $96,000.00 a year gross, paid monthly, for 40 hours a week". It makes no payments: the paycheck that arrives is still a commitment schedule you add beside it.
   - **Coverage** says one thing a policy covers, named by it (Collision, Liability, Dental): up to how much per claim, per year or in total, or without a limit; after what deductible per claim or per year, or none; and its conditions. Add one for each thing the policy covers: "Collision: covers up to $50,000.00 per claim, $500.00 deductible".
   - A billing rate is for work billed by invoice; a salary now goes in Pay.
+- **A kind that says what it is now helps you fill an arrangement in.**
+  - **Add term opens on what's missing.** Each meaning knows the terms such an arrangement usually has: a lease its rent, deposit, notice period and renewal; insurance its premium, coverage, renewal, notice period and policy number; a loan, an account, a card and a job likewise. Add term opens on the first one yours lacks and names the rest. An arrangement without terms says which ones it usually has.
+  - **New terms start with the right roles.** They are chosen by the part each role plays, not by their order: the policyholder pays the insurer (it used to start as the insured thing paying), the borrower pays the lender, the employer pays the employee, the bank pays interest to an account's holder. This works for kinds and roles you named yourself, once the kind says what it is. Kinds that are only yours start as before.
+  - **Missing has "A usual term"**: the arrangements that lack one of them.
+  - **What this loan tells Money**: with Money running and allowed, an arrangement's drawer says who plays each part and which usual terms are in or missing, with Add term. Without Money the card isn't shown.
 - For plugin authors: `subjects` 1.10 adds the term types `pay` and `coverage` (fields in docs/architecture.md); a consumer ignores types it doesn't know.
 
 ## 0.11.0 — 2026-12-23

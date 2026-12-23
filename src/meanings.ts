@@ -36,7 +36,18 @@ export type Meaning = {
 	/** What it is, in one line. */
 	summary: string;
 	parts: MeaningPart[];
+	/** The terms an arrangement of it usually has, most telling first: what Add term starts with and what it is missing. None for a meaning that is only who is what to whom. */
+	terms: UsualTerm[];
 };
+
+/** A term an arrangement with a meaning usually has: a type of term (`terms.ts`) and what it is there ("the rent" of a lease is its commitment schedule). */
+export type UsualTerm = {
+	/** The type of term's id. An arrangement has it when it has any term of the type. */
+	type: string;
+	/** In a sentence: "the rent", "its policy number". */
+	words: string;
+};
+const usual = (type: string, words: string): UsualTerm => ({ type, words });
 
 const part = (id: string, label: string, place: Place, needed: boolean, names: string[], owns?: true): MeaningPart => ({ id, label, place, needed, names: [id, ...names], ...(owns && { owns }) });
 
@@ -47,6 +58,7 @@ export const MEANINGS: Meaning[] = [
 		noun: "ownership",
 		summary: "Someone owns something, alone or in shares.",
 		parts: [part("owner", "The owner", "participant", true, ["owners"], true), part("owned", "What is owned", "subject", true, ["property", "asset"])],
+		terms: [],
 	},
 	{
 		id: "loan",
@@ -59,6 +71,7 @@ export const MEANINGS: Meaning[] = [
 			part("servicer", "Who collects the payments", "participant", false, []),
 			part("security", "What secures it", "subject", false, ["secured by", "collateral", "home", "house", "property", "vehicle", "car"]),
 		],
+		terms: [usual("loan", "the loan itself"), usual("interest-rate", "its interest rate"), usual("commitment-schedule", "its payments"), usual("identifier", "its loan number")],
 	},
 	{
 		id: "account",
@@ -66,6 +79,7 @@ export const MEANINGS: Meaning[] = [
 		noun: "an account",
 		summary: "An institution holds money or investments for someone: a checking, savings, brokerage or pension account.",
 		parts: [part("institution", "The institution", "participant", true, ["bank", "broker", "brokerage", "provider"]), part("holder", "The holder", "participant", true, ["account holder", "owner", "customer"])],
+		terms: [usual("identifier", "its account number"), usual("interest-rate", "the interest it earns"), usual("commitment-schedule", "its fees")],
 	},
 	{
 		id: "credit-line",
@@ -73,6 +87,7 @@ export const MEANINGS: Meaning[] = [
 		noun: "a credit card or line",
 		summary: "Credit to draw on and pay back, again and again: a credit card, an overdraft, a home equity line.",
 		parts: [part("grantor", "Who grants the credit", "participant", true, ["issuer", "bank", "lender"]), part("holder", "The holder", "participant", true, ["cardholder", "card holder", "borrower", "customer"])],
+		terms: [usual("credit-line", "its limit"), usual("interest-rate", "its interest rate"), usual("commitment-schedule", "its payments"), usual("identifier", "its account number")],
 	},
 	{
 		id: "partnership",
@@ -80,6 +95,7 @@ export const MEANINGS: Meaning[] = [
 		noun: "a partnership",
 		summary: "People are partners in life: a couple.",
 		parts: [part("partner", "A partner", "participant", true, ["partners", "spouse", "spouses"])],
+		terms: [],
 	},
 	{
 		id: "parenthood",
@@ -87,6 +103,7 @@ export const MEANINGS: Meaning[] = [
 		noun: "parenthood",
 		summary: "Someone is a parent of someone.",
 		parts: [part("parent", "The parent", "participant", true, ["parents"]), part("child", "The child", "participant", true, ["children", "kid", "kids"])],
+		terms: [],
 	},
 	{
 		id: "insurance",
@@ -98,6 +115,7 @@ export const MEANINGS: Meaning[] = [
 			part("insured", "Who or what is insured", "subject", true, ["covered"]),
 			part("policyholder", "The policyholder", "participant", false, ["policy holder", "holder"]),
 		],
+		terms: [usual("commitment-schedule", "the premium"), usual("coverage", "what it covers"), usual("renewal", "how it renews"), usual("notice-period", "its notice period"), usual("identifier", "its policy number")],
 	},
 	{
 		id: "lease",
@@ -109,6 +127,7 @@ export const MEANINGS: Meaning[] = [
 			part("lessee", "The tenant or lessee", "participant", true, ["tenant", "tenants", "renter"]),
 			part("leased", "What is leased", "subject", true, ["premises", "home", "apartment", "property", "vehicle", "car"]),
 		],
+		terms: [usual("commitment-schedule", "the rent"), usual("deposit", "its deposit"), usual("notice-period", "its notice period"), usual("renewal", "how it renews")],
 	},
 	{
 		id: "employment",
@@ -116,10 +135,17 @@ export const MEANINGS: Meaning[] = [
 		noun: "employment",
 		summary: "Someone works for an employer for pay.",
 		parts: [part("employer", "The employer", "participant", true, ["company"]), part("employee", "The employee", "participant", true, ["worker", "staff"])],
+		terms: [usual("pay", "the pay"), usual("commitment-schedule", "the paychecks"), usual("notice-period", "its notice period")],
 	},
 ];
 
 const BY_ID = new Map(MEANINGS.map((m) => [m.id, m]));
+
+/** The usual terms of a meaning that an arrangement with terms of these types doesn't have yet, in the meaning's order. */
+export const termsMissing = (means: string | undefined, types: Iterable<string>): UsualTerm[] => {
+	const has = new Set(types);
+	return (meaning(means)?.terms ?? []).filter((t) => !has.has(t.type));
+};
 
 /** A meaning by its key. */
 export const meaning = (id: string | undefined): Meaning | undefined => (id ? BY_ID.get(id) : undefined);

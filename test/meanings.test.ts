@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkMeaning, meaning, MEANINGS, suggestParts } from "../src/meanings";
+import { checkMeaning, meaning, MEANINGS, suggestParts, termsMissing } from "../src/meanings";
+import { TERM_TYPES, termType } from "../src/terms";
 import { ARRANGEMENT_KIND, World, type ArrangementKindState, type RoleInput } from "../src/model";
 import { Store } from "../src/store";
 import { SCHEDULE } from "../src/occurrences";
@@ -197,4 +198,62 @@ test("a kind's stored state keeps what it is understood as under its own key", (
 	const state = w.store.get<ArrangementKindState>(ARRANGEMENT_KIND, akind(w, "Loan").id)!;
 	expect(state.means).toBe("loan");
 	expect(state.roles[3]).toEqual({ id: 4, name: "Secured by", participation: "subject", kinds: [], shares: false, owns: false, part: "security" });
+});
+
+test("each meaning names the terms such an arrangement usually has, each a type of term; what one lacks comes in that order", () => {
+	expect(MEANINGS.map((m) => [m.id, m.terms.map((t) => t.type)])).toEqual([
+		["ownership", []],
+		["loan", ["loan", "interest-rate", "commitment-schedule", "identifier"]],
+		["account", ["identifier", "interest-rate", "commitment-schedule"]],
+		["credit-line", ["credit-line", "interest-rate", "commitment-schedule", "identifier"]],
+		["partnership", []],
+		["parenthood", []],
+		["insurance", ["commitment-schedule", "coverage", "renewal", "notice-period", "identifier"]],
+		["lease", ["commitment-schedule", "deposit", "notice-period", "renewal"]],
+		["employment", ["pay", "commitment-schedule", "notice-period"]],
+	]);
+	const known = new Set(TERM_TYPES.map((t) => t.id));
+	for (const m of MEANINGS) {
+		for (const t of m.terms) expect(known.has(t.type)).toBe(true);
+		expect(new Set(m.terms.map((t) => t.type)).size).toBe(m.terms.length);
+	}
+	expect(termsMissing("lease", ["commitment-schedule", "renewal"]).map((t) => t.words)).toEqual(["its deposit", "its notice period"]);
+	expect(termsMissing("lease", ["commitment-schedule", "deposit", "notice-period", "renewal", "identifier"])).toEqual([]);
+	// A kind that is only the person's, or a meaning World doesn't know, has no usual terms.
+	expect(termsMissing(undefined, [])).toEqual([]);
+	expect(termsMissing("barter", [])).toEqual([]);
+});
+
+test("a new term starts with the roles that play its parts, whatever they are named and wherever they stand; without parts, by their place", () => {
+	const start = (type: string, roles: { id: number; name: string; part?: string }[], has: string[] = []) => termType(type)!.initial(roles, "USD", "2027-01-01", (t) => has.includes(t));
+	// The person's own Mortgage kind: the bank is third, the borrower first.
+	const loan = [{ id: 1, name: "Us", part: "borrower" }, { id: 2, name: "Home", part: "security" }, { id: 3, name: "Bank", part: "lender" }, { id: 4, name: "Servicer", part: "servicer" }];
+	expect(start("loan", loan)).toMatchObject({ lender: "3", borrower: "1" });
+	expect(start("commitment-schedule", loan)).toMatchObject({ debtor: "1", creditor: "3" });
+	expect(start("interest-rate", loan)).toMatchObject({ on: "borrowing", debtor: "1", creditor: "3" });
+	// Insurance: the policyholder pays the insurer, never the insured thing; without a policyholder role, the first role left.
+	const policy = [{ id: 1, name: "Company", part: "insurer" }, { id: 2, name: "Covered", part: "insured" }, { id: 3, name: "Holder", part: "policyholder" }];
+	expect(start("commitment-schedule", policy)).toMatchObject({ debtor: "3", creditor: "1" });
+	expect(start("commitment-schedule", policy.slice(0, 2))).toMatchObject({ debtor: "2", creditor: "1" });
+	// An account earns: the institution pays its holder. A card borrows: its holder pays who grants the credit.
+	const account = [{ id: 1, name: "Me", part: "holder" }, { id: 2, name: "Bank", part: "institution" }];
+	expect(start("interest-rate", account)).toMatchObject({ on: "savings", debtor: "2", creditor: "1" });
+	expect(start("commitment-schedule", account)).toMatchObject({ debtor: "1", creditor: "2" });
+	const card = [{ id: 1, name: "Me", part: "holder" }, { id: 2, name: "Issuer", part: "grantor" }];
+	expect(start("interest-rate", card)).toMatchObject({ on: "borrowing", debtor: "1", creditor: "2" });
+	expect(start("credit-line", card)).toMatchObject({ grantor: "2", holder: "1" });
+	// A lease's deposit, a job's pay and paycheck.
+	const lease = [{ id: 1, name: "Me", part: "lessee" }, { id: 2, name: "Flat", part: "leased" }, { id: 3, name: "Owner", part: "lessor" }];
+	expect(start("deposit", lease)).toMatchObject({ holder: "3", payer: "1" });
+	expect(start("commitment-schedule", lease)).toMatchObject({ debtor: "1", creditor: "3" });
+	const job = [{ id: 1, name: "Me", part: "employee" }, { id: 2, name: "Company", part: "employer" }];
+	expect(start("pay", job)).toMatchObject({ payer: "2", payee: "1" });
+	expect(start("commitment-schedule", job)).toMatchObject({ debtor: "2", creditor: "1" });
+	// Without parts (a kind that is only the person's), by place as before: the one paid first, the one paying second.
+	const plain = [{ id: 1, name: "Club" }, { id: 2, name: "Member" }];
+	expect(start("commitment-schedule", plain)).toMatchObject({ debtor: "2", creditor: "1" });
+	expect(start("loan", plain)).toMatchObject({ lender: "1", borrower: "2" });
+	expect(start("interest-rate", plain)).toMatchObject({ on: "savings", debtor: "1", creditor: "2" });
+	expect(start("interest-rate", plain, ["loan"])).toMatchObject({ on: "borrowing", debtor: "2", creditor: "1" });
+	expect(start("pay", [])).toMatchObject({ payer: "", payee: "" });
 });

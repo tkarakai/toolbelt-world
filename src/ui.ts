@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 
 import { ARCHIVED, ARRANGEMENT_MISSING, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, NO_MEANING, NONE, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, termCountFact, THINGS, thingFacts, ui } from "./declared";
 import { NO_MONEY, type As, type MoneyView } from "./money";
-import { checkMeaning, meaning, meaningPart, nounStart, partWords } from "./meanings";
+import { checkMeaning, meaning, meaningPart, nounStart, partWords, termsMissing } from "./meanings";
 import { NO_BALANCES, type BalancesView, type LinkedAccount } from "./balances";
 import type { Task } from "./services";
 import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, pluralName, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleTemplate, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
@@ -440,12 +440,21 @@ export function visible(w: World, things: Thing[], view: Pick<View, "search" | "
 	return things.filter((t) => t.archived === archived && (!kinds.length || kinds.includes(String(t.kind))) && !inOne?.has(t.id) && matches(t, w.kindOf(t).name, view.search, t.id === self));
 }
 /**
- * What an arrangement doesn't say yet (the Missing filter's options): no terms, no date at all, or
- * a role of its kind nobody is in now. One that has ended misses nothing: the past needn't be filled in.
+ * What an arrangement doesn't say yet (the Missing filter's options): no terms, a term that what
+ * its kind is understood as usually has (a lease's deposit: `meanings.ts`), no date at all, or a
+ * role of its kind nobody is in now. One that has ended misses nothing: the past needn't be filled in.
+ * `types`: the types of term each arrangement has.
  */
-export function arrangementMissing(w: World, a: Arrangement, withTerms: Set<number>): string[] {
+export function arrangementMissing(w: World, a: Arrangement, types: Map<number, Set<string>>): string[] {
 	if (w.ended(a)) return [];
-	return [withTerms.has(a.id) ? "" : "terms", a.starts || a.renews || a.ends ? "" : "dates", w.roles(a).some((r) => !w.inRole(a, r.id).length) ? "role" : ""].filter(Boolean);
+	const has = types.get(a.id);
+	return [has ? "" : "terms", termsMissing(w.arrangementKindOf(a).means, has ?? []).length ? "usual" : "", a.starts || a.renews || a.ends ? "" : "dates", w.roles(a).some((r) => !w.inRole(a, r.id).length) ? "role" : ""].filter(Boolean);
+}
+/** The types of term each arrangement has. */
+export function termTypesByArrangement(w: World): Map<number, Set<string>> {
+	const out = new Map<number, Set<string>>();
+	for (const t of w.terms()) out.set(t.arrangement, (out.get(t.arrangement) ?? new Set()).add(t.type));
+	return out;
 }
 
 /** When a thing was in a role, in words: "Since Mar 3, 2021", "Until …", "Mar 3, 2021 – Feb 1, 2025", or "". */
@@ -897,7 +906,10 @@ function termActions(w: World, t: Term, revealed: boolean, person: boolean) {
 /** An arrangement's terms: each in words, with Add term, and each item's Edit, Change from a date and Delete. */
 function termsCard(w: World, a: Arrangement, c: CoordinationView = NO_COORDINATION, ctx?: Context): Node[] {
 	const terms = w.termsOf(a.id);
-	if (!terms.length) return [{ type: "card", id: "terms", title: "Terms", actions: [ui.action("add-term")], children: [{ type: "text", text: "What it says in numbers and dates: rent, a premium, a rate, an account number.", tone: "muted" }] }];
+	// Without terms yet, a kind that says what it is names the terms such an arrangement usually has (`meanings.ts`).
+	const meant = meaning(w.arrangementKindOf(a).means);
+	const usual = meant?.terms.length ? `${nounStart(meant)} usually says ${listWords(meant.terms.map((t) => t.words))}.` : "What it says in numbers and dates: rent, a premium, a rate, an account number.";
+	if (!terms.length) return [{ type: "card", id: "terms", title: "Terms", actions: [ui.action("add-term")], children: [{ type: "text", text: usual, tone: "muted" }] }];
 	const collapsible = !!ctx?.capabilities.has("ui.collapsible-cards");
 	const revealed = (t: Term) => !!c.revealed?.has(t.id);
 	return [
@@ -916,6 +928,51 @@ function termsCard(w: World, a: Arrangement, c: CoordinationView = NO_COORDINATI
 		...(collapsible ? [{ type: "card", id: "term-words", title: "In words", collapsible: true, description: "Each term in full, with what's next", children: termReadings(w, terms, revealed) } satisfies Node] : []),
 		...dueCard(w, terms, c, ctx),
 	];
+}
+
+/**
+ * What an arrangement tells Money, for a kind that says what it is: which part each of its roles
+ * plays and who is in it, and which of the terms such an arrangement usually has it says and
+ * lacks. Written by World from its own registry (`meanings.ts`): it says what World answers, not
+ * what Money does with it. Shown only while Money can be used (`shown`), and not once it has ended.
+ */
+function tellsMoneyCard(w: World, a: Arrangement, labels: Map<number, string>, shown: boolean): Node[] {
+	const kind = w.arrangementKindOf(a);
+	const meant = meaning(kind.means);
+	if (!shown || !meant || w.ended(a)) return [];
+	const parts = meant.parts.flatMap((p): Node[] => {
+		const role = kind.roles.find((r) => r.part === p.id);
+		if (!role) return [];
+		const names = w.inRole(a, role.id).map((id) => labels.get(id) ?? "—");
+		// An optional part nobody is in says nothing; a needed one says who is missing.
+		if (!names.length) return p.needed ? [{ type: "text", text: `${p.label}: nobody yet. Add them to ${role.name}.`, tone: "warning" }] : [];
+		return [{ type: "text", text: `${p.label}: ${listWords(names)}` }];
+	});
+	const types = w.termsOf(a.id).map((t) => t.type);
+	const lacking = termsMissing(meant.id, types).map((t) => t.words);
+	const says = meant.terms.filter((t) => types.includes(t.type)).map((t) => t.words);
+	return [
+		{
+			type: "card",
+			id: "tells-money",
+			title: `What this ${meant.label.toLowerCase()} tells Money`,
+			...(lacking.length > 0 && { actions: [ui.action("add-term")] }),
+			children: [
+				{ type: "text", text: `Money reads it as ${meant.noun}, whatever its kind and roles are named.`, tone: "muted" },
+				...parts,
+				...(says.length ? [{ type: "text", text: `It says ${listWords(says)}.` } satisfies Node] : []),
+				...(lacking.length ? [{ type: "text", text: `It doesn't say ${listWords(lacking, "or")} yet.`, tone: "warning" } satisfies Node] : []),
+			],
+		},
+	];
+}
+
+/** In Add term: the terms such an arrangement usually has and this one lacks ("A lease usually also says its deposit and how it renews."), or "". */
+function usualWords(w: World, a: Arrangement): string {
+	const meant = meaning(w.arrangementKindOf(a).means);
+	const has = w.termsOf(a.id).map((t) => t.type);
+	const lacking = termsMissing(meant?.id, has).map((t) => t.words);
+	return meant && lacking.length && !w.ended(a) ? `${nounStart(meant)} usually ${has.length ? "also " : ""}says ${listWords(lacking)}.` : "";
 }
 
 /** Each term's reading in full, with what comes next: "Rent: Tenants pay Landlord $2,000.00 monthly from Jan 1, 2026. Next due Jan 1, 2027." */
@@ -1041,6 +1098,7 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 			...termsCard(w, a, c, ctx),
 			...remindersCard(w, a, c, ctx),
 			...moneyCard(money, w.today(), "context", a.id, ctx, balancesReason(balances)),
+			...tellsMoneyCard(w, a, labels, money.available || balances.available),
 			// The role fields say who is in it now; this says since when, and who was before.
 			{
 				type: "card",
@@ -1312,7 +1370,9 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 				: "Correcting it as it has been from its start. A change in the world from a day on is Change from a date."
 			: mode === "change" && term
 				? `From that day on, ${term.name} has these; before it, it keeps what it had.`
-				: "";
+				: mode === "new" && a
+					? usualWords(w, a)
+					: "";
 	return ui.dialog(d.dialog, {
 		...(mode !== "new" && { values: { name: term?.name ?? "term" } }),
 		facts,
@@ -1362,8 +1422,7 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 	const chosen = view.filters.kind ?? [];
 	// Missing: those that lack any of what is chosen.
 	const lacking = view.filters.missing ?? [];
-	const withTerms = new Set(w.terms().map((t) => t.arrangement));
-	const lacks = new Map(all.map((a) => [a.id, arrangementMissing(w, a, withTerms)]));
+	const lacks = new Map(all.map((a) => [a.id, arrangementMissing(w, a, termTypesByArrangement(w))]));
 	const shown = all
 		.filter((a) => (!chosen.length || chosen.includes(String(a.kind))) && (!lacking.length || lacks.get(a.id)!.some((m) => lacking.includes(m))) && arrangementMatches(w, a, labels, view.search))
 		.sort((x, y) => Number(w.ended(x)) - Number(w.ended(y)) || at(x) - at(y) || w.title(x, labels).localeCompare(w.title(y, labels)) || x.id - y.id);

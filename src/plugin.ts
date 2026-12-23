@@ -6,7 +6,7 @@ import { dataDir, DECLARED_LIMITS, HUES, InvalidInput, LIMITS, PERSON, type Cont
 import { join } from "node:path";
 import { ARRANGEMENTS, bindIcons, bindLists, EVENTS, NONE, ROLE_SLOTS, rolesWords, SETTINGS, SHARE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { meaning, meaningPart, partWords, suggestParts, type MeaningPart } from "./meanings";
+import { meaning, meaningPart, partWords, suggestParts, termsMissing, type MeaningPart } from "./meanings";
 import { ARRANGEMENT, ARRANGEMENT_KIND, EVENT, ICONS, isHue, isParticipation, KIND, listWords, MAX_ROLES, MEASUREMENT, parseShare, shareWords, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType, type Term } from "./model";
 import { preferences, readAmount, readNumber, setPreferences } from "./format";
 import { formatFields, formId, IDENTIFIER, maskNumber, parseFields, settled, switchOn, termRefFieldId, termRefs, termType, TERM_TYPES, type RawFields, type TermFields } from "./terms";
@@ -543,10 +543,13 @@ export function world(options: Options = {}): PluginDefinition {
 				// Add term: what follows the changed field starts again (an interest rate's Quoted as and Compounds with Interest on).
 				if (d.dialog === "term-new" && type.follow) raw = type.follow(raw, f.id, roles);
 				// Add term, a schedule that starts repaying a loan: it's paid to the loan's servicer when the
-				// arrangement has one, as a mortgage's payments are; without Repays, to the first role again.
+				// arrangement has one, as a mortgage's payments are; without Repays, to the one it started with again.
 				if (d.dialog === "term-new" && d.type === SCHEDULE && f.id === "repays") {
-					const servicer = String(roles.slice(0, MAX_ROLES).findIndex((r) => r.name.toLowerCase() === "servicer" && w().inRole(a, r.id).length > 0) + 1);
-					const first = roles[0] ? "1" : "";
+					// The servicer is the role that plays that part; on a kind that doesn't say what it is, the one named Servicer.
+					const meant = roles.some((r) => r.part);
+					const servicer = String(roles.slice(0, MAX_ROLES).findIndex((r) => (meant ? r.part === "servicer" : r.name.toLowerCase() === "servicer") && w().inRole(a, r.id).length > 0) + 1);
+					// Where a new schedule's Receives starts: the lender by its part, else the first role.
+					const first = String(type.initial(roles, "", "").creditor ?? "");
 					if (servicer !== "0" && v !== "0" && raw.creditor === first) raw = { ...raw, creditor: servicer };
 					else if (servicer !== "0" && v === "0" && raw.creditor === servicer) raw = { ...raw, creditor: first };
 				}
@@ -1327,7 +1330,11 @@ export function world(options: Options = {}): PluginDefinition {
 				// ── an arrangement's terms ──
 				case "add-term": {
 					const a = arrangementOf(payload?.rowId);
-					const type = TERM_TYPES[0];
+					// For the person it starts with the first term such an arrangement usually has and this one lacks
+					// (a lease without a deposit: Deposit). An assistant's starts as it always did: it says the Type, and
+					// one that leaves it out means a commitment schedule.
+					const lacking = instance === PERSON ? termsMissing(w().arrangementKindOf(a).means, w().termsOf(a.id).map((t) => t.type))[0] : undefined;
+					const type = (lacking && termType(lacking.type)) || TERM_TYPES[0];
 					drafts.set(k, { dialog: "term-new", arrangement: a.id, type: type.id, name: "", notes: "", at: "", from: "", segment: 0, raw: type.initial(w().termRoles(a), defaultCurrency(), a.starts || localDate(now()), hasTerm(a.id)), touched: false });
 					ctx.invalidate();
 					return;
