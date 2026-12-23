@@ -312,7 +312,8 @@ A new term (`addTerm`) has one segment, its revision valid from that segment's `
 only an entry): each `TermType` has an `id`, a `label`, an `icon` (a Lucide icon of its own, shown
 wherever a term of the type shows: `calendar-clock` for a commitment schedule, `percent` for an
 interest rate, `hand-coins` for a loan, `credit-card` for a credit line, `lock-keyhole` for a
-deposit, `receipt-text` for a billing rate, `hourglass` for a notice period, `refresh-cw` for a
+deposit, `receipt-text` for a billing rate, `wallet` for pay, `shield-check` for a coverage,
+`hourglass` for a notice period, `refresh-cw` for a
 renewal, `wrench` for a service interval, `hash` for a number or ID; `termIcon` in `ui.ts`), a `summary` (what it says in one line, for
 its dialogs: "Who pays whom, how much and how often."), `fields` (`TermField`: id, label, a field
 type, and when it's shown: `when: { field, is }`, a switch's value or a choice's), `initial` (a new
@@ -452,7 +453,27 @@ The types:
   `currency`; `per` `hour`, `day`, `week`, `month`, `year` or `fixed` (a fixed fee); `cadence`, how
   often it invoices (a `Recurrence`, or null for on completion); `net`, the days after an invoice
   payment is due (0–365; 0 on receipt; null when not agreed). "Contractor bills Client $120 an hour,
-  invoiced monthly, net 30".
+  invoiced monthly, net 30". For work billed by invoice; a job's salary is Pay.
+- **Pay** (`pay`): what a job pays as the contract states it, not what arrives. `payer` (Paid by)
+  and `payee` (Paid to), two different roles; `amount` (more than zero) and `currency`; `per`
+  `year`, `month`, `week`, `day` or `hour`; `quoted` `gross` (before tax and deductions) or `net`
+  (what's paid out); `hours`, the hours a week it's for, as exact decimal text ("40", "37.5": more
+  than 0, at most 168, two decimals) or null; `paid`, how often it's paid out (a `Recurrence`, or
+  null when not stated); `extras`, what comes with it in the contract's words. "Employer pays
+  Employee $96,000.00 a year gross, paid monthly, for 40 hours a week; also 13th month". It has no
+  occurrences, whatever `paid` says: each paycheck that arrives is a commitment schedule of its
+  own, and nothing links the two (a consumer that wants both reads both). Paid leave, a pension
+  and benefits aren't fields: they go in `extras` or the term's notes.
+- **Coverage** (`coverage`): one thing a policy covers, which the term's name says (Collision,
+  Liability, Dental); a policy has one coverage term for each. `limit`, the most it pays (more
+  than zero), or null for no limit, and `limitPer` `claim`, `year` or `total` ("" without a
+  limit); `deductible`, what the insured pays first, or null for none, and `deductiblePer` `claim`
+  or `year` ("" without a deductible); `currency` ("" when it has neither amount); `conditions`,
+  what it depends on or leaves out, in the policy's words (at most 500 characters). It names no
+  role: who insures whom or what is the arrangement's roles. With the term named Collision,
+  "Collision: covers up to $50,000.00 per claim, $500.00 deductible" (a deductible reads "per
+  year" only when it is); "covers without a limit". It has no occurrences: the premium is a
+  commitment schedule. What the limit is measured by (replacement or actual value) isn't a field.
 - **Notice period** (`notice-period`): `length` (1–1000) in `unit` `days`, `weeks` or `months`;
   `by`, the role that must give it, or null for either party; `purpose` `termination`,
   `non-renewal` or `rent-change` (a price change: the rent, a premium, a fee); `how` it's given, in
@@ -976,7 +997,8 @@ events, as above; 1.7 adds `facets` (as the subject's); 1.8 adds two types of te
 `identifier`), fields to the others, a deposit's `flows`, and values to `quoted`, `compounding`
 and `per`: additions only, so a 1.4–1.7 consumer keeps working, if it ignores a choice value it
 doesn't know as it ignores a type. 1.9 adds what the arrangement's kind is understood as (`means`,
-`meansFrom`) and each role's `part`: additions again. An `ArrangementDetail` is:
+`meansFrom`) and each role's `part`: additions again. 1.10 adds two types of term (`pay`,
+`coverage`), nothing else. An `ArrangementDetail` is:
 
 ```ts
 {
@@ -1037,6 +1059,13 @@ others; "Terms" above says what each means and how they're checked):
 "billing-rate":        { creditor: Role, debtor: Role, amount: Minor, currency: string,
                          per: "hour" | "day" | "week" | "month" | "year" /* 1.8 */ | "fixed",
                          cadence: Recurrence | null /* null: on completion */, net: number | null /* days after an invoice */ }
+"pay" (1.10):          { payer: Role, payee: Role, amount: Minor, currency: string,
+                         per: "year" | "month" | "week" | "day" | "hour", quoted: "gross" | "net",
+                         hours: string | null /* a week: "40", "37.5", exact */,
+                         paid: Recurrence | null /* how often; it makes no occurrences */, extras: string }
+"coverage" (1.10):     { limit: Minor | null /* null: no limit */, limitPer: "claim" | "year" | "total" | "" /* "" without a limit */,
+                         deductible: Minor | null, deductiblePer: "claim" | "year" | "",
+                         currency: string /* "" without either amount */, conditions: string }   // what it covers: the term's `name`
 "notice-period":       { length: number, unit: "days" | "weeks" | "months", by: Role | null /* null: either party */,
                          purpose: "termination" | "non-renewal" | "rent-change" /* a price change */, /* 1.8 */ how: string }
 "renewal":             { auto: boolean, months: number | null, notice: number | null, noticeUnit: "days" | "weeks" | "months" | "" }

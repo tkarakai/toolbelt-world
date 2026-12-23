@@ -14,7 +14,7 @@ import { Invalid, stable } from "./store";
 import { matches } from "./ui";
 
 /** The API World provides `subjects` at. */
-export const SUBJECTS_API = "1.9.0";
+export const SUBJECTS_API = "1.10.0";
 export const SUBJECTS_LIMIT = 500;
 /** The types a subject can be (1.1; `occurrence` 1.7); 1.0 callers only ever see things. */
 export const TYPES = ["thing", "arrangement", "event", "occurrence"] as const;

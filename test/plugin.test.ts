@@ -1877,6 +1877,27 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 	expect(dialogField("serviceUnit").value).toBe("h");
 	await event(A, "field", { form: "term-fields", field: "serviceEvery", value: 2000 });
 	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	// Pay: a salary a year, gross and paid monthly to start with; its hours take a half.
+	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+	await event(A, "field", { form: "term-type", field: "type", value: "pay" });
+	expect(typeCard()).toEqual(["Pay", "What a job pays, as the contract says it. The paycheck is a commitment schedule of its own.", "muted"]);
+	expect([dialogField("payPaidBy").label, dialogField("payPaidTo").label, dialogField("payPer").value, dialogField("payQuoted").value]).toEqual(["Paid by", "Paid to", "year", "gross"]);
+	expect(dialogField("payHours")).toMatchObject({ decimals: 2, unit: "hours", placeholder: "40" });
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toContain("Give the amount it pays.");
+	await event(A, "field", { form: "term-fields", field: "payAmount", value: { minor: 9_600_000, currency: "USD" } });
+	await event(A, "field", { form: "term-fields", field: "payHours", value: 37.5 });
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	// A coverage: named by what it covers, with or without a limit and a deductible.
+	await event(A, "add-term", { rowId: row(A, "Oak lease").id });
+	await event(A, "field", { form: "term-type", field: "type", value: "coverage" });
+	// An empty one already reads: it covers without a limit, said as a sentence.
+	expect(typeCard().slice(0, 2)).toEqual(["Coverage", "Covers without a limit."]);
+	expect([dialogField("coverageLimit").placeholder, dialogField("coverageLimitPer").value, dialogField("coverageDeductible").placeholder, dialogField("coverageDeductiblePer").value]).toEqual(["No limit", "claim", "None", "claim"]);
+	await event(A, "field", { form: "term-head", field: "name", value: "Collision" });
+	await event(A, "field", { form: "term-fields", field: "coverageLimit", value: { minor: 5_000_000, currency: "USD" } });
+	await event(A, "field", { form: "term-fields", field: "coverageDeductible", value: { minor: 50_000, currency: "USD" } });
+	expect((await event(A, "save-term", { dialog: "term-new" })).error).toBeUndefined();
+	expect((await addTerm("coverage", { name: "Liability" })).error).toBeUndefined();
 	expect(termItems().map((i: any) => `${i.title}: ${i.subtitle}`)).toEqual([
 		"Deposit: $4,000.00, refundable",
 		"Notice period: 60 days, either party",
@@ -1885,9 +1906,12 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 		"Loan: $250,000.00 until Jan 1, 2037, amortizing",
 		"Billing rate: $95.00 an hour, net 30",
 		"Service interval: Every 12 months or 2,000 h",
+		"Pay: $96,000.00 a year gross",
+		"Collision: Up to $50,000.00 per claim, $500.00 deductible",
+		"Liability: Without a limit",
 	]);
 	// Each type has its own icon, so a list of terms is told apart at a glance.
-	expect(termItems().map((i: any) => i.icon)).toEqual(["lock-keyhole", "hourglass", "refresh-cw", "percent", "hand-coins", "receipt-text", "wrench"]);
+	expect(termItems().map((i: any) => i.icon)).toEqual(["lock-keyhole", "hourglass", "refresh-cw", "percent", "hand-coins", "receipt-text", "wrench", "wallet", "shield-check", "shield-check"]);
 	expect(new Set(TERM_TYPES.map((t) => t.icon)).size).toBe(TERM_TYPES.length);
 	expect(termTexts()).toEqual([
 		"Deposit: Landlord holds a refundable $4,000.00 deposit from Tenants, due Jan 1, 2027",
@@ -1897,6 +1921,9 @@ test("Add term offers every type; a choice or a switch shows the fields that dep
 		"Loan: Landlord lends Tenants $250,000.00 on Jan 1, 2027 until Jan 1, 2037, amortizing",
 		"Billing rate: Landlord bills Tenants $95.00 an hour, invoiced monthly, net 30",
 		"Service interval: Boiler inspection every 12 months or 2,000 h, by Landlord",
+		"Pay: Landlord pays Tenants $96,000.00 a year gross, paid monthly, for 37.5 hours a week",
+		"Collision: covers up to $50,000.00 per claim, $500.00 deductible",
+		"Liability: covers without a limit",
 	]);
 });
 

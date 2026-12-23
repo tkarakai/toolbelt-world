@@ -1322,7 +1322,7 @@ function termDialog(w: World, d: TermDraft, ctx: Context) {
 			// A new term's type comes first: everything below follows from it.
 			...(mode === "new" ? [ui.form("term-type", { facts, values: { type: d.type } })] : []),
 			// Which type of term this is, apart from the fields: the type's name over how the term reads.
-			{ type: "card", id: "term-type", title: type.label, tone: "info", ...(ctx.capabilities.has("ui.card-boxed") && { boxed: true }), children: [reads ? { type: "text", text: `${reads}.` } : { type: "text", text: type.summary, tone: "muted" }] } satisfies Node,
+			{ type: "card", id: "term-type", title: type.label, tone: "info", ...(ctx.capabilities.has("ui.card-boxed") && { boxed: true }), children: [reads ? { type: "text", text: `${reads.charAt(0).toUpperCase()}${reads.slice(1)}.` } : { type: "text", text: type.summary, tone: "muted" }] } satisfies Node,
 			...(about ? [{ type: "text", text: about, tone: "muted" } satisfies Node] : []),
 			ui.form("term-head", {
 				facts,
