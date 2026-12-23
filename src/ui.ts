@@ -871,7 +871,7 @@ const ENDED = { id: "ended", label: "Ended", icon: "history", add: false as cons
  * carries shares draws its share slot instead, each pill with its share ("Me 60%").
  */
 function roleSlots(roles: { name: string; shares: boolean }[], parties: DraftParty[][]) {
-	const fields = Object.fromEntries(roles.slice(0, MAX_ROLES).map((r, i) => [r.shares ? SHARE_SLOTS[i] : ROLE_SLOTS[i], { label: r.name, placeholder: "Add…" }]));
+	const fields = Object.fromEntries(roles.slice(0, MAX_ROLES).map((r, i) => [r.shares ? SHARE_SLOTS[i] : ROLE_SLOTS[i], { label: r.name }]));
 	const values = Object.fromEntries(
 		roles.slice(0, MAX_ROLES).map((r, i) => {
 			const here = parties[i] ?? [];
