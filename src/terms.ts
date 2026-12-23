@@ -89,14 +89,15 @@ export type TermField = {
 /** A field's form field id. */
 export const formId = (f: TermField) => f.form ?? f.id;
 /**
- * The form ids every type's role fields share: a type's first role field is `roleA`, its second
- * `roleB`, each drawn under the type's own label for it (Pays, Lender, Held by): two declared
- * fields for every type, their choices the roles of the arrangement's kind. A role field that
- * isn't required (a notice period's Given by) keeps a form id of its own.
+ * The form ids the role fields of the types that say who pays whom share (a commitment schedule,
+ * an interest rate): `pays` and `receives`, two declared fields for both, their choices the roles
+ * of the arrangement's kind. Every other role field has a form id of its own that says what the
+ * role does (`grantedBy`, `depositHeldBy`): an assistant that fills fields named by their place
+ * (a first role, a second) puts the cardholder where the issuer goes.
  */
-export const ROLE_A = "roleA";
-export const ROLE_B = "roleB";
-export const ROLE_SLOTS = [ROLE_A, ROLE_B];
+export const PAYS = "pays";
+export const RECEIVES = "receives";
+export const ROLE_SLOTS = [PAYS, RECEIVES];
 
 /** A segment's fields, as a term keeps them: role fields hold role ids. */
 export type TermFields = Record<string, unknown>;
@@ -316,8 +317,8 @@ export const COMMITMENT_SCHEDULE: TermType = {
 	summary: "Who pays whom, how much and how often.",
 	describe: "Money one role pays another, once or on a repeat: rent, a premium, a salary, a loan or card payment. Fixed or variable, from its first due date; it can repay the arrangement's loan.",
 	fields: [
-		{ id: "debtor", form: ROLE_A, label: "Pays", type: "role", required: true, describe: "The role that pays (the debtor): whoever is in it on a due date owes that payment." },
-		{ id: "creditor", form: ROLE_B, label: "Receives", type: "role", required: true, describe: "The role that receives it (the creditor); another role than Pays. A mortgage's payment goes to its servicer." },
+		{ id: "debtor", form: PAYS, label: "Pays", type: "role", required: true, describe: "The role that pays (the debtor): whoever is in it on a due date owes that payment." },
+		{ id: "creditor", form: RECEIVES, label: "Receives", type: "role", required: true, describe: "The role that receives it (the creditor); another role than Pays. A mortgage's payment goes to its servicer." },
 		{ id: "repays", label: "Repays", type: "term", of: "loan", none: "No loan", describe: "The arrangement's loan term this schedule repays (a mortgage's payment), when the arrangement has one. A mortgage's payment goes to its servicer: Receives is that role." },
 		{
 			id: "variable",
@@ -429,8 +430,8 @@ export const INTEREST_RATE: TermType = {
 	describe: "The yearly rate one role pays another on a balance: earned on savings (an account) or charged on borrowing (a loan, a card). Fixed or variable, quoted as APY, APR or nominal.",
 	fields: [
 		{ id: "on", form: "rateOn", label: "Interest on", type: "choice", options: RATE_ON, segmented: true, required: true, describe: "savings: interest earned on a balance (a checking or savings account), which the bank pays the account holder; borrowing: interest charged on a loan or a card, which the borrower pays the lender. Set it first: Quoted as, Compounds and the balance fields follow it." },
-		{ id: "debtor", form: ROLE_A, label: "Pays", type: "role", required: true, describe: "The role that pays the interest: the bank on savings, the borrower on borrowing." },
-		{ id: "creditor", form: ROLE_B, label: "Receives", type: "role", required: true, describe: "The role that receives it (the account holder on savings, the lender on borrowing); another role than Pays." },
+		{ id: "debtor", form: PAYS, label: "Pays", type: "role", required: true, describe: "The role that pays the interest: the bank on savings, the borrower on borrowing." },
+		{ id: "creditor", form: RECEIVES, label: "Receives", type: "role", required: true, describe: "The role that receives it (the account holder on savings, the lender on borrowing); another role than Pays." },
 		{ id: "rate", label: "Rate", type: "decimal", required: true, decimals: 4, min: -1000, max: 1000, unit: "%", describe: "The yearly rate in percent, exactly as written: 6.25 or 4.125 (at most four decimals), without the % sign." },
 		{ id: "rateType", label: "Fixed or variable", type: "choice", options: RATE_TYPES, segmented: true, required: true, describe: "fixed: it stays until a change is recorded; variable: it follows an index." },
 		{ id: "index", form: "rateIndex", label: "Index and margin", type: "text", when: { field: "rateType", is: "variable" }, placeholder: "12-month SOFR + 2.25%", describe: "What a variable rate follows, in the contract's words (12-month SOFR + 2.25%); optional." },
@@ -509,8 +510,8 @@ export const LOAN: TermType = {
 	summary: "What a lender paid out, for how long and how it's repaid.",
 	describe: "Money a lender pays out to a borrower: its principal, the day it was paid out, its term and how it's repaid. Its payments are a commitment schedule whose Repays names it; its rate is an interest rate.",
 	fields: [
-		{ id: "lender", form: ROLE_A, label: "Lender", type: "role", required: true, describe: "The role that lends the money." },
-		{ id: "borrower", form: ROLE_B, label: "Borrower", type: "role", required: true, describe: "The role that borrows it; another role than Lender." },
+		{ id: "lender", label: "Lender", type: "role", required: true, describe: "The role that lends the money." },
+		{ id: "borrower", label: "Borrower", type: "role", required: true, describe: "The role that borrows it; another role than Lender." },
 		{ id: "principal", label: "Principal", type: "money", currency: "currency", required: true, example: 300000, describe: `How much was lent, ${AMOUNT_WORDS}.` },
 		currencyField("loanCurrency"),
 		{ id: "disbursed", label: "Paid out", type: "date", required: true, describe: "The day the money was paid out (disbursed)." },
@@ -605,8 +606,8 @@ export const CREDIT_LINE: TermType = {
 	summary: "A limit to borrow up to. Its payments are a variable commitment schedule of their own.",
 	describe: "How much one role lets another borrow again and again (a card, an overdraft): its limits and statement days. Its payments are a variable commitment schedule, each rate an interest rate.",
 	fields: [
-		{ id: "grantor", form: ROLE_A, label: "Granted by", type: "role", required: true, describe: "The role that grants the credit (a card's issuer, a bank)." },
-		{ id: "holder", form: ROLE_B, label: "Held by", type: "role", required: true, describe: "The role that may borrow up to the limit (a cardholder); another role than Granted by." },
+		{ id: "grantor", form: "grantedBy", label: "Granted by", type: "role", required: true, describe: "The role that grants the credit (a card's issuer, a bank)." },
+		{ id: "holder", form: "creditHeldBy", label: "Held by", type: "role", required: true, describe: "The role that may borrow up to the limit (a cardholder); another role than Granted by." },
 		{ id: "limit", form: "creditLimit", label: "Limit", type: "money", currency: "currency", required: true, example: 10000, describe: `How much can be borrowed at most, ${AMOUNT_WORDS}.` },
 		{ id: "cashLimit", label: "Cash advance limit", type: "money", currency: "currency", placeholder: "Optional", describe: `How much of it can be taken as cash, ${AMOUNT_WORDS}; empty when not stated.` },
 		currencyField("creditCurrency"),
@@ -646,8 +647,8 @@ export const DEPOSIT: TermType = {
 	summary: "Money one side holds from the other as security.",
 	describe: "Money one role holds from another as security (a lease's deposit): its amount, whether it's refundable and how soon after the end it's returned. World lists its payment and its return.",
 	fields: [
-		{ id: "holder", form: ROLE_A, label: "Held by", type: "role", required: true, describe: "The role that holds the deposit (a landlord)." },
-		{ id: "payer", form: ROLE_B, label: "Paid by", type: "role", required: true, describe: "The role that paid it (a tenant); another role than Held by." },
+		{ id: "holder", form: "depositHeldBy", label: "Held by", type: "role", required: true, describe: "The role that holds the deposit (a landlord)." },
+		{ id: "payer", form: "depositPaidBy", label: "Paid by", type: "role", required: true, describe: "The role that paid it (a tenant); another role than Held by." },
 		{ id: "amount", form: "depositAmount", label: "Amount", type: "money", currency: "currency", required: true, example: 4000, describe: `How much, ${AMOUNT_WORDS}.` },
 		currencyField("depositCurrency"),
 		{ id: "refundable", label: "Refundable", type: "switch", describe: "On when it's paid back at the end (less any agreed deductions)." },
@@ -697,8 +698,8 @@ export const BILLING_RATE: TermType = {
 	summary: "What one side bills the other, how often and when it's due.",
 	describe: "What one role bills another for work (a service agreement, a salary): an amount per hour, day, week, month or year, or a fixed fee; how often it invoices and the days to pay (net 30).",
 	fields: [
-		{ id: "creditor", form: ROLE_A, label: "Bills", type: "role", required: true, describe: "The role that does the work and bills for it." },
-		{ id: "debtor", form: ROLE_B, label: "Billed", type: "role", required: true, describe: "The role that's billed and pays; another role than Bills." },
+		{ id: "creditor", form: "bills", label: "Bills", type: "role", required: true, describe: "The role that does the work and bills for it." },
+		{ id: "debtor", form: "billed", label: "Billed", type: "role", required: true, describe: "The role that's billed and pays; another role than Bills." },
 		{ id: "amount", form: "billingAmount", label: "Rate", type: "money", currency: "currency", required: true, example: 120, describe: `How much per unit, or the whole fixed fee, ${AMOUNT_WORDS}.` },
 		currencyField("billingCurrency"),
 		{ id: "per", label: "Per", type: "choice", options: PER, required: true, describe: "What the rate is for: hour, day, week, month, year, or fixed (one fee for the whole work)." },
@@ -867,7 +868,7 @@ export const SERVICE_INTERVAL: TermType = {
 		{ id: "every", form: "serviceEvery", label: "Every", type: "number", min: 1, placeholder: "10,000", describe: "How much of that quantity between services (10,000)." },
 		{ id: "unit", form: "serviceUnit", label: "Unit", type: "text", placeholder: "km", describe: "Its unit (km, mi, hours); the quantity's last unit when empty." },
 		{ id: "from", form: "serviceFrom", label: "Count from", type: "date", hint: "Until one is logged: the purchase, or the last time it was done.", describe: "The day the first interval counts from while no event about it is logged (the purchase, the last service): the first due point is the repeat's next date after it and, by reading, the subject's reading on or before it (0 when none) plus Every. Optional." },
-		{ id: "responsible", form: ROLE_A, label: "Responsible", type: "role", required: true, describe: "The role responsible for seeing it done." },
+		{ id: "responsible", label: "Responsible", type: "role", required: true, describe: "The role responsible for seeing it done." },
 	],
 	initial: (roles) => ({ what: "", recurrence: { freq: "monthly", interval: 12 }, quantity: "", every: null, unit: "", from: "", responsible: at(roles, 0) }),
 	added: { from: "" },
@@ -929,7 +930,7 @@ export const IDENTIFIER: TermType = {
 	summary: "An account, policy or member number, kept exactly as written.",
 	describe: "An account, routing, policy, loan or member number, kept as written. A hidden one reads as its last four characters (\"··1234\") everywhere: only the person can show or copy it.",
 	fields: [
-		{ id: "value", form: "idValue", label: "Number or ID", type: "text", exact: true, length: 100, required: true, placeholder: "As written on the statement or card", describe: 'The number or ID exactly as written (letters, digits, spaces and dashes are kept), at most 100 characters. Pass it only when the person gave it to you: otherwise they add the term themselves in World, which keeps the number out of the conversation. A hidden one shows as its last four characters ("··1234"): leave that as it is to keep the value, or set a new one.' },
+		{ id: "value", form: "idValue", label: "Number or ID", type: "text", exact: true, length: 100, required: true, placeholder: "As written on the statement or card", describe: 'The number or ID exactly as written (letters, digits, spaces and dashes are kept), at most 100 characters. When the person says or reads out the number, record it as they said it. Never ask for one: a person who keeps it out of the conversation adds the term themselves in World. A hidden one shows as its last four characters ("··1234"): leave that as it is to keep the value, or set a new one.' },
 		{ id: "hidden", form: "idHidden", label: "Hide on screen", type: "switch", hint: "Shows only its last four characters until you choose Show.", describe: "On (as a new one starts) when only its last four characters show; off for a number that's fine to read in full." },
 	],
 	initial: () => ({ value: "", hidden: true }),
@@ -959,7 +960,7 @@ export const TERM_REF_MAX = 4;
 	const forms = new Set<string>();
 	for (const t of TERM_TYPES) {
 		for (const f of t.fields) {
-			// A role slot is every type's: once in each, and required, as its one declaration says.
+			// A role slot is shared by the types that have it: once in each, and required, as its one declaration says.
 			const slot = ROLE_SLOTS.includes(formId(f));
 			if (slot && !(f.type === "role" && f.required && !f.none && !f.when && t.fields.filter((x) => formId(x) === formId(f)).length === 1)) throw new Error(`term field ${t.id}.${f.id} can't take the role slot ${formId(f)}`);
 			if (!slot && forms.has(formId(f))) throw new Error(`term form field ${formId(f)} is declared twice`);

@@ -126,10 +126,10 @@ test("a role goes by its name: no default role is named as another field of an a
 test("a role field is declared once, its choices the roles of the arrangement's kind; two dialogs about different kinds show their own", async () => {
 	const fields = (d.forms as Record<string, { fields: Record<string, { options?: unknown }> }>)["term-fields"].fields;
 	const follows = { vocabulary: "arrangement-kind-names", entryFrom: "kind" };
-	expect([fields.roleA.options, fields.roleB.options, fields.noticeBy.options]).toEqual([follows, follows, { ...follows, also: [{ value: "0", label: "Either party" }] }]);
+	expect([fields.pays.options, fields.receives.options, fields.noticeBy.options]).toEqual([follows, follows, { ...follows, also: [{ value: "0", label: "Either party" }] }]);
 	expect((d.forms as Record<string, { fields: Record<string, { options?: unknown }> }>)["assignment-new-draft"].fields.into.options).toEqual(follows);
 	// None per number of roles, as a select with fixed options needed.
-	expect(Object.keys(d.forms).flatMap((form) => Object.keys((d.forms as Record<string, { fields?: object }>)[form].fields ?? {})).filter((id) => /^(roleA|roleB|noticeBy|into)\d$/.test(id))).toEqual([]);
+	expect(Object.keys(d.forms).flatMap((form) => Object.keys((d.forms as Record<string, { fields?: object }>)[form].fields ?? {})).filter((id) => /^(pays|receives|roleA|roleB|noticeBy|into)\d$/.test(id))).toEqual([]);
 	expect(manifest.capabilities.required).toContain("agent.entry-options");
 	host = fakeHost(world({ file: join(dir, "world.sqlite") }), { sandbox: true });
 	await host.hello([...manifest.capabilities.required, ...manifest.capabilities.optional]);
@@ -145,7 +145,7 @@ test("a role field is declared once, its choices the roles of the arrangement's 
 	await host.event(A, "add-term", { rowId: named("Harbor View lease") });
 	await host.event(A, "add-term", { rowId: named("Car insurance") }, agent);
 	await host.idle();
-	const pays = (instance?: string) => (host!.tree(A, instance) as any).dialog.children.flatMap((n: any) => (n.type === "form" ? n.fields : [])).find((f: any) => f.id === "roleA");
+	const pays = (instance?: string) => (host!.tree(A, instance) as any).dialog.children.flatMap((n: any) => (n.type === "form" ? n.fields : [])).find((f: any) => f.id === "pays");
 	expect([(host.tree(A) as any).dialog.facts.kind, pays().options.map((o: any) => o.label)]).toEqual(["Lease", ["Landlord", "Tenant", "Leased"]]);
 	expect([(host.tree(A, agent.instance) as any).dialog.facts.kind, pays(agent.instance).options.map((o: any) => o.label)]).toEqual(["Insurance", ["Insurer", "Insured", "Policyholder"]]);
 	expect(host.rejected).toEqual([]);

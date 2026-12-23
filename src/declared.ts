@@ -37,7 +37,7 @@ const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth"];
 
 /** What a new thing is, for agents: what World keeps, and what goes to OnTrack instead. */
 const NAMES =
-	"Its name in the person's words: a person (Dr. Kim), an organization (Acme Insurance), a home (Lake house), a vehicle (Blue Civic), a pet, a device or a place. Search People & things first: it may be there already. Who someone is to the person (a partner, a child, their doctor) is an arrangement; a birthday or a phone number goes in Notes; something to do is a task in OnTrack.";
+	"Its name in the person's words: a person (Dr. Kim), an organization (Acme Insurance), a home, a vehicle, a pet, a device or a place. Vocabulary 'involved' lists who is there already; the person is Me, never added again under their own name. A card, an account, a policy and who someone is to them (a partner, their doctor) are arrangements, not things; a birthday or a phone number goes in Notes.";
 const KIND = 'What it is: one of the person\'s kinds by name (Vocabulary "kind-names"), or a new kind\'s name, which adds that kind. It always has one.';
 const ARRANGEMENT_KIND = 'Its kind, by name: one of the person\'s kinds of arrangement (Vocabulary "arrangement-kind-names" gives each one\'s roles), or a new name, which adds a kind with a Party and a Subject role.';
 const KIND_CHANGE = "Changing it moves each person or thing to the role of the same name; when some have none, it asks first (the Change kind dialog).";
@@ -47,7 +47,7 @@ const FAMILY = "A family is Partnership and Parenthood arrangements: parents wit
 const ROLE = (n: number) =>
 	n
 		? `Its ${ORDINALS[n]} role, as role1.`
-		: 'Who or what is in its first role. A role field is labelled with the role\'s name, so pass it by that name ({"Insurer": …}) or as role1: Vocabulary "arrangement-kind-names" gives each kind\'s roles in order. Tags of people and things by the person\'s words for them; the person is Me. It says who is in the role now: one added starts today, one taken out has ended (or is deleted when added today).';
+		: 'Who or what is in its first role, by name: the person is Me. Pass it by the role\'s name ("Insurer": "Harbor Mutual"; several in one role as a list, "Tenant": ["Me", "Dana Lee"]) or as role1: Vocabulary "arrangement-kind-names" gives each kind\'s roles in order. It says who is in the role now: one added starts today, one taken out has ended (or is deleted when added today).';
 const SHARE = (n: number) =>
 	n
 		? `Its ${ORDINALS[n]} role when it carries shares, as share1.`
@@ -73,8 +73,8 @@ export const kindFacts = (used: boolean, first: boolean, last: boolean): Facts =
 const TASKS_FACT = "World can use OnTrack's tasks (the person allowed it): its drawer lists the tasks about it and offers Make a task.";
 const ROLE_FACTS = Object.fromEntries(
 	ROLE_SLOTS.flatMap((r, i) => [
-		[r, { describe: `It has a ${ORDINALS[i]} role: field ${r} shows, or ${SHARE_SLOTS[i]} when that role carries shares.` }],
-		[`shares${i + 1}`, { describe: `Its ${ORDINALS[i]} role carries shares: field ${SHARE_SLOTS[i]} shows instead of ${r}.` }],
+		[r, { label: `its kind has a ${ORDINALS[i]} role`, describe: `Field ${r} shows, or ${SHARE_SLOTS[i]} when that role carries shares. A kind with fewer roles takes several people in one role as a list.` }],
+		[`shares${i + 1}`, { label: `its ${ORDINALS[i]} role carries shares (then ${SHARE_SLOTS[i]} is asked: who with what share, as {"Me": "100%"})`, describe: `Field ${SHARE_SLOTS[i]} shows instead of ${r}.` }],
 	]),
 );
 
@@ -182,7 +182,10 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 		case "role":
 			// The shared slots are declared once for every type (`roleSlotFields`).
 			if (TERM_ROLE_SLOTS.includes(id)) return [];
-			return [[id, { ...base, type: "select", options: { ...ROLES_OF_KIND, ...(f.none && { also: [{ value: "0", label: f.none }] }) }, when, describe: `${f.describe} ${ROLE_BY}` }]];
+			// One that may be nobody's (a notice's Given by) is a choice like any other; one a type needs
+			// starts as a role of the kind, so it isn't asked for as required: it is said (`ROLE_SAY`).
+			if (f.none) return [[id, { ...base, type: "select", options: { ...ROLES_OF_KIND, also: [{ value: "0", label: f.none }] }, when, describe: `${f.describe} ${ROLE_BY}` }]];
+			return [[id, { label: f.label, type: "select", options: ROLES_OF_KIND, when, describe: `${f.describe} Say it, by the role's name (Issuer, Landlord), never by who is in the role.` }]];
 		case "currency":
 			// A money field carries its currency: the form has no field of its own for it.
 			return [];
@@ -208,15 +211,20 @@ function termField(type: TermType, f: TermField): [string, Record<string, unknow
 	}
 }
 /**
- * A role slot as a declared form field, for every type that has it, under a label that is the
- * type's own (a template: the map names the field by its id, and an agent may pass it by the
- * label the dialog shows).
+ * A role field of a term names the role by what it does (`pays`, `grantedBy`), and an assistant
+ * says it: the dialog starts it from the order of the kind's roles, which is a guess (a
+ * membership's first role pays; a lease's second does).
  */
+const ROLE_SAY = "Say it, by the role's name (Tenant), never by who is in the role: left out, World guesses from the order of the kind's roles.";
+const SLOT_WORDS: Record<string, string> = {
+	pays: "The role that pays: a lease's Tenant, a membership's Member, a policy's Policyholder; of interest, the bank on savings and the borrower or cardholder on borrowing.",
+	receives: "The role that is paid, another than pays: the Landlord, the Organization, the Insurer; of interest, the account holder on savings and the lender or issuer on borrowing.",
+};
+/** A role slot as a declared form field, for every type that has it. */
 function roleSlotFields(slot: string): [string, Record<string, unknown>][] {
 	const uses = TERM_TYPES.flatMap((t) => t.fields.filter((f) => formId(f) === slot).map((f) => ({ type: t, field: f })));
-	const labels = [...new Set(uses.map((u) => u.field.label))].map((label) => `${label} (${listWords(uses.filter((u) => u.field.label === label).map((u) => u.type.label.toLowerCase()))})`);
-	const describe = `A type's ${slot === TERM_ROLE_SLOTS[0] ? "first" : "second"} role${slot === TERM_ROLE_SLOTS[0] ? "" : `, another than ${TERM_ROLE_SLOTS[0]}`}, labelled by what it does: ${labels.join(", ")}. Pass it by that label or by this id. ${ROLE_BY}`;
-	return [[slot, { label: `{${slot}}`, type: "select", required: true, options: ROLES_OF_KIND, when: { termType: uses.map((u) => u.type.id) }, describe }]];
+	const labels = [...new Set(uses.map((u) => u.field.label))];
+	return [[slot, { label: labels.length === 1 ? labels[0] : `{${slot}}`, type: "select", options: ROLES_OF_KIND, when: { termType: uses.map((u) => u.type.id) }, describe: `${SLOT_WORDS[slot]} ${ROLE_SAY}` }]];
 }
 const TERM_FIELDS = Object.fromEntries([...TERM_ROLE_SLOTS.flatMap(roleSlotFields), ...TERM_TYPES.flatMap((t) => t.fields.flatMap((f) => termField(t, f)))]);
 /** The fields a term field's `when` depends on: each a fact of the dialogs, a switch on or a choice's value. */
@@ -596,7 +604,7 @@ export const ui = declarePlugin({
 		"move-arrangement-draft": { effect: "view", fields: { to: { label: "Move its arrangements to", type: "select", options: { vocabulary: "arrangement-kinds" }, required: true, describe: "The kind its arrangements become: each person or thing goes to the role of the same name there; those with none leave." } } },
 	},
 	vocabularies: {
-		involved: { describe: "The people, things and places a role can hold, by name; Me is the person", entries: () => lists.things().map((e) => ({ ...e, flag: true })) },
+		involved: { describe: "Everyone and everything in People & things, by name: who a role can hold. Me is the person. One that isn't here yet is added first, with New on screen things", entries: () => lists.things().map((e) => ({ ...e, flag: true })) },
 		"shared-involved": { describe: "The people, things and places a role that carries shares can hold, by name, each with its share as a percentage (60%); Me is the person", entries: () => lists.things().map((e) => ({ ...e, freeform: true, values: SHARE_PRESETS.map(shareWords) })) },
 		quantities: { describe: "The quantities World has readings of (Odometer, Weight), by their spelling: a measurement's or a service interval's reading", entries: () => lists.quantities().map((q) => ({ id: q, label: q })) },
 		"term-types": { describe: "The types of term an arrangement can have", entries: () => TERM_TYPES.map((t) => ({ id: t.id, label: t.label, describe: t.describe })) },

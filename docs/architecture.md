@@ -626,7 +626,26 @@ by the person's words) and Notes. Then **Tasks** and **Terms**
   number), so one is a keystroke away and any other can be typed; left empty, the term is named
   "Account number" (the type's `unnamed`, the field's placeholder), where other types take their label. A kind with fewer roles than the type's required role
   fields says so (`rolesNeeded`). Add term's Save is
-  `save-term`; Edit's `save-term-edit` corrects the name, notes and period in one transaction;
+  `save-term`. For an assistant (any instance but the person's) it refuses a term the arrangement
+  already has in effect: a second credit line or renewal (`ONE_OF_ITS_TYPE`: all of such a term's
+  details are fields of the one term, however a second is named), and a second term under a name
+  the arrangement has. The refusal names the term to change with its Edit. A small model told a
+  card's due day after its limit added a second credit line with the limit again; the person,
+  who sees the terms there are, may add either. A term's role fields start from the order of
+  the kind's roles, which is a guess (a lease's second role pays, a membership's first), so they
+  aren't declared required and an assistant is told to say them, by the role's name. New's `save`
+  asks an assistant once before it adds a thing named like one of the same kind that is there
+  (`namedAlike`: the same words, or one name's words in a row within the other's, a title before a
+  person's name aside): the refusal names the row to use and how to set its fuller name; a note
+  (Notes) of who it is, or the same name sent again (`askedAlike`), adds it. The person's own
+  screen never asks. New arrangement's `save-arrangement` refuses an assistant's twin: one of
+  the same kind and name, not ended, with the same in every role; the refusal says to set the
+  row's fields or use Add term, and that a second one between them needs a name of its own.
+  It also refuses an assistant's arrangement named like another of its kind that hasn't ended
+  (a later step that names it would find the old one), and one whose Replaces names an arrangement
+  with no end date (the old policy would run on beside the new one), both in one message: a name
+  of its own, and the old one's Ends set first, the day before the new one starts.
+  Edit's `save-term-edit` corrects the name, notes and period in one transaction;
   Change's `save-term-change` adds the segment; each records the term's words on the
   arrangement's row (field Terms), and Delete records it gone. The Terms card lists each term with
   its type's icon and its brief; **In words** (a collapsible card with `ui.collapsible-cards`, closed to start, else the
@@ -673,10 +692,12 @@ The term dialogs' role pickers are selects whose choices follow the arrangement'
 `kind`, the kind's name (`KIND_FACT`). That vocabulary's entries hold each kind's roles as their
 values, the positions `1`…`N` labeled by the role names, which is what the field offers and what
 ToolBelt checks it against; a field with `none` ("Either party") adds `"0"` beside them (`also`).
-Every type's first and second required role share two slots, `roleA` and `roleB` (`ROLE_SLOTS` in
-`terms.ts`; `form: ROLE_A` or `ROLE_B` on the type's field), declared under a label template and
-drawn with the type's own label (Pays, Lender, Held by…), so the map carries two such fields
-rather than one set per type; a role field outside the slots keeps its own (`noticeBy`). Add to
+A role field's id says what the role does, since an agent fills fields by their names: `pays` and
+`receives` (shared by a commitment schedule and an interest rate: `ROLE_SLOTS` in `terms.ts`,
+`form: PAYS` or `RECEIVES` on the type's field), `lender` and `borrower`, `grantedBy` and
+`creditHeldBy`, `depositHeldBy` and `depositPaidBy`, `bills` and `billed`, `responsible`,
+`noticeBy`. When every type's two roles shared the ids `roleA` and `roleB`, a small model filled
+them the same way for every type and had a cardholder grant the issuer a credit line. Add to
 role's Role is declared the same way (`into`). A field that names another term (a schedule's
 Repays) has no vocabulary to follow and is declared by how many such terms the arrangement has
 (the fact `loans`): a switch labeled "Repays {loan}" for one, a select of positions labeled
@@ -1237,8 +1258,8 @@ never listed.
 **Lists.** A thing's documents and measurements are lists (`agent.lists`): agents run an item's
 action with row and item. An arrangement's `terms` are a list too: Add term opens `term-new`, and
 an agent picks the type first (the `term-types` vocabulary says what each is for), then the fields
-the type shows: its roles as `roleA` and `roleB` (or by the label the dialog shows: Pays,
-Lender), positions or role names, `"0"` or "Either party" in `noticeBy`;
+the type shows: its roles by what they do (`pays` and `receives`, `grantedBy`, or the label the
+dialog shows: Pays, Granted by), as role names or positions, `"0"` or "Either party" in `noticeBy`;
 amounts as text in the currency's way, "2,000.50" in USD or "2.000,50" in EUR, or plain digits;
 choices by value; Repeats as a `Recurrence`; Repays as `repaysOne` or a position in `repaysN`.
 Edit, Change from a date and Delete are item actions. A number or ID reads as its mask to an agent

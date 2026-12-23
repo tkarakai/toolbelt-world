@@ -38,6 +38,26 @@ type ArchiveRevert = { archived: boolean };
 /** An arrangement's text fields, in its drawer and its New dialog. */
 const ARRANGEMENT_TEXT = ["name", "starts", "renews", "ends", "notes"] as const;
 
+/** The types of term an assistant adds one of to an arrangement: what it says later of such a term is a detail of the one there. */
+const ONE_OF_ITS_TYPE = new Set(["credit-line", "renewal"]);
+/** A name's words as they are compared: lower case, without a title before a person's name or the marks around a word. */
+const nameWords = (name: string) =>
+	name
+		.toLowerCase()
+		.split(/\s+/)
+		.map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+		.filter((w, i) => w && !(i === 0 && ["dr", "doctor", "mr", "mrs", "ms", "prof", "professor"].includes(w)));
+/**
+ * Whether two names may be one thing's: the same words, or one's words in a row within the
+ * other's ("Daniel" and "Daniel Reyes", "Subaru Outback" and "Gray Subaru Outback", "Dr. Amara
+ * Singh" and "Amara Singh").
+ */
+export function namedAlike(a: string, b: string): boolean {
+	const [x, y] = [nameWords(a), nameWords(b)].sort((p, q) => p.length - q.length);
+	if (!x.length) return false;
+	return y.some((_, i) => x.every((w, j) => y[i + j] === w));
+}
+
 /** Turns `Invalid` from the model into `InvalidInput`, which the person and agents read. */
 function guard<T>(fn: () => T): T {
 	try {
@@ -256,6 +276,8 @@ export function world(options: Options = {}): PluginDefinition {
 	}
 	/** The New dialogs' drafts, per surface and instance. */
 	const drafts = new Map<string, Draft>();
+	/** New things' names an assistant was asked about once, for being like one that's there (`namedAlike`): sent again, such a name is added. */
+	const askedAlike = new Set<string>();
 	/**
 	 * The terms whose hidden number the person chose to show, per surface and instance: on their own
 	 * screen only, until they choose Hide or close it. Never kept, and never an agent's.
@@ -1034,6 +1056,17 @@ export function world(options: Options = {}): PluginDefinition {
 					return save(k, instance, THINGS, ctx, (d) => {
 						if (d.dialog !== "thing-new") throw new Error("unreachable");
 						const kind = kindFrom(d.kind, true)!;
+						// An assistant told of "Daniel" and later of "Daniel Reyes" added him twice: it is asked
+						// once whether a thing of the kind with such a name is the same one. The person, who
+						// sees what is there, adds what they like.
+						const alike = instance === PERSON || d.notes.trim() ? undefined : w().things().find((t) => !t.archived && t.kind === kind.id && namedAlike(t.name, d.name));
+						if (alike && !askedAlike.has(d.name.trim().toLowerCase())) {
+							askedAlike.add(d.name.trim().toLowerCase());
+							const same = alike.name.trim().toLowerCase() === d.name.trim().toLowerCase();
+							throw new Invalid(
+								`World already has "${alike.name}" (${kind.name}), so "${d.name}" wasn't added. If it is the same one, use that row${same ? "" : `, and set its name if this one is fuller (row "${alike.name}", values {"Name": "${d.name.trim()}"})`}. If the person's words don't say whether it is the same, ask them. When it is another one, add it with a note of who or what it is (Notes).`,
+							);
+						}
 						const t = w().addThing({ name: d.name, kind: kind.id, notes: d.notes });
 						return { id: t.id, title: t.name };
 					});
@@ -1045,6 +1078,40 @@ export function world(options: Options = {}): PluginDefinition {
 						if (!kind) throw new InvalidInput("Choose its kind.");
 						const remind = remindDays(d.remind);
 						if (remind !== null && !d.ends.trim()) throw new InvalidInput("A reminder counts back from Ends: set when it ends, or leave Remind me before empty.");
+						// An assistant told a policy's start and renewal dates after adding it added the policy
+						// again with them. One of the same kind and name with the same in every role is the one
+						// there: its dates are its row's fields. The person may add what they like.
+						const roles = kind.roles.map((r, i) => [r.id, [...new Set((d.roles[i] ?? []).map((x) => x.thing))].sort()] as const);
+						const twin =
+							instance === PERSON
+								? undefined
+								: w()
+										.arrangements()
+										.find((x) => x.kind === kind.id && !w().ended(x) && x.name.trim().toLowerCase() === d.name.trim().toLowerCase() && roles.some(([, things]) => things.length) && roles.every(([role, things]) => String(w().inRole(x, role).sort()) === String(things)));
+						if (twin) {
+							const title = w().title(twin);
+							throw new Invalid(
+								`World already has this ${kind.name.toLowerCase()}: "${title}", with the same in every role, so nothing was added. To set its dates or correct it, set that row's fields (row "${title}", values such as {"Starts": "2026-06-15"}); a number or a payment goes in with Add term on it. If it is a second one between them (another account at the same bank), give it a Name that tells them apart.`,
+							);
+						}
+						if (instance !== PERSON) {
+							// Told "I switched my car insurance to Harbor Mutual", an assistant added the new policy
+							// under the old one's name and left the old one running: the new premium then went to
+							// the old policy, the only "Subaru insurance" there was when it was named. Both are
+							// said in one refusal, so one correction settles them.
+							const wrong: string[] = [];
+							const name = d.name.trim().toLowerCase();
+							const namesake = name ? w().arrangements().find((x) => x.kind === kind.id && !w().ended(x) && x.name.trim().toLowerCase() === name) : undefined;
+							if (namesake) wrong.push(`World already has a ${kind.name.toLowerCase()} named "${namesake.name.trim()}": give this one a Name that tells them apart, such as who it is with`);
+							const replaced = idOrNull(d.replaces) === null ? undefined : w().arrangement(idOrNull(d.replaces)!);
+							if (replaced && !replaced.ends.trim()) {
+								const before = /^\d{4}-\d{2}-\d{2}$/.test(d.starts.trim()) ? new Date(Date.parse(`${d.starts.trim()}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : "";
+								wrong.push(
+									`"${w().title(replaced)}", the one it replaces, has no end date: set it in a step before this one (row "${w().title(replaced)}", values {"Ends": "${before || "YYYY-MM-DD"}"}), ${before ? "the day before this one starts unless the person said another day" : "asking the person when it ended if they didn't say"}`,
+								);
+							}
+							if (wrong.length) throw new Invalid(`Nothing was added. ${wrong.join("; and ")}. Then send this again.`);
+						}
 						const a = w().store.transaction(() => {
 							const made = w().addArrangement({ kind: kind.id, parties: d.roles.map((ps) => ps.map((p) => ({ thing: p.thing, share: p.share }))), name: d.name, starts: d.starts, renews: d.renews, ends: d.ends, notes: d.notes, replaces: idOrNull(d.replaces), parent: idOrNull(d.parent) });
 							if (remind !== null) setReminder(w(), made.id, "ends", true, remind);
@@ -1254,6 +1321,16 @@ export function world(options: Options = {}): PluginDefinition {
 					if (drafts.get(k)?.dialog !== "term-new") return false;
 					return save(k, instance, null, ctx, (d) => {
 						if (d.dialog !== "term-new") throw new Error("unreachable");
+						// An assistant adds one term per name in an arrangement: it finds a term by its name,
+						// and the second "Credit line" one made for a card's due day was a detail of the first.
+						// The person, who sees the terms there are, may name two alike.
+						const named = (d.name?.trim() || termType(d.type)?.unnamed || termType(d.type)?.label || "").toLowerCase();
+						const there = instance === PERSON ? [] : w().termsOf(d.arrangement);
+						// A card's limit, statement day and due day are one credit line, however the second is named.
+						const one = ONE_OF_ITS_TYPE.has(d.type) ? there.find((t) => t.type === d.type) : undefined;
+						if (one) throw new Invalid(`It already has its ${termType(d.type)!.label.toLowerCase()}, named ${one.name}: all of a ${termType(d.type)!.label.toLowerCase()}'s details are fields of that one term. Set this one with its Edit (item "${one.name}"), passing only what changes.`);
+						const same = there.find((t) => t.name.toLowerCase() === named);
+						if (same) throw new Invalid(`It already has a term named ${same.name}. To add a detail to that one or correct it, use its Edit (item "${same.name}") with only what changes; a second one needs a Name of its own.`);
 						const kind = termReminder(d.type);
 						const remind = kind ? remindDays(d.remind ?? null) : null;
 						const t = w().store.transaction(() => {
