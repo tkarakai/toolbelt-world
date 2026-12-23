@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.12.0 — 2026-12-23
 - **Two more types of term: Pay and Coverage.**
   - **Pay** says what a job pays as its contract states it: who pays whom, how much per year, month, week, day or hour, gross or net, how often it's paid and for how many hours a week (37.5 works), with what comes with it in the contract's words ("13th month, bonus up to 10%"). It reads "Employer pays Employee $96,000.00 a year gross, paid monthly, for 40 hours a week". It makes no payments: the paycheck that arrives is still a commitment schedule you add beside it.
   - **Coverage** says one thing a policy covers, named by it (Collision, Liability, Dental): up to how much per claim, per year or in total, or without a limit; after what deductible per claim or per year, or none; and its conditions. Add one for each thing the policy covers: "Collision: covers up to $50,000.00 per claim, $500.00 deductible".
