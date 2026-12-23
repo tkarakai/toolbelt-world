@@ -12,8 +12,8 @@ import { describeRecurrence, nextOccurrence, parseRecurrence, recurrenceProblem,
 import { dateWords, knownCurrency, moneyWords, numberWords, readAmount, realDate } from "./format";
 import { Invalid } from "./store";
 
-/** A role a term can name, as the arrangement's kind has it now. */
-export type TermRole = { id: number; name: string };
+/** A role a term can name, as the arrangement's kind has it now, with the part it plays in what the kind is understood as (`meanings.ts`), when it plays one. */
+export type TermRole = { id: number; name: string; part?: string };
 /** One of a `choice` field's values, and its label. */
 export type Choice = { value: string; label: string };
 
@@ -286,6 +286,30 @@ const AMOUNT_WORDS = "with its currency (without a code, the term's own)";
 
 /** Most kinds name the one paid first and the one paying second (Landlord, Tenant; Lender, Borrower): the positions of a new term's roles. */
 const at = (roles: TermRole[], i: number) => (roles[i] ? String(i + 1) : "");
+/** The position of the first role that plays one of these parts, "" when none does. */
+const playing = (roles: TermRole[], parts: string[]) => {
+	const i = roles.findIndex((r) => !!r.part && parts.includes(r.part));
+	return i >= 0 ? String(i + 1) : "";
+};
+/**
+ * The positions a new term's two roles start at. Where the kind says what it is, each is the role
+ * that plays one of its parts (a schedule's payer is a loan's borrower, whatever the role is named
+ * and wherever it stands); where it doesn't, or no role plays them, the usual place (`first`,
+ * `second`). Never the same role twice: the one found by its part stays, the other takes the first
+ * role left.
+ */
+function pair(roles: TermRole[], a: string[], b: string[], first: number, second: number): [string, string] {
+	const x = playing(roles, a);
+	const y = playing(roles, b);
+	const other = (taken: string, usual: number) => (at(roles, usual) && at(roles, usual) !== taken ? at(roles, usual) : (roles.map((_, i) => String(i + 1)).find((p) => p !== taken) ?? ""));
+	if (x && y) return [x, y];
+	if (x) return [x, other(x, second)];
+	if (y) return [other(y, first), y];
+	return [at(roles, first), at(roles, second)];
+}
+/** The parts whose roles pay what an arrangement costs, and those they pay it to. */
+const PAYERS = ["borrower", "holder", "lessee", "policyholder", "employer"];
+const PAID = ["lender", "grantor", "institution", "lessor", "insurer", "employee"];
 
 // ── commitment schedule ──
 
@@ -340,7 +364,10 @@ export const COMMITMENT_SCHEDULE: TermType = {
 		{ id: "graceDays", label: "Late after", type: "number", min: 0, max: 90, unit: "days", placeholder: "Optional", describe: "How many days after a due date a payment is still on time (15: late from the day after the 15th day; 0: late the day after it's due); empty when the contract doesn't say." },
 		{ id: "lateFee", label: "Late fee", type: "text", placeholder: "$75, or 5% of the payment", describe: "What a late payment costs, in the contract's words ($75, or 5% of the payment); optional." },
 	],
-	initial: (roles, code, due) => ({ debtor: at(roles, 1), creditor: at(roles, 0), repays: "0", variable: false, amount: null, estimate: null, escrow: null, currency: code, recurrence: { freq: "monthly", interval: 1 }, due, autopay: false, graceDays: null, lateFee: "" }),
+	initial: (roles, code, due) => {
+		const [debtor, creditor] = pair(roles, PAYERS, PAID, 1, 0);
+		return { debtor, creditor, repays: "0", variable: false, amount: null, estimate: null, escrow: null, currency: code, recurrence: { freq: "monthly", interval: 1 }, due, autopay: false, graceDays: null, lateFee: "" };
+	},
 	added: { repays: null, escrow: null, autopay: false, graceDays: null, lateFee: "" },
 	check: (f, roles, terms) => {
 		const [debtor, creditor] = two(roles, f.debtor, f.creditor, ["pays", "receives"], ["Pays", "Receives"]);
@@ -417,6 +444,13 @@ const compoundWords = (f: TermFields) => (f.compounding === "none" ? "simple int
 const rateOn = (f: TermFields | RawFields) => (f.on === "savings" ? "savings" : "borrowing");
 
 /**
+ * Who pays and who receives a new rate. On borrowing the borrower or the card's holder pays the
+ * lender or grantor; on savings the institution pays the account's holder. Without parts, most
+ * kinds name the one paid first: on savings that role (the bank) pays, on borrowing it receives.
+ */
+const rateRoles = (roles: TermRole[], borrows: boolean) => (borrows ? pair(roles, ["borrower", "holder"], ["lender", "grantor", "institution"], 1, 0) : pair(roles, ["institution", "grantor", "lender"], ["holder", "borrower"], 0, 1));
+
+/**
  * An interest rate (LifeOR2 §3.3: a rate is exact decimal text): what one role pays another on a
  * balance. `on` says which kind it is and shapes its dialog: interest earned on savings (quoted
  * as an APY, compounded daily to start with, for some balances only when the account pays in
@@ -442,21 +476,22 @@ export const INTEREST_RATE: TermType = {
 		{ id: "balanceTo", form: "rateBalanceTo", label: "Up to", type: "money", currency: "currency", when: { field: "on", is: "savings" }, placeholder: "Optional", describe: `On savings paid in tiers: the balance up to which this rate is paid, ${AMOUNT_WORDS}; empty when there's no upper limit.` },
 		currencyField("rateCurrency"),
 	],
-	// An arrangement with a loan or a credit line borrows; any other (an account) most likely earns.
-	initial: (roles, code, _due, has) =>
-		has?.("loan") || has?.("credit-line")
-			? { on: "borrowing", debtor: at(roles, 1), creditor: at(roles, 0), rate: null, rateType: "fixed", index: "", quoted: "apr", compounding: "monthly", balanceFrom: null, balanceTo: null, currency: code }
-			: { on: "savings", debtor: at(roles, 0), creditor: at(roles, 1), rate: null, rateType: "fixed", index: "", quoted: "apy", compounding: "daily", balanceFrom: null, balanceTo: null, currency: code },
+	// A loan or a credit line borrows, by what its kind is understood as or by its terms; any other (an account) most likely earns.
+	initial: (roles, code, _due, has) => {
+		const borrows = playing(roles, ["institution"]) ? false : !!playing(roles, ["lender", "grantor"]) || !!has?.("loan") || !!has?.("credit-line");
+		const [debtor, creditor] = rateRoles(roles, borrows);
+		return borrows
+			? { on: "borrowing", debtor, creditor, rate: null, rateType: "fixed", index: "", quoted: "apr", compounding: "monthly", balanceFrom: null, balanceTo: null, currency: code }
+			: { on: "savings", debtor, creditor, rate: null, rateType: "fixed", index: "", quoted: "apy", compounding: "daily", balanceFrom: null, balanceTo: null, currency: code };
+	},
 	added: { on: "borrowing", balanceFrom: null, balanceTo: null, currency: "" },
 	// Values written before Interest on existed (an agent's, a script's) are on borrowing, as kept terms are.
 	fromForm: (raw) => (raw.on === undefined || raw.on === null || raw.on === "" ? { ...raw, on: "borrowing" } : raw),
-	// Most kinds name the one paid first: on savings that role (the bank) pays, on borrowing it receives.
-	follow: (raw, changed, roles) =>
-		changed !== "on"
-			? raw
-			: raw.on === "savings"
-				? { ...raw, debtor: at(roles, 0), creditor: at(roles, 1), quoted: "apy", compounding: "daily" }
-				: { ...raw, debtor: at(roles, 1), creditor: at(roles, 0), quoted: "apr", compounding: "monthly", balanceFrom: null, balanceTo: null },
+	follow: (raw, changed, roles) => {
+		if (changed !== "on") return raw;
+		const [debtor, creditor] = rateRoles(roles, raw.on !== "savings");
+		return raw.on === "savings" ? { ...raw, debtor, creditor, quoted: "apy", compounding: "daily" } : { ...raw, debtor, creditor, quoted: "apr", compounding: "monthly", balanceFrom: null, balanceTo: null };
+	},
 	hints: (raw) => (rateOn(raw) === "savings" ? { debtor: "The bank, which pays the interest.", creditor: "The account holder, who earns it." } : { debtor: "The borrower or cardholder, who is charged it.", creditor: "The lender or the card's issuer." }),
 	check: (f, roles) => {
 		const on = f.on === undefined || f.on === null || f.on === "" ? "borrowing" : oneOf(f.on, RATE_ON, "what the interest is on");
@@ -521,7 +556,7 @@ export const LOAN: TermType = {
 		{ id: "repayment", label: "Repayment", type: "choice", options: REPAYMENTS, segmented: true, required: true, describe: "amortizing: each payment repays principal and interest; interest-only: the payments are interest, the principal is due at the end; balloon: smaller payments, then a large last one (Balloon amount)." },
 		{ id: "balloon", form: "loanBalloon", label: "Balloon amount", type: "money", currency: "currency", when: { field: "repayment", is: "balloon" }, placeholder: "Optional", describe: `The large last payment of a balloon loan, ${AMOUNT_WORDS}; empty when not known.` },
 	],
-	initial: (roles, code, due) => ({ lender: at(roles, 0), borrower: at(roles, 1), principal: null, currency: code, disbursed: due, termBy: "months", months: null, maturity: "", repayment: "amortizing", balloon: null }),
+	initial: (roles, code, due) => ({ lender: pair(roles, ["lender"], ["borrower"], 0, 1)[0], borrower: pair(roles, ["lender"], ["borrower"], 0, 1)[1], principal: null, currency: code, disbursed: due, termBy: "months", months: null, maturity: "", repayment: "amortizing", balloon: null }),
 	added: { balloon: null },
 	check: (f, roles) => {
 		const [lender, borrower] = two(roles, f.lender, f.borrower, ["lends", "borrows"], ["Lender", "Borrower"]);
@@ -615,7 +650,7 @@ export const CREDIT_LINE: TermType = {
 		{ id: "dueDay", form: "creditDueDay", label: "Payment due on day", type: "number", min: 1, max: 31, placeholder: "20", hint: "Day 29, 30 or 31 is the last day of a shorter month.", describe: "The day of the month its payment is due (1 to 31; 29 to 31 mean the last day in a shorter month); empty when not known." },
 		{ id: "minimum", form: "minimumPayment", label: "Minimum payment", type: "text", placeholder: "2% of the balance, at least $25", describe: "The least that must be paid each month, in the contract's words (2% of the balance, at least $25); optional." },
 	],
-	initial: (roles, code) => ({ grantor: at(roles, 0), holder: at(roles, 1), limit: null, cashLimit: null, currency: code, statementDay: null, dueDay: null, minimum: "" }),
+	initial: (roles, code) => ({ grantor: pair(roles, ["grantor", "lender"], ["holder", "borrower"], 0, 1)[0], holder: pair(roles, ["grantor", "lender"], ["holder", "borrower"], 0, 1)[1], limit: null, cashLimit: null, currency: code, statementDay: null, dueDay: null, minimum: "" }),
 	check: (f, roles) => {
 		const [grantor, holder] = two(roles, f.grantor, f.holder, ["grants the credit", "holds it"], ["Granted by", "Held by"]);
 		const code = checkCurrency(f.currency);
@@ -655,7 +690,7 @@ export const DEPOSIT: TermType = {
 		{ id: "returnDays", form: "depositReturnDays", label: "Returned within", type: "number", min: 0, max: 365, unit: "days", when: { field: "refundable", is: true }, placeholder: "Optional", indent: true, hint: "Counted from the day the arrangement ends.", describe: "For a refundable deposit: within how many days of the arrangement's Ends date it's paid back (30); empty when not stated. With an Ends date, World lists its return as a payment." },
 		{ id: "due", form: "depositDue", label: "Due", type: "date", describe: "The day it's due, if it has one." },
 	],
-	initial: (roles, code, due) => ({ holder: at(roles, 0), payer: at(roles, 1), amount: null, currency: code, refundable: true, returnDays: null, due }),
+	initial: (roles, code, due) => ({ holder: pair(roles, ["lessor"], ["lessee"], 0, 1)[0], payer: pair(roles, ["lessor"], ["lessee"], 0, 1)[1], amount: null, currency: code, refundable: true, returnDays: null, due }),
 	added: { returnDays: null },
 	check: (f, roles) => {
 		const [holder, payer] = two(roles, f.holder, f.payer, ["holds it", "paid it"], ["Held by", "Paid by"]);
@@ -706,7 +741,7 @@ export const BILLING_RATE: TermType = {
 		{ id: "cadence", label: "Invoiced", type: "recurrence", none: "On completion", describe: "How often it invoices (monthly, every 2 weeks); On completion (none) when it invoices once the work is done." },
 		{ id: "net", label: "Payment due", type: "number", min: 0, max: 365, unit: "days", placeholder: "30", describe: "How many days after an invoice payment is due (30 for net 30; 0 on receipt); empty when not agreed." },
 	],
-	initial: (roles, code) => ({ creditor: at(roles, 0), debtor: at(roles, 1), amount: null, currency: code, per: "hour", cadence: { freq: "monthly", interval: 1 }, net: 30 }),
+	initial: (roles, code) => ({ creditor: pair(roles, ["employee"], ["employer"], 0, 1)[0], debtor: pair(roles, ["employee"], ["employer"], 0, 1)[1], amount: null, currency: code, per: "hour", cadence: { freq: "monthly", interval: 1 }, net: 30 }),
 	check: (f, roles) => {
 		const [creditor, debtor] = two(roles, f.creditor, f.debtor, ["bills", "is billed"], ["Bills", "Billed"]);
 		const code = checkCurrency(f.currency);
@@ -765,7 +800,7 @@ export const PAY: TermType = {
 		{ id: "paid", form: "payPaid", label: "Paid", type: "recurrence", none: "Not stated", describe: "How often it's paid out (monthly, every 2 weeks); none when not stated. It makes no payments: add each paycheck's commitment schedule for those." },
 		{ id: "extras", form: "payExtras", label: "Also", type: "text", placeholder: "13th month, bonus up to 10%", describe: "What comes with it, in the contract's words (a 13th month, a yearly bonus up to 10%); optional." },
 	],
-	initial: (roles, code) => ({ payer: at(roles, 0), payee: at(roles, 1), amount: null, currency: code, per: "year", quoted: "gross", hours: null, paid: { freq: "monthly", interval: 1 }, extras: "" }),
+	initial: (roles, code) => ({ payer: pair(roles, ["employer"], ["employee"], 0, 1)[0], payee: pair(roles, ["employer"], ["employee"], 0, 1)[1], amount: null, currency: code, per: "year", quoted: "gross", hours: null, paid: { freq: "monthly", interval: 1 }, extras: "" }),
 	check: (f, roles) => {
 		const [payer, payee] = two(roles, f.payer, f.payee, ["pays", "is paid"], ["Paid by", "Paid to"]);
 		const code = checkCurrency(f.currency);

@@ -1158,7 +1158,7 @@ export class World {
 
 	/** The roles a term of an arrangement can name: its kind's, by id. */
 	termRoles(a: Pick<ArrangementState, "kind">): TermRole[] {
-		return this.roles(a).map((r) => ({ id: r.id, name: r.name }));
+		return this.roles(a).map((r) => ({ id: r.id, name: r.name, ...(r.part && { part: r.part }) }));
 	}
 
 	/** The segment of a timeline that holds on a date (its index), or -1 before the first starts. */

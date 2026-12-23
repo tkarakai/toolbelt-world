@@ -726,6 +726,8 @@ test("Remind me before is set in the step that adds a term, an arrangement or a 
 	const remind = (s: string) => fields(s).find((f: any) => f.id === "remind");
 	// A term with due dates: parking, $50 on the 1st, reminded 20 days before each.
 	await host!.event(A, "add-term", { rowId: String(ids.lease) });
+	// The lease has its rent, so the person's Add term starts with what a lease usually also has: this is another payment.
+	await host!.event(A, "field", { form: "term-type", field: "type", value: "commitment-schedule" });
 	expect(remind(A)).toMatchObject({ label: "Remind me before", type: "number", value: null, placeholder: "No reminder", unit: "days", description: "Makes a task in OnTrack that many days before each time it's due." });
 	await host!.event(A, "field", { form: "term-head", field: "name", value: "Parking" });
 	await host!.event(A, "field", { form: "term-fields", field: "amount", value: { minor: 5_000, currency: "USD" } });

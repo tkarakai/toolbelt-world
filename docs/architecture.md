@@ -223,6 +223,39 @@ a part: the one that goes by the role's name (each part's `names`: "bank" for a 
 is a party or the subject as it is. Choosing the meaning the kind is saved with brings its saved
 parts back. Nothing is stored until Save.
 
+**Usual terms** (`Meaning.terms`, `termsMissing`): each meaning lists the types of term such an
+arrangement usually has, most telling first, each with what it is there ("the rent" of a lease
+is its commitment schedule). An arrangement has one when it has any term of that type.
+
+| Meaning | Usual terms |
+| --- | --- |
+| `loan` | `loan`, `interest-rate`, `commitment-schedule` (its payments), `identifier` (its loan number) |
+| `account` | `identifier` (its account number), `interest-rate` (what it earns), `commitment-schedule` (its fees) |
+| `credit-line` | `credit-line`, `interest-rate`, `commitment-schedule` (its payments), `identifier` |
+| `insurance` | `commitment-schedule` (the premium), `coverage`, `renewal`, `notice-period`, `identifier` (its policy number) |
+| `lease` | `commitment-schedule` (the rent), `deposit`, `notice-period`, `renewal` |
+| `employment` | `pay`, `commitment-schedule` (the paychecks), `notice-period` |
+| `ownership`, `partnership`, `parenthood` | none: they are who is what to whom |
+
+They are suggestions, never rules, and not part of the `subjects` contract: nothing is refused
+for lacking one, and no consumer is promised a term. World uses them in four places. The
+**Missing** filter's "A usual term" shows the arrangements that lack one. An arrangement without
+terms says in its Terms card which ones such an arrangement usually has. **Add term**, for the
+person, opens on the first one the arrangement lacks and names the rest under the type's box ("A
+lease usually also says its deposit, its notice period and how it renews."); an assistant's opens
+on a commitment schedule as it always did, since it says the Type and one that leaves it out
+means that. And the drawer's card **What this loan tells Money** (below, "What an arrangement
+tells Money").
+
+**A new term's roles** start from parts too (`pair` in `terms.ts`; `World.termRoles` carries
+each role's part): a schedule's payer is the borrower, the card's or account's holder, the
+lessee, the policyholder or the employer, and it pays the lender, the grantor, the institution,
+the lessor, the insurer or the employee; a rate on borrowing is paid by the borrower or holder,
+one on savings by the institution; a loan's, a credit line's, a deposit's, a billing rate's and
+pay's two roles likewise. A role found by its part stays; the other falls back to its usual
+place, or the first role left. On a kind that doesn't say what it is, both go by place as
+before (the one paid first, the one paying second).
+
 ### Things
 
 `{ name, kind, notes, archived }`; `kind` is a kind's id. A name is trimmed, its spaces collapsed,
@@ -414,9 +447,10 @@ The types:
   says it under Amount once Repays names such a loan and the schedule is monthly ("Principal and
   interest come to about $1,796.88 a month.") and puts it, plus escrow, in Amount while that is
   empty or still the amount it put there (`TermDraft.filled`): one the person typed stays.
-  Turning Repays on there also makes Receives the role named Servicer (without case) when
-  someone is in it and Receives is still the first role, and turning it off gives the first role
-  back; any other pick stays.
+  Turning Repays on there also makes Receives the loan's servicer when someone is in that role
+  and Receives is still where it started (the lender), and turning it off gives that role back;
+  any other pick stays. The servicer is the role playing the part `servicer`; on a kind that
+  doesn't say what it is, the role named Servicer (without case).
 - **Interest rate** (`interest-rate`): `on`, `savings` (interest earned on a balance) or
   `borrowing` (charged on a loan or a card; what a term kept before the field reads as); `debtor`
   (Pays) and `creditor` (Receives); `rate`, a yearly percentage as decimal text with at most four
@@ -425,8 +459,9 @@ The types:
   savings, `apr` or `nominal` on borrowing; `compounding` `daily`, `monthly`, `quarterly`, `annual`
   or `none` (Simple); on savings paid in tiers, `balanceFrom` and `balanceTo` (money in `currency`,
   each optional, null on borrowing; `currency` is "" when neither is given). A new rate starts on
-  borrowing (the second role pays the first, APR, monthly) on an arrangement that already has a
-  loan or a credit line term, else on savings (the first role pays, APY, daily: `initial`'s `has`);
+  borrowing (APR, monthly) on an arrangement whose kind has a lender or a grantor, or that already
+  has a loan or a credit line term (`initial`'s `has`), and on savings (APY, daily) where it has
+  an institution or neither; who pays follows ("A new term's roles", above);
   choosing the other in Add term turns it round. "Borrowers pay Lender 6.25% fixed APR, compounded
   monthly", "Bank pays Account holder 4% variable APY on balances from $10,000.00, compounded
   daily", "…, simple interest"; brief "6.25% fixed APR".
@@ -654,7 +689,8 @@ arrangement of that kind with its role fields (`arrangementDraftIn`); Ended carr
 Events, grouped by month, has no +. Search
 matches how it reads (with and without its own name), its kind and its notes; the Kind filter
 counts each kind. **Missing** (`arrangementMissing`) shows those that don't say something yet:
-Terms (none), Dates (no Starts, Renews or Ends) or Someone in a role (a role nobody is in now);
+Terms (none), A usual term (one that what its kind is understood as usually has: "Usual terms",
+above), Dates (no Starts, Renews or Ends) or Someone in a role (a role nobody is in now);
 several chosen show those that lack any of them, and an ended arrangement misses nothing.
 
 - Row action: Delete, which asks first.
@@ -1262,6 +1298,19 @@ one Money hasn't answered for yet, a failed first call, no Money and older hosts
 While World isn't allowed to use `accounts` yet, the arrangement's Money card ends with ToolBelt's
 reason (a Money card holding only that line when `attributions` shows nothing). World records
 nothing.
+
+### What an arrangement tells Money
+
+While World can use Money's `attributions` or `accounts` (so Money is running and allowed), the
+drawer of an arrangement whose kind says what it is, and that hasn't ended, has a card after
+Money's: **What this loan tells Money** (`tellsMoneyCard`, id `tells-money`; the meaning's label
+in lower case). World writes it from its own registry, in text: that Money reads it as a loan
+whatever its kind and roles are named; each part a role plays with who is in it ("The lender:
+Harbor Bank"), a needed part nobody is in as a warning that names the role to fill, an optional
+one nobody is in not at all; then which usual terms it says and, as a warning, which it doesn't
+yet, with **Add term** as the card's action while one is missing. It says what World answers
+through `subjects`, never what Money does with it: that is Money's to say. Without Money the
+card isn't there, as the kind's meaning then serves only World.
 
 ## Reminders
 

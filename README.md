@@ -39,8 +39,13 @@ there, and an arrangement's people and things take you back.
 
 - **Add to role…**, in an arrangement's Dates & history, puts someone in a role with the days it
   holds in one step: someone who joined on a known day, or who was in it before.
-- **Missing** shows the arrangements that don't say something yet: no terms, no dates, or a role
-  nobody is in.
+- **Missing** shows the arrangements that don't say something yet: no terms, a term such an
+  arrangement usually has (a lease's deposit, a policy's coverage), no dates, or a role nobody
+  is in.
+- **A kind that says what it is helps you fill it in.** Add term opens on the first term such an
+  arrangement usually has and yours lacks, with the right roles already chosen (the policyholder
+  pays the insurer, whatever you named them). With Money running, the drawer also has **What
+  this loan tells Money**: who plays each part, and which usual terms are in or missing.
 
 - **Arrangement kinds** are yours too, on the same settings page: how each reads ("insures"), its
   roles and what kinds each role takes, edited in one dialog (Edit, or E on a row). Roles belong to the kind: every arrangement of it has them,
