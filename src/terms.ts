@@ -6,8 +6,8 @@
 // timeline reads and what it says next (a renewal's next date, a service's next due point). A new
 // type is a new entry: its fields' form ids are new form fields, its id a new value of the dialogs'
 // `termType` fact; the data schema doesn't change, as a term keeps its type's fields as they are.
-// Candidates, not built: a coverage limit or deductible, a premium with what it covers, price
-// indexation (how a schedule's amount moves with an index).
+// Candidates, not built: a premium with what it covers, price indexation (how a schedule's amount
+// moves with an index), paid leave, pension and benefits beside pay, a coverage's valuation basis.
 import { describeRecurrence, nextOccurrence, parseRecurrence, recurrenceProblem, type Recurrence } from "@toolbelt/sdk";
 import { dateWords, knownCurrency, moneyWords, numberWords, readAmount, realDate } from "./format";
 import { Invalid } from "./store";
@@ -696,7 +696,7 @@ export const BILLING_RATE: TermType = {
 	label: "Billing rate",
 	icon: "receipt-text",
 	summary: "What one side bills the other, how often and when it's due.",
-	describe: "What one role bills another for work (a service agreement, a salary): an amount per hour, day, week, month or year, or a fixed fee; how often it invoices and the days to pay (net 30).",
+	describe: "What one role bills another for work (a service agreement; a job's salary is Pay): an amount per hour, day, week, month or year, or a fixed fee; how often it invoices and the days to pay (net 30).",
 	fields: [
 		{ id: "creditor", form: "bills", label: "Bills", type: "role", required: true, describe: "The role that does the work and bills for it." },
 		{ id: "debtor", form: "billed", label: "Billed", type: "role", required: true, describe: "The role that's billed and pays; another role than Bills." },
@@ -720,6 +720,123 @@ export const BILLING_RATE: TermType = {
 		return `${says(ctx, f.creditor, "bills", "bill")} ${roleWords(ctx, f.debtor)} ${terms}`;
 	},
 	brief: (f) => [perWords(f), netWords(f.net)].filter(Boolean).join(", "),
+};
+
+// ── pay ──
+
+const PAY_PER: Choice[] = [
+	{ value: "year", label: "Year" },
+	{ value: "month", label: "Month" },
+	{ value: "week", label: "Week" },
+	{ value: "day", label: "Day" },
+	{ value: "hour", label: "Hour" },
+];
+const PAY_QUOTED: Choice[] = [
+	{ value: "gross", label: "Gross" },
+	{ value: "net", label: "Net" },
+];
+/** "$96,000.00 a year gross", "$45.00 an hour net". */
+const payWords = (f: TermFields) => `${money(f)} ${f.per === "hour" ? "an" : "a"} ${f.per} ${f.quoted}`;
+/** "for 40 hours a week", "for 37.5 hours a week", or "". */
+const hoursWords = (f: TermFields) => (typeof f.hours === "string" && f.hours ? `for ${numberWords(Number(f.hours), (f.hours.split(".")[1] ?? "").length)} ${f.hours === "1" ? "hour" : "hours"} a week` : "");
+/** What pay says after who pays whom: the amount, how often it's paid, the hours, and what comes with it. */
+const payTerms = (f: TermFields) => `${[payWords(f), f.paid ? `paid ${recurrenceWords(f.paid as Recurrence)}` : "", hoursWords(f)].filter(Boolean).join(", ")}${f.extras ? `; also ${f.extras}` : ""}`;
+
+/**
+ * Pay: what one role pays another for their work as the contract states it (a salary, a wage), not
+ * what arrives: an amount per year, month, week, day or hour, before tax (gross) or after (net),
+ * for so many hours a week. It has no occurrences: the paycheck that arrives is a commitment
+ * schedule of its own, and nothing links the two.
+ */
+export const PAY: TermType = {
+	id: "pay",
+	label: "Pay",
+	icon: "wallet",
+	summary: "What a job pays, as the contract says it. The paycheck is a commitment schedule of its own.",
+	describe: "What a job pays, as the contract states it (a salary, a wage): an amount per year, month, week, day or hour, gross or net, and the hours a week. Each paycheck is a commitment schedule of its own.",
+	fields: [
+		{ id: "payer", form: "payPaidBy", label: "Paid by", type: "role", required: true, describe: "The role that pays (the employer)." },
+		{ id: "payee", form: "payPaidTo", label: "Paid to", type: "role", required: true, describe: "The role that is paid for their work (the employee); another role than Paid by." },
+		{ id: "amount", form: "payAmount", label: "Amount", type: "money", currency: "currency", required: true, example: 96000, describe: `How much per unit of Per, ${AMOUNT_WORDS}: 96000 with Per year, 45 with Per hour.` },
+		currencyField("payCurrency"),
+		{ id: "per", form: "payPer", label: "Per", type: "choice", options: PAY_PER, required: true, describe: "What the amount is for: year (a salary), month, week, day or hour (a wage)." },
+		{ id: "quoted", form: "payQuoted", label: "Quoted as", type: "choice", options: PAY_QUOTED, segmented: true, required: true, hint: "Gross is before tax and deductions; net is what's paid out.", describe: "gross: the amount before tax and deductions, as contracts state it; net: what is paid out after them." },
+		{ id: "hours", form: "payHours", label: "Hours a week", type: "decimal", decimals: 2, min: 0, max: 168, unit: "hours", placeholder: "40", describe: "The hours a week it's for (40, or 37.5); empty when the contract doesn't say." },
+		{ id: "paid", form: "payPaid", label: "Paid", type: "recurrence", none: "Not stated", describe: "How often it's paid out (monthly, every 2 weeks); none when not stated. It makes no payments: add each paycheck's commitment schedule for those." },
+		{ id: "extras", form: "payExtras", label: "Also", type: "text", placeholder: "13th month, bonus up to 10%", describe: "What comes with it, in the contract's words (a 13th month, a yearly bonus up to 10%); optional." },
+	],
+	initial: (roles, code) => ({ payer: at(roles, 0), payee: at(roles, 1), amount: null, currency: code, per: "year", quoted: "gross", hours: null, paid: { freq: "monthly", interval: 1 }, extras: "" }),
+	check: (f, roles) => {
+		const [payer, payee] = two(roles, f.payer, f.payee, ["pays", "is paid"], ["Paid by", "Paid to"]);
+		const code = checkCurrency(f.currency);
+		if (!positive(f.amount)) throw new Invalid("Give the amount it pays.");
+		const hours = f.hours === null || f.hours === undefined || f.hours === "" ? null : f.hours;
+		if (hours !== null) {
+			if (typeof hours !== "string" || parseDecimal(hours, "Hours a week") !== hours) throw new Invalid(`Hours a week is decimal text such as 40 or 37.5: "${String(hours)}".`);
+			if ((hours.split(".")[1] ?? "").length > 2) throw new Invalid("Hours a week has at most two decimals.");
+			if (!(Number(hours) > 0 && Number(hours) <= 168)) throw new Invalid("Hours a week is more than 0 and at most 168.");
+		}
+		return { payer, payee, amount: f.amount, currency: code, per: oneOf(f.per, PAY_PER, "what the amount is per"), quoted: oneOf(f.quoted, PAY_QUOTED, "gross or net"), hours, paid: checkRule(f.paid, "Paid"), extras: text(f.extras, "Also") };
+	},
+	reads: (f, ctx, before) => (before && before.payer === f.payer && before.payee === f.payee ? payTerms(f) : `${says(ctx, f.payer, "pays", "pay")} ${roleWords(ctx, f.payee)} ${payTerms(f)}`),
+	brief: (f) => payWords(f),
+};
+
+// ── coverage ──
+
+const LIMIT_PER: Choice[] = [
+	{ value: "claim", label: "Per claim" },
+	{ value: "year", label: "Per year" },
+	{ value: "total", label: "In total" },
+];
+const DEDUCTIBLE_PER: Choice[] = [
+	{ value: "claim", label: "Per claim" },
+	{ value: "year", label: "Per year" },
+];
+/** "up to $50,000.00 per claim", "up to $1,000,000.00 in total", "without a limit". */
+const coverLimitWords = (f: TermFields) => (typeof f.limit === "number" ? `up to ${money(f, "limit")} ${f.limitPer === "year" ? "per year" : f.limitPer === "total" ? "in total" : "per claim"}` : "without a limit");
+/** "$500.00 deductible" (per claim), "$1,000.00 deductible per year", or "". */
+const deductibleWords = (f: TermFields) => (typeof f.deductible === "number" ? `${money(f, "deductible")} deductible${f.deductiblePer === "year" ? " per year" : ""}` : "");
+const coverageWords = (f: TermFields) => [coverLimitWords(f), deductibleWords(f)].filter(Boolean).join(", ");
+
+/**
+ * A coverage: one thing a policy covers, which the term's name says (Collision, Liability, Dental),
+ * up to a limit (or without one) and after a deductible (or none). A policy has one coverage term
+ * for each thing it covers; who insures whom is the arrangement's roles, so it names none.
+ */
+export const COVERAGE: TermType = {
+	id: "coverage",
+	label: "Coverage",
+	icon: "shield-check",
+	summary: "One thing a policy covers: up to how much, and after what deductible. Name it by what it covers.",
+	describe: "One thing a policy covers, named by it (Collision, Liability): its limit per claim, per year or in total, or none; its deductible and conditions. One coverage term for each thing covered.",
+	fields: [
+		{ id: "limit", form: "coverageLimit", label: "Limit", type: "money", currency: "currency", placeholder: "No limit", describe: `The most it pays, ${AMOUNT_WORDS}; empty when it has no limit.` },
+		{ id: "limitPer", form: "coverageLimitPer", label: "Limit applies", type: "choice", options: LIMIT_PER, segmented: true, required: true, indent: true, describe: "What the limit is for: claim (each claim), year (all claims in a policy year) or total (over the policy's life). Only with a limit." },
+		{ id: "deductible", form: "coverageDeductible", label: "Deductible", type: "money", currency: "currency", placeholder: "None", describe: `What the insured pays before it does (the deductible, an excess), ${AMOUNT_WORDS}; empty when none.` },
+		{ id: "deductiblePer", form: "coverageDeductiblePer", label: "Deductible applies", type: "choice", options: DEDUCTIBLE_PER, segmented: true, required: true, indent: true, describe: "What the deductible is for: claim (each claim) or year (once a policy year). Only with a deductible." },
+		currencyField("coverageCurrency"),
+		{ id: "conditions", form: "coverageConditions", label: "Conditions", type: "text", placeholder: "Named drivers only; glass excluded", describe: "What it depends on or leaves out, in the policy's words (named drivers only; glass excluded); optional." },
+	],
+	initial: (_roles, code) => ({ limit: null, limitPer: "claim", deductible: null, deductiblePer: "claim", currency: code, conditions: "" }),
+	// A coverage without a limit or a deductible keeps no word for what it applies to: the form starts each per claim.
+	toForm: (raw) => ({ ...raw, limitPer: raw.limitPer || "claim", deductiblePer: raw.deductiblePer || "claim" }),
+	check: (f) => {
+		const limit = amountOrNull(f.limit, "A limit");
+		const deductible = amountOrNull(f.deductible, "A deductible");
+		// Only the amounts count in a currency: a coverage without either keeps none.
+		const currency = limit !== null || deductible !== null ? checkCurrency(f.currency) : "";
+		return {
+			limit,
+			limitPer: limit === null ? "" : oneOf(f.limitPer, LIMIT_PER, "what the limit applies to"),
+			deductible,
+			deductiblePer: deductible === null ? "" : oneOf(f.deductiblePer, DEDUCTIBLE_PER, "what the deductible applies to"),
+			currency,
+			conditions: text(f.conditions, "Conditions", 500),
+		};
+	},
+	reads: (f) => `covers ${coverageWords(f)}${f.conditions ? ` (${f.conditions})` : ""}`,
+	brief: (f) => coverageWords(f).replace(/^./, (c) => c.toUpperCase()),
 };
 
 // ── notice period ──
@@ -947,7 +1064,7 @@ export const IDENTIFIER: TermType = {
 };
 
 /** The term types, in the order Add term offers them. */
-export const TERM_TYPES: TermType[] = [COMMITMENT_SCHEDULE, INTEREST_RATE, LOAN, CREDIT_LINE, DEPOSIT, BILLING_RATE, NOTICE_PERIOD, RENEWAL, SERVICE_INTERVAL, IDENTIFIER];
+export const TERM_TYPES: TermType[] = [COMMITMENT_SCHEDULE, INTEREST_RATE, LOAN, CREDIT_LINE, DEPOSIT, BILLING_RATE, PAY, COVERAGE, NOTICE_PERIOD, RENEWAL, SERVICE_INTERVAL, IDENTIFIER];
 export const termType = (id: string) => TERM_TYPES.find((t) => t.id === id);
 
 /** The most terms a `term` field offers by position: its form fields are declared once per count up to it. */

@@ -690,6 +690,25 @@ test("subjects.arrangements answers every type's fields as World keeps them, rol
 	expect(answer.terms.map((t: any) => t.reads)).toEqual(["Policyholder pays Insurer 6.25% fixed APR, compounded monthly", "30 days, by either party, to end it", "Renews automatically for 1 year; cancel with 30 days' notice", "Inspection yearly, by Insured"]);
 });
 
+test("subjects 1.10: pay answers who pays whom and its hours as exact text; a coverage its limit and deductible, with no role", async () => {
+	await start();
+	const [insurer, holder] = withWorld((w) => {
+		const a = w.arrangement(ids.insurance)!;
+		const [insurer, , holder] = w.roles(a);
+		w.addTerm({ arrangement: a.id, type: "coverage", name: "Collision", fields: { limit: 5_000_000, limitPer: "claim", deductible: 50_000, deductiblePer: "year", currency: "USD", conditions: "Named drivers only" } });
+		w.addTerm({ arrangement: a.id, type: "coverage", name: "Liability", fields: { limit: null, limitPer: "claim", deductible: null, deductiblePer: "claim", currency: "USD", conditions: "" } });
+		w.addTerm({ arrangement: a.id, type: "pay", fields: { payer: insurer.id, payee: holder.id, amount: 9_600_000, currency: "USD", per: "year", quoted: "gross", hours: "37.5", paid: { freq: "monthly", interval: 1 }, extras: "13th month" } });
+		return [insurer, holder].map((r) => String(r.id));
+	});
+	const answer = ((await host!.call("subjects", "arrangements", { ids: [String(ids.insurance)], termTypes: ["coverage", "pay"] })) as any).data.arrangements[0];
+	expect(answer.terms.map((t: any) => [t.type, t.typeLabel, t.name, t.timeline[0].fields])).toEqual([
+		["coverage", "Coverage", "Collision", { limit: 5_000_000, limitPer: "claim", deductible: 50_000, deductiblePer: "year", currency: "USD", conditions: "Named drivers only" }],
+		["coverage", "Coverage", "Liability", { limit: null, limitPer: "", deductible: null, deductiblePer: "", currency: "", conditions: "" }],
+		["pay", "Pay", "Pay", { payer: { role: insurer, roleLabel: "Insurer", things: [String(ids.insurer)] }, payee: { role: holder, roleLabel: "Policyholder", things: [] }, amount: 9_600_000, currency: "USD", per: "year", quoted: "gross", hours: "37.5", paid: { freq: "monthly", interval: 1 }, extras: "13th month" }],
+	]);
+	expect(answer.terms.map((t: any) => t.reads)).toEqual(["covers up to $50,000.00 per claim, $500.00 deductible per year (Named drivers only)", "covers without a limit", "Insurer pays Policyholder $96,000.00 a year gross, paid monthly, for 37.5 hours a week; also 13th month"]);
+});
+
 test("subjects 1.8: a hidden number never leaves in full; a schedule names the loan it repays; a deposit answers its flows; the last day to give notice is a date", async () => {
 	await start();
 	const made = withWorld((w) => {

@@ -79,6 +79,10 @@ there, and an arrangement's people and things take you back.
     days of its end"), whose payment and return show among the payments;
   - a **billing rate** for a service agreement ("$120 an hour, invoiced monthly, net 30", or by the
     day, week, month or year);
+  - **pay** for a job, as its contract states it ("Employer pays Employee $96,000.00 a year gross,
+    paid monthly, for 40 hours a week"); each paycheck that arrives stays a commitment schedule;
+  - a **coverage** for each thing a policy covers, named by it ("Collision: covers up to
+    $50,000.00 per claim, $500.00 deductible"), with or without a limit and a deductible;
   - a **notice period** ("Notice: 60 days, by either party, to end it (in writing)"), with the last
     day to give notice worked out from the arrangement's end or its next renewal;
   - a **renewal**, for months or years, with the next renewal and the last day to cancel worked
@@ -156,7 +160,7 @@ happened. Declare it in `toolbelt.json` and call it through
 ToolBelt:
 
 ```json
-"services": { "uses": [{ "id": "subjects", "api": "1.9", "purpose": "Say which of your people, things and arrangements a task is about." }] }
+"services": { "uses": [{ "id": "subjects", "api": "1.10", "purpose": "Say which of your people, things and arrangements a task is about." }] }
 ```
 
 ```ts
@@ -215,6 +219,12 @@ of a fixed list (`ownership`, `loan`, `account`, `credit-line`, `partnership`, `
 always did), and each role's `part` in it (a loan's `lender`, `borrower`, `servicer` and
 `security`), or null. docs/architecture.md, "What a kind is understood as", lists every part and
 the rules. Read the meanings and parts you know and ignore the rest.
+
+API 1.10 adds two types of term: `pay` (what a job pays as its contract states it: `payer`,
+`payee`, `amount`, `per`, `quoted` gross or net, `hours` a week, how often it's `paid`) and
+`coverage` (one thing a policy covers, named by the term: `limit` and `limitPer`, `deductible` and
+`deductiblePer`, `conditions`). Neither has occurrences: a paycheck and a premium are commitment
+schedules.
 
 World uses `tasks` (API 1.0), which OnTrack provides; when a task says the screen that shows it
 (`screen`, `tasks` 1.1), World's drawers open it there, and from `tasks` 1.2, which says when its

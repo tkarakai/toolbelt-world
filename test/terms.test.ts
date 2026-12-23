@@ -395,7 +395,7 @@ test("rates are exact decimal text, whole numbers are read as people write them,
 });
 
 test("every type has a label, a description and fields, and starts from values its own checks can complete", () => {
-	expect(TERM_TYPES.map((t) => t.id)).toEqual(["commitment-schedule", "interest-rate", "loan", "credit-line", "deposit", "billing-rate", "notice-period", "renewal", "service-interval", "identifier"]);
+	expect(TERM_TYPES.map((t) => t.id)).toEqual(["commitment-schedule", "interest-rate", "loan", "credit-line", "deposit", "billing-rate", "pay", "coverage", "notice-period", "renewal", "service-interval", "identifier"]);
 	for (const t of TERM_TYPES) {
 		expect(t.label.length).toBeGreaterThan(0);
 		expect(t.describe.length).toBeLessThan(1000);
@@ -563,6 +563,55 @@ test("a deposit: who holds it and who paid it, refundable or not, and an optiona
 	expect(() => parseFields(t, { ...raw, returnDays: "400" }, ROLES)).toThrow("returned within 0 to 365 days");
 	expect(() => parseFields(t, { ...raw, amount: "" }, ROLES)).toThrow("Give the deposit's amount.");
 	expect(() => parseFields(t, { ...raw, payer: "1" }, ROLES)).toThrow("Held by and Paid by are different roles.");
+});
+
+test("pay: who pays whom how much per year, month, week, day or hour, gross or net, how often and for how many hours", () => {
+	const raw = { payer: "1", payee: "2", amount: "96,000", currency: "USD", per: "year", quoted: "gross", hours: "40", paid: { freq: "monthly", interval: 1 }, extras: "" };
+	const fields = roundTrip("pay", raw);
+	expect(fields).toEqual({ payer: 1, payee: 2, amount: 9_600_000, currency: "USD", per: "year", quoted: "gross", hours: "40", paid: { freq: "monthly", interval: 1 }, extras: "" });
+	const t = termType("pay")!;
+	const ctx = { roles: [{ id: 1, name: "Employer" }, { id: 2, name: "Employee" }], count: () => 1 };
+	expect(t.reads(fields, ctx)).toBe("Employer pays Employee $96,000.00 a year gross, paid monthly, for 40 hours a week");
+	expect(t.brief(fields)).toBe("$96,000.00 a year gross");
+	// Hours are exact decimal text, the repeat and the hours may be left out, and what comes with it is the contract's words.
+	const hourly = roundTrip("pay", { ...raw, amount: "45", per: "hour", quoted: "net", hours: "37,50", paid: null, extras: " 13th month,  bonus up to 10% " });
+	expect(hourly).toMatchObject({ amount: 4_500, per: "hour", quoted: "net", hours: "37.5", paid: null, extras: "13th month, bonus up to 10%" });
+	expect(t.reads(hourly, ctx)).toBe("Employer pays Employee $45.00 an hour net, for 37.5 hours a week; also 13th month, bonus up to 10%");
+	expect(roundTrip("pay", { ...raw, hours: "" }).hours).toBeNull();
+	// A later segment (a raise) reads as what changed.
+	expect(t.reads({ ...fields, amount: 10_200_000 }, ctx, fields)).toBe("$102,000.00 a year gross, paid monthly, for 40 hours a week");
+	expect(() => parseFields(t, { ...raw, amount: "" }, ROLES)).toThrow("Give the amount it pays.");
+	expect(() => parseFields(t, { ...raw, payee: "1" }, ROLES)).toThrow("Paid by and Paid to are different roles.");
+	expect(() => parseFields(t, { ...raw, quoted: "" }, ROLES)).toThrow("Choose gross or net");
+	expect(() => parseFields(t, { ...raw, hours: "200" }, ROLES)).toThrow("at most 168");
+	expect(() => parseFields(t, { ...raw, hours: "0" }, ROLES)).toThrow("more than 0");
+	expect(() => parseFields(t, { ...raw, hours: "37.125" }, ROLES)).toThrow("at most two decimals");
+	expect(() => t.check({ ...fields, hours: 40 }, ROLES)).toThrow("decimal text");
+});
+
+test("a coverage: a limit per claim, per year or in total, or none; a deductible per claim or per year, or none; conditions", () => {
+	const raw = { limit: "50,000", limitPer: "claim", deductible: "500", deductiblePer: "claim", currency: "USD", conditions: "" };
+	const fields = roundTrip("coverage", raw);
+	expect(fields).toEqual({ limit: 5_000_000, limitPer: "claim", deductible: 50_000, deductiblePer: "claim", currency: "USD", conditions: "" });
+	const t = termType("coverage")!;
+	const ctx = { roles: ROLES, count: () => 1 };
+	expect(t.reads(fields, ctx)).toBe("covers up to $50,000.00 per claim, $500.00 deductible");
+	expect(t.brief(fields)).toBe("Up to $50,000.00 per claim, $500.00 deductible");
+	// It names no role: who insures whom is the arrangement's roles.
+	expect(t.fields.some((f) => f.type === "role")).toBe(false);
+	const yearly = roundTrip("coverage", { ...raw, limit: "1,000,000", limitPer: "total", deductible: "1,000", deductiblePer: "year", conditions: " Named drivers only " });
+	expect(t.reads(yearly, ctx)).toBe("covers up to $1,000,000.00 in total, $1,000.00 deductible per year (Named drivers only)");
+	expect(t.reads(roundTrip("coverage", { ...raw, limitPer: "year", deductible: "" }), ctx)).toBe("covers up to $50,000.00 per year");
+	// Without a limit or a deductible it keeps no word for what each applies to, and no currency.
+	const open = roundTrip("coverage", { ...raw, limit: "", deductible: "" });
+	expect(open).toEqual({ limit: null, limitPer: "", deductible: null, deductiblePer: "", currency: "", conditions: "" });
+	expect(t.reads(open, ctx)).toBe("covers without a limit");
+	expect(t.brief(open)).toBe("Without a limit");
+	// The form starts each again per claim.
+	expect(formatFields(t, open, ROLES, [], "USD")).toMatchObject({ limitPer: "claim", deductiblePer: "claim", currency: "USD" });
+	expect(() => t.check({ ...fields, limitPer: "" }, ROLES)).toThrow("Choose what the limit applies to");
+	expect(() => t.check({ ...fields, deductiblePer: "total" }, ROLES)).toThrow("Choose what the deductible applies to");
+	expect(() => t.check({ ...fields, limit: 0 }, ROLES)).toThrow("A limit is more than zero.");
 });
 
 test("a billing rate: per hour, day, week, month or a fixed fee, invoiced on a repeat or on completion, net N days", () => {
