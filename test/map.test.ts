@@ -151,11 +151,12 @@ test("a role field is declared once, its choices the roles of the arrangement's 
 	expect(host.rejected).toEqual([]);
 });
 
-// ToolBelt 0.55.0 takes a plugin's guide of at most 4,000 characters (`DECLARED_LIMITS.guide` in
-// the SDK that ships with it); until World pins that SDK the limit is written here.
+// The guide is declared (`agent.guide`, ToolBelt 0.55.0) and printed in the map as it is: what is
+// cut never reaches an agent.
 test("the guide for assistants fits what ToolBelt takes, and names the fields as the dialogs do", async () => {
 	const { GUIDE } = await import("../src/guide");
-	expect(GUIDE.length).toBeLessThanOrEqual(4000);
+	expect(ui.declarations.guide).toBe(GUIDE);
+	expect(GUIDE.length).toBeLessThanOrEqual(DECLARED_LIMITS.guide);
 	expect(GUIDE).not.toContain("\n");
 	// What it tells an assistant to pass is what the map offers.
 	const d = ui.declarations;

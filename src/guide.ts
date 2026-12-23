@@ -8,8 +8,6 @@
  * wrong in conversations that set a World up, and the wording was settled by running them: a
  * sentence reworded changes what such a model does elsewhere, so change it with those
  * conversations at hand (ToolBelt's `evals/agent-models`, `world-cases.ts`).
- *
- * Not declared yet: `declarePlugin` takes `guide` from the SDK that ships with ToolBelt 0.55.0.
  */
 /** What goes where: things, and the arrangements that connect them. */
 const WHAT =

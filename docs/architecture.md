@@ -1234,10 +1234,9 @@ the words of its name, and a setup is one change with its steps in that order.
 what is a thing and what an arrangement, what a new one needs before it is added, the order of
 a change's steps, how a provider is switched, that nothing is guessed, what to ask after a
 change (one short question naming what such an arrangement usually has), and how to lead the
-person through their life by areas when they ask to be led. It is for ToolBelt's `agent.guide`
-(0.55.0), which prints it in the map above the screens, and is not declared yet: it is passed
-as `declarePlugin`'s `guide` with the SDK that takes one, with `requires.host` raised to match.
-`test/map.test.ts` holds it to the limit ToolBelt takes (4000 characters, one paragraph) and
+person through their life by areas when they ask to be led. It is `declarePlugin`'s `guide` (capability `agent.guide`, required; ToolBelt 0.55.0), which
+ToolBelt prints in the map above the screens as how to work in World.
+`test/map.test.ts` holds it to the limit ToolBelt takes (`DECLARED_LIMITS.guide`, one paragraph) and
 to the field labels and actions the map has. Each sentence answers something a small local
 model did wrong in a setup conversation, and a reworded sentence changes what such a model does
 elsewhere: change it with those conversations run before and after (ToolBelt's

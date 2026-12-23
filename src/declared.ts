@@ -8,6 +8,7 @@ import { listWords, MAX_ROLES, PARTICIPATIONS, type Arrangement, type RoleTempla
 import { formId, IDENTIFIER, IDENTIFIER_NAMES, ROLE_SLOTS as TERM_ROLE_SLOTS, TERM_REF_FIELDS, TERM_REF_MAX, termRefFieldId, TERM_TYPES, type TermField, type TermType } from "./terms";
 import { shareWords } from "./format";
 import { REMINDED_TERMS } from "./occurrences";
+import { GUIDE } from "./guide";
 
 /** The screens, by manifest id, and their surfaces. */
 export const THINGS = "things";
@@ -266,6 +267,7 @@ const ROLES_FIELDS = {
 };
 
 export const ui = declarePlugin({
+	guide: GUIDE,
 	purpose: "The people, things and places in your life (your car, your home, your doctor), with notes, the arrangements between them and what happened to them. Tasks live in OnTrack.",
 	surfaces: {
 		[surface(THINGS)]: {
