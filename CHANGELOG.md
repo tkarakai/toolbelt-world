@@ -8,6 +8,7 @@
   - A new World's own kinds say what they are from the start (all but Care, Service, Membership, Subscription and Warranty). **Your existing kinds are not changed by updating:** each stays "Only in World" until you choose, in Settings → Kinds of arrangement → Edit.
   - Changing an arrangement's kind to another one understood as the same thing moves everyone to the role with the same part, even when the roles are named differently.
 - The roles' Place column is now **Party or Subject**, with the choices Party and Subject (it said Participant).
+- A role nobody is in shows only its **Add** button: "Add…" no longer stands before it, in the dialogs and in an arrangement's drawer.
 - For plugin authors: `subjects` 1.9 answers `means`, `meansFrom` and each role's `part` in `arrangements`. Nothing a 1.4–1.8 consumer reads changes.
 
 ## 0.9.0 — 2026-12-23
