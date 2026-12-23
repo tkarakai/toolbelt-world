@@ -395,10 +395,12 @@ test("New arrangement starts empty, its name first; its kind brings its roles; S
 	await event(A, "new-arrangement", {});
 	const dialog = tree(A).dialog;
 	expect(dialog.id).toBe("arrangement-new");
+	// Its kind first, a divider, then the rest in the drawer's order.
+	expect(dialog.children.map((n: any) => n.id ?? n.text)).toEqual(["arrangement-new-kind-draft", "---", "arrangement-draft"]);
+	expect(dialog.children[0].fields).toMatchObject([{ id: "kind", label: "Kind", value: "", autofocus: true }]);
 	const fields = () => tree(A).dialog.children.at(-1).fields;
 	expect(fields().map((f: any) => [f.id, f.value])).toEqual([
 		["name", ""],
-		["kind", ""],
 		["starts", ""],
 		["renews", ""],
 		["ends", ""],
@@ -408,7 +410,7 @@ test("New arrangement starts empty, its name first; its kind brings its roles; S
 		["notes", ""],
 	]);
 	expect((await event(A, "save-arrangement", { dialog: "arrangement-new" })).error).toContain("Choose its kind.");
-	await event(A, "field", { form: "arrangement-draft", field: "kind", value: "Ownership" });
+	await event(A, "field", { form: "arrangement-new-kind-draft", field: "kind", value: "Ownership" });
 	// Owner carries shares: its pills are the share slot's.
 	expect(fields().filter((f: any) => /^(role|share)\d$/.test(f.id)).map((f: any) => [f.id, f.label, f.value])).toEqual([
 		["share1", "Owner", []],
@@ -432,9 +434,9 @@ test("a kind of arrangement typed by a new name starts with a Party and a Subjec
 	await start((w) => void w.addThing({ name: "Pepper", kind: kindId(w, "Pet") }));
 	const pepper = row(T, "Pepper").id;
 	await event(A, "new-arrangement", {});
-	await event(A, "field", { form: "arrangement-draft", field: "kind", value: "Fostering" });
+	await event(A, "field", { form: "arrangement-new-kind-draft", field: "kind", value: "Fostering" });
 	const fields = tree(A).dialog.children.at(-1).fields;
-	expect(fields.find((f: any) => f.id === "kind").value).toBe("Fostering");
+	expect(tree(A).dialog.children[0].fields[0].value).toBe("Fostering");
 	expect(fields.filter((f: any) => f.id.startsWith("role")).map((f: any) => f.label)).toEqual(["Party", "Subject"]);
 	expect(withWorld((w) => w.arrangementKindNamed("Fostering"))).toBeUndefined();
 	await event(A, "field", { form: "arrangement-draft", field: "role2", value: [{ key: pepper }] });
@@ -1730,7 +1732,7 @@ test("an assistant's second arrangement of a kind, with the same in every role a
 	const [me, robin, jo, flat] = ["Me", "Robin", "Jo", "Oak flat"].map((t) => row(T, t).id);
 	const lease = async (as: typeof event, name: string, tenants: string[], replaces?: string) => {
 		await as(A, "new-arrangement", {});
-		await as(A, "field", { form: "arrangement-draft", field: "kind", value: "Lease" });
+		await as(A, "field", { form: "arrangement-new-kind-draft", field: "kind", value: "Lease" });
 		if (name) await as(A, "field", { form: "arrangement-draft", field: "name", value: name });
 		if (replaces) await as(A, "field", { form: "arrangement-draft", field: "replaces", value: replaces });
 		await as(A, "field", { form: "arrangement-draft", field: "role1", value: [{ key: me }] });
@@ -1758,7 +1760,7 @@ test("an assistant's arrangement named like one of its kind, or replacing one th
 	const old = row(A, "Oak lease").id;
 	const lease = async (as: typeof event, name: string, replaces?: string) => {
 		await as(A, "new-arrangement", {});
-		await as(A, "field", { form: "arrangement-draft", field: "kind", value: "Lease" });
+		await as(A, "field", { form: "arrangement-new-kind-draft", field: "kind", value: "Lease" });
 		await as(A, "field", { form: "arrangement-draft", field: "name", value: name });
 		if (replaces) await as(A, "field", { form: "arrangement-draft", field: "replaces", value: replaces });
 		await as(A, "field", { form: "arrangement-draft", field: "role1", value: [{ key: me }] });

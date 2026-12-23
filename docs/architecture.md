@@ -715,8 +715,11 @@ by the person's words) and Notes. Then **Tasks** and **Terms**
   **Linked arrangements**:
   Replaces, Replaced by, Part of and Includes, each opening the other (`open-linked`). **What
   happened**: as on a thing, with Log an event involving the arrangement.
-- New arrangement starts empty, Name first and no kind; choosing a kind shows its roles, and a
-  Kind typed as a new name shows a new kind's roles and adds the kind on Save.
+- New arrangement starts empty, with no kind. Kind is its first field, a form of its own
+  (`arrangement-new-kind-draft`), then a divider (a `markdown` node holding a rule), then the
+  drawer's fields in the drawer's order, with Remind me before after Ends (`arrangement-draft`).
+  Choosing a kind shows its roles, and a Kind typed as a new name shows a new kind's roles and
+  adds the kind on Save. Kind has the focus, or Name when the dialog opens with a kind chosen.
 - **The term dialogs** (`term-new` "Add term", `term-edit` "Edit Rent", `term-change` "Change Rent
   from a date") start with which type of term it is, since a title names only the term. Add term's
   first field picks it (the form `term-type`: Type, a select over `term-types`; changing it starts

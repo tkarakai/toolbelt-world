@@ -23,8 +23,8 @@ import { shiftDate } from "./terms";
 export type ThingDraft = { dialog: "thing-new"; name: string; kind: string; notes: string; error?: string };
 /** A thing in a role of a draft, with its share (null: none given). */
 export type DraftParty = { thing: number; share: number | null };
-/** New arrangement's draft: its kind's id (0: none chosen yet) or a new kind's name, and the things in each of its kind's roles, by position. */
-export type ArrangementDraft = { dialog: "arrangement-new"; kind: number; newKind: string; roles: DraftParty[][]; name: string; starts: string; renews: string; ends: string; remind: Days; replaces: string; parent: string; notes: string; error?: string };
+/** New arrangement's draft: its kind's id (0: none chosen yet) or a new kind's name, whether it opened with one (`kindGiven`), and the things in each of its kind's roles, by position. */
+export type ArrangementDraft = { dialog: "arrangement-new"; kind: number; kindGiven?: boolean; newKind: string; roles: DraftParty[][]; name: string; starts: string; renews: string; ends: string; remind: Days; replaces: string; parent: string; notes: string; error?: string };
 /** A Remind me before field as typed: a number of days, text an agent sent, or null for no reminder. */
 export type Days = number | string | null;
 export type EventDraft = { dialog: "event-new"; error?: string } & EventState;
@@ -282,7 +282,10 @@ export const arrangementDraft = (): ArrangementDraft => ({ dialog: "arrangement-
  * first of `groups`) is the kind's id. A kind that's gone starts as New does.
  */
 export const thingDraftIn = (w: World, groups: readonly unknown[], fallback: string): ThingDraft => thingDraft(w.kind(Number(groups[0]))?.name ?? fallback);
-export const arrangementDraftIn = (w: World, groups: readonly unknown[]): ArrangementDraft => ({ ...arrangementDraft(), kind: w.arrangementKind(Number(groups[0]))?.id ?? 0 });
+export const arrangementDraftIn = (w: World, groups: readonly unknown[]): ArrangementDraft => {
+	const kind = w.arrangementKind(Number(groups[0]))?.id ?? 0;
+	return { ...arrangementDraft(), kind, kindGiven: kind !== 0 };
+};
 
 export const eventDraft = (today: string, involved: number[] = []): EventDraft => ({ dialog: "event-new", title: "", date: today, involved, notes: "" });
 
@@ -1144,15 +1147,20 @@ function arrangementDialog(w: World, d: ArrangementDraft, arrangementLabels: Map
 	// A kind typed as a new name has a new kind's roles until it's saved; no kind, no roles.
 	const roles = kind?.roles ?? (d.newKind ? World.NEW_ROLES : []);
 	const slots = roleSlots(roles, d.roles);
+	const kindName = kind?.name ?? d.newKind;
 	return ui.dialog("arrangement-new", {
 		submit: { label: "Save" },
 		facts: roleFacts(roles),
 		children: [
 			...errorText(d.error),
+			// Its kind comes first, apart from the rest: the roles below are the kind's.
+			ui.form("arrangement-new-kind-draft", { facts: roleFacts(roles), values: { kind: kindName }, fields: { kind: { placeholder: "Choose a kind…", ...(!d.kindGiven && { autofocus: true }) } } }),
+			// The protocol has no divider of its own; a Markdown rule draws as one.
+			{ type: "markdown", text: "---" },
 			withKeyColors(PARTY_FIELDS, (key) => subjectColor(w, Number(key)), ui.form("arrangement-draft", {
 				facts: roleFacts(roles),
-				values: { name: d.name, kind: kind?.name ?? d.newKind, ...slots.values, starts: d.starts, renews: d.renews, ends: d.ends, remind: daysOf(d.remind), replaces: d.replaces, partOf: d.parent, notes: d.notes },
-				fields: { name: { placeholder: "Optional: Car insurance, policy HM-2231…", autofocus: true }, kind: { placeholder: "Choose a kind…" }, ...slots.fields, remind: remindField("it ends"), replaces: { placeholder: "None", options: links }, partOf: { placeholder: "None", options: links }, notes: { markdown: true, rows: 3 } },
+				values: { name: d.name, ...slots.values, starts: d.starts, renews: d.renews, ends: d.ends, remind: daysOf(d.remind), replaces: d.replaces, partOf: d.parent, notes: d.notes },
+				fields: { name: { placeholder: "Optional: Car insurance, policy HM-2231…", ...(d.kindGiven && { autofocus: true }) }, ...slots.fields, remind: remindField("it ends"), replaces: { placeholder: "None", options: links }, partOf: { placeholder: "None", options: links }, notes: { markdown: true, rows: 3 } },
 			})),
 		],
 	});

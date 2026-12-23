@@ -61,7 +61,7 @@ async function start(caps: string[]) {
 const tree = (s: string): any => (host!.messages.filter((m): m is Extract<PluginMessage, { type: "render" }> => m.type === "render" && m.surface === s && m.instance === PERSON).at(-1) as any)?.tree;
 const table = (s: string) => tree(s).children[0];
 const event = (s: string, name: string, payload?: unknown) => host!.event(s, name, payload);
-const fields = (s: string) => tree(s).dialog.children.at(-1).fields;
+const fields = (s: string) => tree(s).dialog.children.flatMap((n: any) => n.fields ?? []);
 const value = (s: string, id: string) => fields(s).find((f: any) => f.id === id).value;
 
 test("it is an optional capability", () => {
@@ -104,6 +104,8 @@ test("an arrangement kind's + opens New arrangement of that kind with its roles;
 	await event(A, "new-arrangement-in", { table: "arrangements", groups: [insurance] });
 	expect(tree(A).dialog.id).toBe("arrangement-new");
 	expect(value(A, "kind")).toBe("Insurance");
+	// The kind is chosen already, so typing starts in Name.
+	expect(fields(A).filter((f: any) => f.autofocus).map((f: any) => f.id)).toEqual(["name"]);
 	const roles = withWorld((w) => w.arrangementKindNamed("Insurance")!.roles.map((r) => r.name));
 	expect(fields(A).filter((f: any) => f.id.startsWith("role")).map((f: any) => f.label)).toEqual(roles);
 });

@@ -751,7 +751,7 @@ test("Remind me before is set in the step that adds a term, an arrangement or a 
 	expect(withWorld((w) => reminderOf(w, ids.lease, "notice-by"))).toMatchObject({ days: 10, active: true });
 	// A new arrangement that ends: reminded before its end; without Ends there's nothing to count back from.
 	await host!.event(A, "new-arrangement", {});
-	await host!.event(A, "field", { form: "arrangement-draft", field: "kind", value: "Membership" });
+	await host!.event(A, "field", { form: "arrangement-new-kind-draft", field: "kind", value: "Membership" });
 	await host!.event(A, "field", { form: "arrangement-draft", field: "name", value: "Gym membership" });
 	await host!.event(A, "field", { form: "arrangement-draft", field: "role1", value: [{ key: String(ids.me) }] });
 	await host!.event(A, "field", { form: "arrangement-draft", field: "role2", value: [{ key: String(ids.insurer) }] });

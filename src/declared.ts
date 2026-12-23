@@ -448,7 +448,7 @@ export const ui = declarePlugin({
 	},
 	dialogs: {
 		"thing-new": { title: "New", forms: ["thing-draft"], submit: ["save"] },
-		"arrangement-new": { title: "New arrangement", forms: ["arrangement-draft"], submit: ["save-arrangement"], facts: ROLE_FACTS },
+		"arrangement-new": { title: "New arrangement", forms: ["arrangement-new-kind-draft", "arrangement-draft"], submit: ["save-arrangement"], facts: ROLE_FACTS },
 		"kind-change": { title: "Change to {kind}?", forms: [], submit: ["confirm-kind-change"] },
 		"event-new": { title: "New event", forms: ["event-draft"], submit: ["save-event"] },
 		"measurement-new": { title: "Add measurement", forms: ["measurement-draft"], submit: ["save-measurement"] },
@@ -528,11 +528,17 @@ export const ui = declarePlugin({
 				notes: { label: "Notes", type: "textarea" },
 			},
 		},
+		// New arrangement's dialog: its kind, which everything below follows from, then the rest in the drawer's order.
+		"arrangement-new-kind-draft": {
+			effect: "view",
+			fields: {
+				kind: { label: "Kind", type: "combobox", options: { vocabulary: "arrangement-kind-names" }, freeform: true, describe: `${ARRANGEMENT_KIND} ${FAMILY} Set it first: the role fields are its roles.` },
+			},
+		},
 		"arrangement-draft": {
 			effect: "view",
 			fields: {
 				name: { label: "Name", type: "text", describe: "Optional: its own name (Car insurance, policy HM-2231)." },
-				kind: { label: "Kind", type: "combobox", options: { vocabulary: "arrangement-kind-names" }, freeform: true, describe: `${ARRANGEMENT_KIND} ${FAMILY} Set it first: the role fields are its roles.` },
 				...ROLE_FIELDS,
 				starts: { label: "Starts", type: "datetime", time: false },
 				renews: { label: "Renews", type: "datetime", time: false },
