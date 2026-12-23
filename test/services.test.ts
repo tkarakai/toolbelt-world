@@ -622,6 +622,30 @@ test("subjects.arrangements answers roles with their flags and dated shares, and
 	]);
 	const owner = all[0].roles[0];
 	expect(owner).toMatchObject({ name: "Owner", shares: true, owns: true, things: [String(ids.me), String(sam)] });
+	// 1.9: what each kind is understood as, the day that holds from ("": always) and the part each role plays.
+	expect(all.map((a: any) => [a.means, a.meansFrom, a.roles.map((r: any) => r.part)])).toEqual([
+		["ownership", "", ["owner", "owned"]],
+		["insurance", "", ["insurer", "insured", "policyholder"]],
+		["lease", "", ["lessor", "lessee", "leased"]],
+	]);
+	// A kind of the person's own answers null for both; one that became something on a day says the day.
+	host!.close();
+	host = undefined;
+	const w = new World(new Store(file), () => clock);
+	const lease = w.arrangementKindNamed("Lease")!;
+	w.setRoles(lease.id, lease.roles, { means: undefined });
+	const own = w.arrangementKindNamed("Ownership")!;
+	w.setRoles(own.id, own.roles, { means: undefined });
+	w.setRoles(own.id, own.roles, { means: "ownership", from: "2026-05-01" });
+	w.store.close();
+	host = fakeHost(world({ file, now: () => clock }));
+	await host.hello(CAPS);
+	const again = ((await host.call("subjects", "arrangements", {})) as any).data.arrangements;
+	expect(again.map((a: any) => [a.kindLabel, a.means, a.meansFrom, a.roles.map((r: any) => r.part)])).toEqual([
+		["Ownership", "ownership", "2026-05-01", ["owner", "owned"]],
+		["Insurance", "insurance", "", ["insurer", "insured", "policyholder"]],
+		["Lease", null, "", [null, null, null]],
+	]);
 	// Sam joined when the share was set: from that day.
 	expect(owner.assignments.map((s: any) => [s.thingLabel, s.from, s.to, s.share])).toEqual([
 		["Me", "", "", 6000],

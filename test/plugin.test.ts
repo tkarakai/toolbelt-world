@@ -16,6 +16,16 @@ import { TERM_TYPES } from "../src/terms";
 /** A kind's or an arrangement kind's id by its name. */
 const kindId = (w: World, name: string) => w.kindNamed(name)!.id;
 const akindId = (w: World, name: string) => w.arrangementKindNamed(name)!.id;
+/** Makes a kind of arrangement one of the person's own: understood as nothing, so its roles are free to change. */
+const plain = (w: World, name: string) => {
+	const k = w.arrangementKindNamed(name)!;
+	w.setRoles(k.id, k.roles, { means: undefined });
+};
+/** `seed`, then the kind named made the person's own (`plain`). */
+const withPlain = (seed: (w: World) => void, name: string) => (w: World) => {
+	seed(w);
+	plain(w, name);
+};
 
 
 const CAPS = ["ui.core", "ui.typed-values", "preferences", "agent.declared-map", "ui.tag-multiple", "ui.options-field", "ui.recurrence-field", "ui.rich-fields", "ui.row-pane", "ui.action-key", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "ui.cell-suffix"];
@@ -717,22 +727,39 @@ test("Kinds of arrangement has no drawers: its columns say how each reads, its r
 	await start(insured);
 	await host!.open(S);
 	expect(titles(AK)).toEqual(["Ownership", "Insurance", "Care", "Service", "Employment", "Lease", "Membership", "Subscription", "Warranty", "Loan", "Bank account", "Credit card", "Partnership", "Parenthood"]);
-	expect(table(AK).columns.map((c: any) => c.title)).toEqual(["Kind", "Reads as", "Roles", "Arrangements"]);
+	expect(table(AK).columns.map((c: any) => c.title)).toEqual(["Kind", "Reads as", "Roles", "Understood as", "Arrangements"]);
 	const ins = row(AK, "Insurance");
 	expect(ins.pane).toBeUndefined();
 	expect(ins.cells).toMatchObject({ name: { text: "Insurance", icon: "shield", dot: "blue" }, reads: "Insurer insures Insured", count: 1 });
 	expect(ins.cells.roles.tags.map((t: any) => t.text)).toEqual(["Insurer", "Insured", "Policyholder"]);
 	expect(ins.cells.roles.tags).toEqual([
 		// Its own color, else the kind's (a subject's slate) until one is picked.
-		{ text: "Insurer", color: "blue", tooltip: "Participant · takes organization" },
-		{ text: "Insured", color: "slate", tooltip: "Subject, what it's about · takes any kind" },
-		{ text: "Policyholder", color: "blue", tooltip: "Participant · takes person or organization" },
+		{ text: "Insurer", color: "blue", tooltip: "The insurer · Party · takes organization" },
+		{ text: "Insured", color: "slate", tooltip: "Who or what is insured · Subject, what it's about · takes any kind" },
+		{ text: "Policyholder", color: "blue", tooltip: "The policyholder · Party · takes person or organization" },
+	]);
+	// What each is understood as: a kind World came with says, one of the person's own is only theirs.
+	expect(titles(AK).map((t: string) => [t, row(AK, t).cells.means])).toEqual([
+		["Ownership", "Ownership"],
+		["Insurance", "Insurance"],
+		["Care", { text: "Only in World", tone: "muted" }],
+		["Service", { text: "Only in World", tone: "muted" }],
+		["Employment", "Employment"],
+		["Lease", "Lease"],
+		["Membership", { text: "Only in World", tone: "muted" }],
+		["Subscription", { text: "Only in World", tone: "muted" }],
+		["Warranty", { text: "Only in World", tone: "muted" }],
+		["Loan", "Loan"],
+		["Bank account", "Account"],
+		["Credit card", "Credit card or line"],
+		["Partnership", "Partnership"],
+		["Parenthood", "Parenthood"],
 	]);
 	expect(ins.actions).toEqual(["edit-arrangement-kind", "delete-used-arrangement-kind", "move-arrangement-kind-up", "move-arrangement-kind-down"]);
 });
 
 test("on a host with the grid, a kind of arrangement's roles are rows with their fields in cells, its color is the box's dot and its icon a dropdown", async () => {
-	await start(insured, { caps: [...CAPS, "ui.card-boxed", "ui.segmented-field", "ui.rich-tag-picker", "ui.options-columns", "ui.card-color", "ui.form-row", "ui.tag-placeholder", "ui.tag-select"] });
+	await start(withPlain(insured, "Insurance"), { caps: [...CAPS, "ui.card-boxed", "ui.segmented-field", "ui.rich-tag-picker", "ui.options-columns", "ui.card-color", "ui.form-row", "ui.tag-placeholder", "ui.tag-select"] });
 	await host!.open(S);
 	await event(AK, "edit-arrangement-kind", { rowId: row(AK, "Insurance").id });
 	const dialog = () => tree(AK).dialog;
@@ -744,11 +771,11 @@ test("on a host with the grid, a kind of arrangement's roles are rows with their
 	expect(dialog().children[0]).toEqual({ type: "card", id: "kind-reads", title: "Insurance", icon: "shield", color: { form: "arrangement-kind-draft", field: "color" }, boxed: true, children: [{ type: "text", text: "Insurer insures Insured." }] });
 	// Name, verb and icon share a line; the color stays a field of the form (the box draws it), and the icon is a dropdown.
 	expect(form("arrangement-kind-draft").appearance).toBe("row");
-	expect(form("arrangement-kind-draft").fields.map((f: any) => f.id)).toEqual(["name", "verb", "color", "icon"]);
+	expect(form("arrangement-kind-draft").fields.map((f: any) => f.id)).toEqual(["name", "verb", "color", "icon", "means"]);
 	expect(form("arrangement-kind-draft").fields[3]).toMatchObject({ type: "tags", required: true, appearance: "select", value: [{ key: "icon", value: "Shield" }] });
 	// A column per setting of a role, each saying what it means, and the count of who is in it now.
 	expect(roles().textColumn).toEqual({ label: "Role", tooltip: expect.stringContaining("between the first two") });
-	expect(roles().columns.map((c: any) => [c.id, c.label, c.align])).toEqual([["place", "Place", undefined], ["takes", "Takes", undefined], ["shares", "Shares", "center"], ["owns", "Owns", "center"]]);
+	expect(roles().columns.map((c: any) => [c.id, c.label, c.align])).toEqual([["place", "Party or Subject", undefined], ["takes", "Takes", undefined], ["shares", "Shares", "center"], ["owns", "Owns", "center"]]);
 	for (const c of roles().columns) expect(c.tooltip.length).toBeGreaterThan(40);
 	expect(roles().countColumn).toEqual({ label: "In it", tooltip: expect.stringContaining("across all your insurance arrangements") });
 	// Each role's fields are its row's cells; a role that can't own says why.
@@ -758,7 +785,7 @@ test("on a host with the grid, a kind of arrangement's roles are rows with their
 		{ key: "r3", text: "Policyholder", color: "blue", count: 0, cells: { place: "place3", takes: "takes3", shares: "shares3" }, blank: { owns: "Needs Shares first" } },
 	]);
 	// The fields are the same fields, named by their role: a cell has no label beside it.
-	expect(form("arrangement-kind-roles").fields.slice(1, 4).map((f: any) => [f.id, f.label])).toEqual([["place1", "Insurer's place"], ["takes1", "Insurer takes"], ["shares1", "Insurer holds shares"]]);
+	expect(form("arrangement-kind-roles").fields.slice(1, 4).map((f: any) => [f.id, f.label])).toEqual([["place1", "Insurer: party or subject"], ["takes1", "Insurer takes"], ["shares1", "Insurer holds shares"]]);
 	expect(form("arrangement-kind-roles").fields[2]).toMatchObject({ placeholder: "Any kind" });
 	// A role that holds shares gets its Owns switch in its row.
 	await event(AK, "field", { form: "arrangement-kind-roles", field: "shares1", value: true });
@@ -784,7 +811,7 @@ test("on a host with the grid, a kind of arrangement's roles are rows with their
 });
 
 test("Edit opens a kind of arrangement with its roles: renamed, added, moved and given kinds on Save, on every arrangement of it", async () => {
-	await start(insured, { caps: [...CAPS, "ui.options-field"] });
+	await start(withPlain(insured, "Insurance"), { caps: [...CAPS, "ui.options-field"] });
 	await host!.open(S);
 	const ins = row(AK, "Insurance").id;
 	const policy = row(A, "Harbor Mutual insures Blue hatchback").id;
@@ -800,13 +827,13 @@ test("Edit opens a kind of arrangement with its roles: renamed, added, moved and
 		{ key: "r3", text: "Policyholder", color: "blue", count: 0 },
 	]);
 	expect(roles().fields.slice(1).map((f: any) => [f.id, f.label, f.value])).toEqual([
-			["place1", "Insurer", "participant"],
+			["place1", "Insurer: party or subject", "participant"],
 			["takes1", "Insurer takes", [{ key: String(withWorld((w) => kindId(w, "Organization"))) }]],
 			["shares1", "Insurer holds shares", false],
-			["place2", "Insured", "subject"],
+			["place2", "Insured: party or subject", "subject"],
 			["takes2", "Insured takes", []],
 			["shares2", "Insured holds shares", false],
-			["place3", "Policyholder", "participant"],
+			["place3", "Policyholder: party or subject", "participant"],
 			["takes3", "Policyholder takes", expect.any(Array)],
 			["shares3", "Policyholder holds shares", false],
 		]);
@@ -865,7 +892,7 @@ test("a role's dot picks its color: a new role comes with the host's, and Save k
 });
 
 test("removing a role someone is in names who leaves, and only the Save that asks first takes them out", async () => {
-	await start(insured, { caps: [...CAPS, "ui.options-field"] });
+	await start(withPlain(insured, "Insurance"), { caps: [...CAPS, "ui.options-field"] });
 	await host!.open(S);
 	const ins = row(AK, "Insurance").id;
 	await event(AK, "edit-arrangement-kind", { rowId: ins });
@@ -924,6 +951,200 @@ test("a new kind of arrangement starts with a Party and a Subject; a used one is
 	expect(result.error).toBeUndefined();
 	expect(titles(A)).toContain("Guardianship");
 	expect(titles(AK)).not.toContain("Lease");
+});
+
+// ── Understood as: what a kind of arrangement is, and the part each role plays ──
+
+const GRID = [...CAPS, "ui.card-boxed", "ui.segmented-field", "ui.rich-tag-picker", "ui.options-columns", "ui.card-color", "ui.form-row", "ui.tag-placeholder", "ui.tag-select"];
+/** The person's own kind for a home loan, with one arrangement of it. */
+function mortgaged(w: World) {
+	const bank = w.addThing({ name: "Harbor Bank", kind: kindId(w, "Organization") }).id;
+	const home = w.addThing({ name: "12 Elm Street", kind: kindId(w, "Home") }).id;
+	const role = (name: string, participation: "participant" | "subject" = "participant") => ({ name, participation, kinds: [] });
+	const k = w.addArrangementKind({ name: "Mortgage", verb: "lends to", roles: [role("Bank"), role("Borrower"), role("Servicer"), role("Home", "subject"), role("Co-signer")] });
+	w.addArrangement({ kind: k.id, parties: [[bank], [w.selfId()], [], [home]] });
+}
+const kindDialog = () => tree(AK).dialog;
+const kindForm = (id: string) => kindDialog().children.find((n: any) => n.type === "form" && n.id === id);
+const kindField = (id: string) => [...kindForm("arrangement-kind-draft").fields, ...kindForm("arrangement-kind-roles").fields].find((f: any) => f.id === id);
+const kindTexts = () => kindDialog().children.filter((n: any) => n.type === "text").map((n: any) => n.text);
+const setKind = (field: string, value: unknown) => event(AK, "field", { form: field === "means" ? "arrangement-kind-draft" : "arrangement-kind-roles", field, value });
+
+test("a kind of the person's own is understood as a loan once they say so: each role is offered its part, and Save asks since when", async () => {
+	await start(mortgaged, { caps: GRID });
+	await host!.open(S);
+	const mortgage = row(AK, "Mortgage");
+	expect(mortgage.cells.means).toEqual({ text: "Only in World", tone: "muted" });
+	await event(AK, "edit-arrangement-kind", { rowId: mortgage.id });
+	// Understood as nothing: the choices, no column for parts, nothing asked.
+	expect(kindField("means")).toMatchObject({ type: "select", label: "Understood as", value: "none" });
+	expect(kindField("means").options.map((o: any) => o.label)).toEqual(["Only in World", "Ownership", "Loan", "Account", "Credit card or line", "Partnership", "Parenthood", "Insurance", "Lease", "Employment"]);
+	expect(kindDialog().facts).not.toHaveProperty("meant");
+	expect(kindField("roles").columns.map((c: any) => c.id)).toEqual(["place", "takes", "shares", "owns"]);
+	expect(kindField("since")).toBeUndefined();
+
+	// A loan: what that is, and each role offered its part by its name.
+	await setKind("means", "loan");
+	expect(kindDialog().facts).toMatchObject({ meant: true, means: "loan", changed: true, played1: true, played2: true, played3: true, played4: true });
+	expect(kindDialog().facts).not.toHaveProperty("played5");
+	expect(kindTexts()).toEqual(["A loan: someone lends money that is paid back over time. Other plugins can rely on it, whatever you name the kind and its roles."]);
+	expect(kindField("roles").columns.map((c: any) => [c.id, c.label])).toEqual([["part", "In a loan, this is"], ["place", "Party or Subject"], ["takes", "Takes"], ["shares", "Shares"], ["owns", "Owns"]]);
+	expect(["part1", "part2", "part3", "part4", "part5"].map((f) => kindField(f).value)).toEqual(["lender", "borrower", "servicer", "security", "none"]);
+	expect(kindField("part1")).toMatchObject({ type: "select", label: "What Bank is" });
+	expect(kindField("part1").options).toEqual([
+		{ value: "none", label: "Only in World" },
+		{ value: "lender", label: "The lender" },
+		{ value: "borrower", label: "The borrower" },
+		{ value: "servicer", label: "Who collects the payments" },
+		{ value: "security", label: "What secures it" },
+	]);
+	// A role that plays a part is a party or the subject as its part is: a dash that says so. One of the person's own keeps the choice.
+	expect(kindField("roles").value.map((r: any) => [r.text, r.cells, r.blank])).toEqual([
+		["Bank", { part: "part1", takes: "takes1", shares: "shares1" }, { owns: "Needs Shares first", place: "Party: the lender always is" }],
+		["Borrower", { part: "part2", takes: "takes2", shares: "shares2" }, { owns: "Needs Shares first", place: "Party: the borrower always is" }],
+		["Servicer", { part: "part3", takes: "takes3", shares: "shares3" }, { owns: "Needs Shares first", place: "Party: who collects the payments always is" }],
+		["Home", { part: "part4", takes: "takes4", shares: "shares4" }, { owns: "The subject is what's owned", place: "Subject: what secures it always is" }],
+		["Co-signer", { part: "part5", place: "place5", takes: "takes5", shares: "shares5" }, { owns: "Needs Shares first" }],
+	]);
+	expect(kindField("place1")).toBeUndefined();
+	expect((await setKind("place4", "participant")).error).toBe("Home is what secures it, so it is the subject: change what it is first.");
+
+	// One role plays each part: given to another role, it leaves the first, and the dialog says what is missing.
+	await setKind("part5", "borrower");
+	expect(["part2", "part5"].map((f) => kindField(f).value)).toEqual(["none", "borrower"]);
+	await setKind("part5", "none");
+	expect(kindTexts()[1]).toBe("A loan needs the borrower: say which role that is.");
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBe("Say since when Mortgage is a loan: always, or from a date.");
+	await setKind("part2", "borrower");
+	expect(kindTexts()).toHaveLength(1);
+	expect((await setKind("part2", "insurer")).error).toBe("That isn't a part of a loan.");
+
+	// Since when: nothing is assumed.
+	expect(kindField("since")).toMatchObject({ type: "select", label: "Since when is it a loan?", value: "", appearance: "segmented", options: [{ value: "always", label: "It always was" }, { value: "from", label: "From a date" }] });
+	expect(kindField("from")).toBeUndefined();
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBe("Say since when Mortgage is a loan: always, or from a date.");
+	await setKind("since", "from");
+	expect(kindDialog().facts).toMatchObject({ sinceFrom: true });
+	expect(kindField("from")).toMatchObject({ type: "datetime", label: "From", value: "" });
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBe("Give the day from which Mortgage is a loan.");
+	await setKind("from", "2026-06-01");
+	const saved = await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" });
+	expect(saved.error).toBeUndefined();
+	expect(saved.records).toEqual([
+		{ row: mortgage.id, field: "Understood as", from: "—", to: "Loan" },
+		{ row: mortgage.id, field: "Roles", from: "Bank, Borrower, Servicer, Home (subject), Co-signer", to: "Bank (the lender), Borrower (the borrower), Servicer (who collects the payments), Home (what secures it) (subject), Co-signer" },
+	]);
+	withWorld((w) => {
+		const k = w.arrangementKindNamed("Mortgage")!;
+		expect([k.means, k.roles.map((r) => r.part ?? null)]).toEqual(["loan", ["lender", "borrower", "servicer", "security", null]]);
+		expect(w.store.revisions(k.id).at(-1)!.validFrom).toBe("2026-06-01");
+		expect(w.meansFrom(k.id)).toBe("2026-06-01");
+	});
+	expect(row(AK, "Mortgage").cells.means).toBe("Loan");
+	expect(row(AK, "Mortgage").cells.roles.tags.map((t: any) => t.tooltip)).toEqual([
+		"The lender · Party · takes any kind",
+		"The borrower · Party · takes any kind",
+		"Who collects the payments · Party · takes any kind",
+		"What secures it · Subject, what it's about · takes any kind",
+		"Party · takes any kind",
+	]);
+	// Opened again, nothing has changed, so nothing is asked.
+	await event(AK, "edit-arrangement-kind", { rowId: mortgage.id });
+	expect(kindDialog().facts).toMatchObject({ meant: true, means: "loan" });
+	expect(kindDialog().facts).not.toHaveProperty("changed");
+	expect(kindField("since")).toBeUndefined();
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBeUndefined();
+});
+
+test("a kind stops being understood as what it was only when the person says since when; choosing it back asks nothing", async () => {
+	await start((w) => {
+		const bank = w.addThing({ name: "Harbor Bank", kind: kindId(w, "Organization") }).id;
+		w.addArrangement({ kind: akindId(w, "Loan"), parties: [[bank], [w.selfId()]] });
+	});
+	await host!.open(S);
+	const loan = row(AK, "Loan");
+	await event(AK, "edit-arrangement-kind", { rowId: loan.id });
+	// Without the grid a role's part is a row of its own, named in full.
+	expect(kindField("part1")).toMatchObject({ label: "In a loan, Lender is", value: "lender" });
+	expect(kindForm("arrangement-kind-roles").fields.map((f: any) => f.id).slice(0, 5)).toEqual(["roles", "part1", "takes1", "shares1", "part2"]);
+	await setKind("means", "none");
+	expect(kindDialog().facts).toMatchObject({ changed: true });
+	expect(kindDialog().facts).not.toHaveProperty("meant");
+	expect(kindTexts()).toEqual(["1 loan arrangement is no longer understood as a loan."]);
+	expect(kindField("since")).toMatchObject({ label: "Since when is it no longer a loan?", value: "" });
+	expect(kindField("part1")).toBeUndefined();
+	expect(kindField("place1")).toMatchObject({ value: "participant" });
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBe("Say since when Loan is no longer a loan: always, or from a date.");
+	// Another meaning says both.
+	await setKind("means", "credit-line");
+	expect(kindTexts()).toEqual([
+		"A credit card or line: credit to draw on and pay back, again and again: a credit card, an overdraft, a home equity line. Other plugins can rely on it, whatever you name the kind and its roles.",
+		"1 loan arrangement is no longer understood as a loan, but as a credit card or line.",
+	]);
+	expect(["part1", "part2", "part3", "part4"].map((f) => kindField(f).value)).toEqual(["grantor", "holder", "none", "none"]);
+	// Back to what it is saved as: its own parts again, and nothing to ask.
+	await setKind("since", "always");
+	await setKind("means", "loan");
+	expect(kindDialog().facts).not.toHaveProperty("changed");
+	expect(["part1", "part2", "part3", "part4"].map((f) => kindField(f).value)).toEqual(["lender", "borrower", "servicer", "security"]);
+	expect(kindField("since")).toBeUndefined();
+	// Only the person's: it always was.
+	await setKind("means", "none");
+	await setKind("since", "always");
+	const saved = await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" });
+	expect(saved.error).toBeUndefined();
+	expect(saved.records).toEqual([
+		{ row: loan.id, field: "Understood as", from: "Loan", to: "—" },
+		{ row: loan.id, field: "Roles", from: "Lender (the lender), Borrower (the borrower), Servicer (who collects the payments) [Organization], Secured by (what secures it) (subject)", to: "Lender, Borrower, Servicer [Organization], Secured by (subject)" },
+	]);
+	withWorld((w) => {
+		const k = w.arrangementKindNamed("Loan")!;
+		expect(k.means).toBeUndefined();
+		expect(k.roles.some((r) => r.part !== undefined)).toBe(false);
+		expect(w.store.revisions(k.id).at(-1)!.validFrom).toBeNull();
+		expect(w.meansFrom(k.id)).toBe("");
+	});
+	expect(row(AK, "Loan").cells.means).toEqual({ text: "Only in World", tone: "muted" });
+});
+
+test("a new kind says what it is as it's made: its needed parts are asked for, since when is not; the owner holds shares that own", async () => {
+	await start();
+	await host!.open(S);
+	await event(AK, "new-arrangement-kind", {});
+	await event(AK, "field", { form: "arrangement-kind-draft", field: "name", value: "Car lease" });
+	await setKind("means", "lease");
+	// Party and Subject: the one subject is what is leased; which party is which is the person's to say.
+	expect(["part1", "part2"].map((f) => kindField(f).value)).toEqual(["none", "leased"]);
+	expect(kindDialog().facts).not.toHaveProperty("changed");
+	expect(kindField("since")).toBeUndefined();
+	expect(kindTexts()[1]).toBe("A lease needs the landlord or lessor: say which role that is.");
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBe("A lease needs the landlord or lessor: say which role that is.");
+	await setKind("roles", [{ key: kindField("roles").value[0].key, text: "Leasing company" }, { key: kindField("roles").value[1].key, text: "Car" }, { text: "Driver" }]);
+	await setKind("part1", "lessor");
+	await setKind("part3", "lessee");
+	expect(kindTexts()).toHaveLength(1);
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBeUndefined();
+	withWorld((w) => {
+		const k = w.arrangementKindNamed("Car lease")!;
+		expect([k.means, k.roles.map((r) => [r.name, r.part, r.participation])]).toEqual(["lease", [["Leasing company", "lessor", "participant"], ["Car", "leased", "subject"], ["Driver", "lessee", "participant"]]]);
+		expect(w.meansFrom(k.id)).toBe("");
+	});
+	expect(row(AK, "Car lease").cells.means).toBe("Lease");
+	// Ownership: the role that is the owner holds shares that own, and the role that is owned becomes the subject.
+	await event(AK, "new-arrangement-kind", {});
+	await event(AK, "field", { form: "arrangement-kind-draft", field: "name", value: "Co-ownership" });
+	await setKind("roles", [{ key: kindField("roles").value[1].key, text: "Thing" }, { key: kindField("roles").value[0].key, text: "Holder" }]);
+	await setKind("means", "ownership");
+	expect(["part1", "part2"].map((f) => kindField(f).value)).toEqual(["owned", "owner"]);
+	expect([kindField("shares2").value, kindField("owns2").value]).toEqual([true, true]);
+	// Turning its shares off is refused on Save, saying why.
+	await setKind("shares2", false);
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBe("Holder is the owner, so it holds shares and owns the subject: turn both on.");
+	await setKind("shares2", true);
+	await setKind("owns2", true);
+	expect((await event(AK, "save-arrangement-kind", { dialog: "arrangement-kind" })).error).toBeUndefined();
+	expect(withWorld((w) => w.arrangementKindNamed("Co-ownership")!.roles.map((r) => [r.name, r.part, r.shares, r.owns]))).toEqual([["Thing", "owned", false, false], ["Holder", "owner", true, true]]);
+	expect((await setKind("means", "loan")).error).toBeUndefined();
 });
 
 // ── Events ──
@@ -2140,11 +2361,14 @@ test("a role that carries shares shows each one's share on its pills; changing o
 });
 
 test("Settings: a role holds shares and owns the subject, each a switch of its own", async () => {
-	await start((w) => void w.addArrangement({ kind: akindId(w, "Lease"), parties: [[w.selfId()], [w.addThing({ name: "Robin", kind: kindId(w, "Person") }).id]] }));
+	await start((w) => {
+		w.addArrangement({ kind: akindId(w, "Lease"), parties: [[w.selfId()], [w.addThing({ name: "Robin", kind: kindId(w, "Person") }).id]] });
+		plain(w, "Lease");
+	});
 	await host!.open(S);
 	const lease = row(AK, "Lease");
-	expect(lease.cells.roles.tags.map((t: any) => t.tooltip)).toEqual(["Participant · takes any kind", "Participant · takes any kind", "Subject, what it's about · takes any kind"]);
-	expect(row(AK, "Ownership").cells.roles.tags[0].tooltip).toBe("Participant · takes any kind · holds shares, owning the subject");
+	expect(lease.cells.roles.tags.map((t: any) => t.tooltip)).toEqual(["Party · takes any kind", "Party · takes any kind", "Subject, what it's about · takes any kind"]);
+	expect(row(AK, "Ownership").cells.roles.tags[0].tooltip).toBe("The owner · Party · takes any kind · holds shares, owning the subject");
 	await event(AK, "edit-arrangement-kind", { rowId: lease.id });
 	const roles = () => tree(S).dialog.children.find((n: any) => n.type === "form" && n.id === "arrangement-kind-roles");
 	const ids = () => roles().fields.map((f: any) => f.id);

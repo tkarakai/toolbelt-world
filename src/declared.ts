@@ -5,6 +5,7 @@
 // Things, arrangements and events each have a screen; Settings holds the kinds of both.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
 import { listWords, MAX_ROLES, PARTICIPATIONS, type Arrangement, type RoleTemplate, type Thing } from "./model";
+import { MEANINGS } from "./meanings";
 import { formId, IDENTIFIER, IDENTIFIER_NAMES, ROLE_SLOTS as TERM_ROLE_SLOTS, TERM_REF_FIELDS, TERM_REF_MAX, termRefFieldId, TERM_TYPES, type TermField, type TermType } from "./terms";
 import { shareWords } from "./format";
 import { REMINDED_TERMS } from "./occurrences";
@@ -240,6 +241,14 @@ const TERM_DIALOG_FACTS = {
 };
 /** The types whose Name is the plain text field: every one but a number or ID, which offers common names. */
 const NAMED_FREELY = TERM_TYPES.filter((t) => t !== IDENTIFIER).map((t) => t.id);
+/** A kind, or a role, that nothing is understood from, and its value in a select (an empty one reads as nothing chosen). */
+export const NO_MEANING = "Only in World";
+export const NONE = "none";
+/** When a kind's changed meaning holds from. */
+export const SINCE = [
+	{ value: "always", label: "It always was" },
+	{ value: "from", label: "From a date" },
+];
 const KIND_FIELDS = {
 	name: { label: "Name", type: "text" as const, describe: "The kind's name (Vehicle), as a thing's Kind reads." },
 	plural: { label: "Group", type: "text" as const, describe: "What People & things calls a group of them (Vehicles); the name when empty." },
@@ -251,14 +260,36 @@ const ARRANGEMENT_KIND_FIELDS = {
 	verb: { label: "Reads as", type: "text" as const, describe: 'How an arrangement of it reads between its first and second roles\' people and things, a verb ("insures": Harbor Mutual insures Blue hatchback); for a kind with one role, what those in it are together ("are partners": Sam and I are partners). Empty: it reads as its kind and its parties.' },
 	color: { label: "Color", type: "color" as const },
 	icon: KIND_FIELDS.icon,
+	means: {
+		label: "Understood as",
+		type: "select" as const,
+		options: [{ value: NONE, label: NO_MEANING }, ...MEANINGS.map((m) => ({ value: m.id, label: m.label }))],
+		describe: `What the kind is, from a fixed list (a loan, a lease), so other plugins can rely on it whatever it's named; "${NO_MEANING}" for none. Choosing one offers each role its part (part1…): check them. On a kind that exists, changing it needs Since.`,
+	},
 };
-/** A kind of arrangement's roles, in its editor: the list (renamed, added, removed, reordered), then each one's place and the kinds it takes. */
+/** When a changed meaning holds from: asked whenever a kind that exists gets, changes or loses its meaning. */
+const SINCE_FIELDS = {
+	since: {
+		label: "Since when is it {what}?",
+		type: "select" as const,
+		options: SINCE,
+		required: true,
+		when: { changed: true },
+		describe: "Whether the kind was always this (a correction) or became it on a day (From). Nothing is assumed: Save is refused without it.",
+	},
+	from: { label: "From", type: "datetime" as const, time: false, when: { changed: true, sinceFrom: true }, describe: "The first day the kind is understood this way." },
+};
+/** A role's part: one of the parts of what its kind is understood as (the dialog's fact `means`), or none. */
+const PARTS_OF_MEANING = { vocabulary: "meanings", entryFrom: "means", also: [{ value: NONE, label: NO_MEANING }] };
+/** A kind of arrangement's roles, in its editor: when a changed meaning holds from, the list (renamed, added, removed, reordered), then each one's part, whether it's a party or the subject, and the kinds it takes. */
 const ROLES_FIELDS = {
+	...SINCE_FIELDS,
 	roles: { label: "Roles", type: "options" as const, describe: "Its roles in order, as names: an arrangement reads between the first two. Every arrangement of the kind has them; renaming one renames it on all of them, and one left out is removed with whoever is in it." },
 	...Object.fromEntries(
 		ROLE_SLOTS.flatMap((r, i) => [
 			// Said once, for the first role: the others point back to it.
-			[`place${i + 1}`, { label: `{${r}}`, type: "select" as const, options: PARTICIPATIONS, when: { [r]: true }, describe: i ? `Role ${i + 1}'s place, as place1.` : "The first role's place, in the order of Roles. Participant: one of its parties (an insurer, a tenant). Subject: what it's about (the car insured, the house leased)." }],
+			[`part${i + 1}`, { label: `{${r}} is`, type: "select" as const, options: PARTS_OF_MEANING, when: { [r]: true, meant: true }, describe: i ? `Role ${i + 1}'s part, as part1.` : `The part the first role plays in what the kind is understood as (a loan's lender), one of that meaning's; "${NO_MEANING}" for none. Each part is played by one role, and the needed ones by some role. It decides Party or Subject.` }],
+			[`place${i + 1}`, { label: `{${r}}`, type: "select" as const, options: PARTICIPATIONS, when: { [r]: true, [`played${i + 1}`]: false }, describe: i ? `Role ${i + 1}, as place1.` : "Party or Subject, for the first role in the order of Roles. Party: one of its parties (an insurer, a tenant). Subject: what it's about (the car insured, the house leased). A role that plays a part has its part's." }],
 			[`takes${i + 1}`, { label: `{${r}} takes`, type: "tags" as const, keys: { vocabulary: "kind-flags" }, when: { [r]: true }, describe: i ? `What role ${i + 1} takes, as takes1.` : "The kinds of thing the first role takes; any when empty." }],
 			[`shares${i + 1}`, { label: `{${r}} holds shares`, type: "switch" as const, when: { [r]: true }, describe: i ? `Role ${i + 1}, as shares1.` : "On: each person or thing in the first role holds a share of it (a percentage; at most 100% at a time)." }],
 			[`owns${i + 1}`, { label: `{${r}} owns the subject`, type: "switch" as const, when: { [r]: true, [`shares${i + 1}`]: true, [`subject${i + 1}`]: false }, describe: i ? `Role ${i + 1}, as owns1.` : "On: the first role's shares are ownership of the arrangement's subject things (Ownership's Owner). Financial meaning comes from this, never from a role's name." }],
@@ -446,11 +477,16 @@ export const ui = declarePlugin({
 				...Object.fromEntries(
 					ROLE_SLOTS.flatMap((r, i) => [
 						[r, { describe: `The list has a ${ORDINALS[i]} role: fields place${i + 1}, takes${i + 1} and shares${i + 1} show.` }],
+						[`played${i + 1}`, { describe: `Role ${i + 1} plays a part: its part decides Party or Subject.` }],
 						[`shares${i + 1}`, { describe: `Role ${i + 1} carries shares: field owns${i + 1} shows, unless it is the subject.` }],
 						[`subject${i + 1}`, { describe: `Role ${i + 1} is the subject.` }],
 					]),
 				),
 				loses: { label: "a role it removes has people or things in it" },
+				meant: { describe: "The kind is understood as something: each role's part shows." },
+				means: { vocabulary: "meanings", label: "what the kind is understood as" },
+				changed: { describe: "What it is understood as differs from the kind as saved: Since shows, and is needed." },
+				sinceFrom: { describe: "Since is From a date: From shows." },
 			},
 		},
 		"kind-delete": { title: "Delete {name}", forms: ["move-draft"], submit: ["confirm-delete-kind"] },
@@ -617,6 +653,7 @@ export const ui = declarePlugin({
 		"kind-flags": { describe: "The kinds a role takes", entries: () => lists.kinds().map((k) => ({ ...k, flag: true })) },
 		"arrangement-kinds": { describe: "The person's kinds of arrangement, in their order", entries: () => lists.arrangementKinds().map(({ id, label }) => ({ id, label })) },
 		"arrangement-kind-names": { describe: "An arrangement's kind, by name, each with its roles in order (role1, role2…): one of the person's kinds of arrangement, or a new name, which adds it", entries: () => lists.arrangementKinds().map((k) => ({ id: k.label, label: k.label, ...(k.values && { values: k.values }), ...(k.describe && { describe: k.describe }) })) },
+		meanings: { describe: "What a kind of arrangement can be understood as, each with the parts its roles play", entries: () => MEANINGS.map((m) => ({ id: m.id, label: m.label, values: m.parts.map((p) => ({ value: p.id, label: p.label })), describe: `${m.summary} Needs: ${m.parts.filter((p) => p.needed).map((p) => p.label).join(", ")}.` })) },
 		"icon-tag": { describe: "The icons a kind can show, as the tag icon, by label", entries: () => [{ id: "icon", label: "Icon", values: iconValues }] },
 	},
 });

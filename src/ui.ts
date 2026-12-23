@@ -5,8 +5,9 @@
 import { typed, type Context, type Facts, type Field, type Hue, type Node, type Row, type Section, type Segment, type Tag, type TagCatalog, type TagKey, type TextValue, type View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
 
-import { ARCHIVED, ARRANGEMENT_MISSING, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, termCountFact, THINGS, thingFacts, ui } from "./declared";
+import { ARCHIVED, ARRANGEMENT_MISSING, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, NO_MEANING, NONE, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, termCountFact, THINGS, thingFacts, ui } from "./declared";
 import { NO_MONEY, type As, type MoneyView } from "./money";
+import { checkMeaning, meaning, meaningPart, nounStart, partWords } from "./meanings";
 import { NO_BALANCES, type BalancesView, type LinkedAccount } from "./balances";
 import type { Task } from "./services";
 import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, pluralName, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleTemplate, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
@@ -52,9 +53,23 @@ export type TermDraft = { dialog: "term-new" | "term-edit" | "term-change"; arra
 /** The kind dialog's draft: a new kind, or the kind `id` being edited, until Save. */
 export type KindDraft = { dialog: "kind"; id?: number; name: string; plural: string; color: Hue; icon: string; error?: string };
 /** A role in the kind of arrangement dialog: `key` keeps it through renames and moves; `id` is the kind's role it edits (none: new). */
-export type RoleDraft = { key: string; id?: number; name: string; participation: Participation; kinds: number[]; color?: Hue; shares: boolean; owns: boolean };
+export type RoleDraft = { key: string; id?: number; name: string; participation: Participation; kinds: number[]; color?: Hue; shares: boolean; owns: boolean; /** The part it plays in the kind's meaning, or "". */ part: string };
 /** The kind of arrangement dialog's draft: a new kind, or the kind `id` being edited, with its roles, until Save. */
-export type ArrangementKindDraft = { dialog: "arrangement-kind"; id?: number; name: string; verb: string; color: Hue; icon: string; roles: RoleDraft[]; error?: string };
+export type ArrangementKindDraft = {
+	dialog: "arrangement-kind";
+	id?: number;
+	name: string;
+	verb: string;
+	color: Hue;
+	icon: string;
+	/** What it is understood as: a meaning's key, or "". */
+	means: string;
+	/** For a kind that exists, once `means` differs from it: whether it always was so, or from `from`. Unanswered until the person says. */
+	since: "" | "always" | "from";
+	from: string;
+	roles: RoleDraft[];
+	error?: string;
+};
 /** Deleting a kind (or kind of arrangement) something is of: where those go. */
 export type MoveDraft = { dialog: "kind-delete" | "arrangement-kind-delete"; id: number; to: string; error?: string };
 /** Remind me's draft: the reminder's target and kind, on or off, and its days before as typed. */
@@ -1539,9 +1554,9 @@ function moveDialog(w: World, d: MoveDraft) {
 const readsAs = (k: { name: string; verb: string; roles: { name: string }[] }) =>
 	k.roles.length >= 2 && k.verb ? `${k.roles[0].name} ${k.verb} ${k.roles[1].name}` : k.roles.length === 1 && k.verb && k.roles[0].name.trim() ? `${pluralName(k.roles[0].name.trim())} ${k.verb}` : k.roles.length ? `${k.name}: ${listWords(k.roles.map((r) => r.name))}` : k.name;
 
-/** A role's place, what it takes and its shares, in words: "Participant · takes any kind · holds shares, owning the subject". */
-const roleWords = (w: World, r: RoleInput) =>
-	`${r.participation === "subject" ? "Subject, what it's about" : "Participant"} · takes ${r.kinds.length ? listWords(r.kinds.map((x) => w.kind(x)?.name.toLowerCase() ?? "—"), "or") : "any kind"}${r.shares ? ` · holds shares${r.owns ? ", owning the subject" : ""}` : ""}`;
+/** A role's part, whether it's a party or the subject, what it takes and its shares, in words: "The lender · Party · takes any kind · holds shares, owning the subject". */
+const roleWords = (w: World, r: RoleInput, means?: string) =>
+	`${meaningPart(means, r.part) ? `${meaningPart(means, r.part)!.label} · ` : ""}${r.participation === "subject" ? "Subject, what it's about" : "Party"} · takes ${r.kinds.length ? listWords(r.kinds.map((x) => w.kind(x)?.name.toLowerCase() ?? "—"), "or") : "any kind"}${r.shares ? ` · holds shares${r.owns ? ", owning the subject" : ""}` : ""}`;
 
 /** A kind of arrangement's row: its name, how it reads, its roles (with what they take) and how many arrangements are of it. */
 function arrangementKindRow(w: World, k: ArrangementKind, facts: ReturnType<typeof kindFacts>, count: number): Row {
@@ -1552,7 +1567,8 @@ function arrangementKindRow(w: World, k: ArrangementKind, facts: ReturnType<type
 			name: { text: k.name, icon: k.icon, dot: k.color },
 			reads: readsAs(k),
 			// Each role a pill in its color (picked in the dialog); hovering one says its place and what it takes.
-			roles: { text: "", tags: k.roles.map((r) => ({ text: r.name, color: roleColor(k, r), tooltip: roleWords(w, r) })) },
+			roles: { text: "", tags: k.roles.map((r) => ({ text: r.name, color: roleColor(k, r), tooltip: roleWords(w, r, k.means) })) },
+			means: meaning(k.means)?.label ?? { text: NO_MEANING, tone: "muted" },
 			count,
 		},
 	});
@@ -1576,7 +1592,8 @@ function kindDialog(w: World, d: KindDraft, ctx: Context) {
 /** What the columns of a kind of arrangement's roles mean, on their heads. */
 const ROLE_HEAD = {
 	role: "What this place in the arrangement is called. The order is how it reads: between the first two. Drag a role by its grip to move it. Renaming a role renames it on every arrangement of this kind.",
-	place: "Participant: one of the parties, like an insurer or a tenant. Subject: what the arrangement is about, like the car insured or the home leased.",
+	part: (noun: string) => `The part this role plays in ${noun}, so that other plugins know who is who whatever you call the role. Each part is played by one role. ${NO_MEANING}: a role of your own, which nothing else reads.`,
+	place: "Party: one of the parties, like an insurer or a tenant. Subject: what the arrangement is about, like the car insured or the home leased. A role that plays a part is what its part is: a dash.",
 	takes: "The kinds of people and things that can be put in this role. With none chosen, it takes any kind.",
 	shares: "On: everyone in this role holds a percentage, like two owners at 60% and 40%. Together they hold at most 100%.",
 	owns: "On: those percentages are ownership of the subject. At 60% and 40%, two owners own that much of the car. It needs Shares and a participant: a dash means this role can't own.",
@@ -1599,7 +1616,18 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 	const kind = d.id ? w.arrangementKind(d.id) : undefined;
 	const losses = kind ? w.roleLosses(kind.id, d.roles) : [];
 	const counts = new Map(kind ? kind.roles.map((r) => [r.id, w.templateUses(kind.id, r.id).filter((u) => w.current(u.assignment)).length]) : []);
-	const facts = { ...roleFacts(d.roles), ...Object.fromEntries(d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => (r.participation === "subject" ? [[`subject${i + 1}`, true]] : []))), loses: losses.length > 0 };
+	const meant = meaning(d.means);
+	/** The part a role plays, when the kind's meaning has it. */
+	const partOf = (r: RoleDraft) => meant?.parts.find((p) => p.id === r.part);
+	// A kind that exists and whose meaning the draft changes: when it holds from is asked.
+	const changed = !!kind && (kind.means ?? "") !== d.means;
+	const facts = {
+		...roleFacts(d.roles),
+		...Object.fromEntries(d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [...(r.participation === "subject" ? [[`subject${i + 1}`, true]] : []), ...(partOf(r) ? [[`played${i + 1}`, true]] : [])])),
+		loses: losses.length > 0,
+		...(meant && { meant: true, means: meant.id }),
+		...(changed && { changed: true, ...(d.since === "from" && { sinceFrom: true }) }),
+	};
 	const labels = w.labels();
 	const names = [...new Set(losses.map((l) => labels.get(l.assignment.thing) ?? "—"))];
 	const people = names.length;
@@ -1611,11 +1639,20 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 	/** A role whose shares can be ownership: it holds shares and isn't the subject. */
 	const canOwn = (r: RoleDraft) => r.shares && r.participation !== "subject";
 	const slots = Object.fromEntries(
-		d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [[`place${i + 1}`, r.participation], [`takes${i + 1}`, tagsOf(r.kinds)], [`shares${i + 1}`, r.shares], ...(canOwn(r) ? [[`owns${i + 1}`, r.owns]] : [])]),
+		d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [
+			...(meant ? [[`part${i + 1}`, partOf(r)?.id ?? NONE]] : []),
+			...(partOf(r) ? [] : [[`place${i + 1}`, r.participation]]),
+			[`takes${i + 1}`, tagsOf(r.kinds)],
+			[`shares${i + 1}`, r.shares],
+			...(canOwn(r) ? [[`owns${i + 1}`, r.owns]] : []),
+		]),
 	);
+	// A role's choices are its kind's meaning's parts: picking one another role plays moves it here.
+	const partOptions = [{ value: NONE, label: NO_MEANING }, ...(meant?.parts ?? []).map((p) => ({ value: p.id, label: p.label }))];
 	const slotFields = Object.fromEntries(
 		d.roles.slice(0, ROLE_SLOTS.length).flatMap((r, i) => [
-			[`place${i + 1}`, { label: grid ? `${r.name}'s place` : r.name, appearance: "segmented" }],
+			...(meant ? [[`part${i + 1}`, { label: grid ? `What ${r.name} is` : `In ${meant.noun}, ${r.name} is`, options: partOptions }]] : []),
+			[`place${i + 1}`, { label: grid ? `${r.name}: party or subject` : `${r.name}: party or subject`, appearance: "segmented" }],
 			[`takes${i + 1}`, { label: `${r.name} takes`, placeholder: "Any kind" }],
 			[`shares${i + 1}`, { label: `${r.name} holds shares`, description: "Each one in it holds a percentage" }],
 			...(canOwn(r) ? [[`owns${i + 1}`, { label: `${r.name} owns the subject`, description: "Its shares are ownership", indent: true }]] : []),
@@ -1625,6 +1662,20 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 	const reads = d.name.trim() || (d.verb.trim() && (d.roles.length >= 2 || (d.roles.length === 1 && d.roles[0].name.trim()))) ? readsAs(d) : "";
 	const sentence: Node = reads ? { type: "text", text: `${reads}.` } : { type: "text", text: "With a verb in Reads as, it reads between its first two roles: Insurer insures Insured. With one role, as what those in it are: Partners are partners.", tone: "muted" };
 	const boxed = ctx.capabilities.has("ui.card-boxed") && { boxed: true };
+	// What the meaning is, then what its roles still have to say (as Save would refuse it).
+	let unmet = "";
+	try {
+		checkMeaning(d.means || undefined, d.roles);
+	} catch (e) {
+		unmet = e instanceof Error ? e.message : "";
+	}
+	const was = meaning(kind?.means);
+	const used = kind ? w.arrangementsOfKind(kind.id).length : 0;
+	const understood: Node[] = [
+		...(meant ? [{ type: "text", text: `${nounStart(meant)}: ${meant.summary.charAt(0).toLowerCase()}${meant.summary.slice(1)} Other plugins can rely on it, whatever you name the kind and its roles.`, tone: "muted" } satisfies Node] : []),
+		...(meant && unmet ? [{ type: "text", text: unmet, tone: "warning" } satisfies Node] : []),
+		...(changed && was && used ? [{ type: "text", text: `${plural(used, `${kind!.name.toLowerCase()} arrangement`)} ${used === 1 ? "is" : "are"} no longer understood as ${was.noun}${meant ? `, but as ${meant.noun}` : ""}.`, tone: "warning" } satisfies Node] : []),
+	];
 	return ui.dialog("arrangement-kind", {
 		values: { title: kind ? `Edit ${kind.name}` : "New kind of arrangement" },
 		facts,
@@ -1639,14 +1690,17 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 				: // How an arrangement of this kind reads, first and apart from the fields, as a term's dialog says its type.
 					({ type: "card", id: "kind-reads", title: "How it reads", tone: "info", ...boxed, children: [sentence] } satisfies Node),
 			ui.form("arrangement-kind-draft", {
-				values: { name: d.name, verb: d.verb, color: d.color, icon: iconValue(d.icon) },
+				values: { name: d.name, verb: d.verb, color: d.color, icon: iconValue(d.icon), means: d.means || NONE },
 				fields: { name: { placeholder: "Guardianship, Tutoring…", autofocus: true }, verb: { placeholder: "insures, owns, rents to…" }, icon: iconField(ctx) },
 				// Hosts without `ui.form-row` get the fields as rows (the SDK takes it out).
 				appearance: "row",
 			}),
+			...understood,
 			withKeyColors(ROLE_SLOTS.map((_, i) => `takes${i + 1}`), (key) => w.kind(Number(key))?.color, ui.form("arrangement-kind-roles", {
 				facts,
 				values: {
+					// A changed meaning: since when, before the roles and their parts.
+					...(changed && { since: d.since, ...(d.since === "from" && { from: d.from }) }),
 					roles: d.roles.map((r, i) => ({
 						key: r.key,
 						text: r.name,
@@ -1655,8 +1709,14 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 						// Its fields in its row of the grid, and why it has no Owns switch.
 						...(grid &&
 							i < ROLE_SLOTS.length && {
-								cells: { place: `place${i + 1}`, takes: `takes${i + 1}`, shares: `shares${i + 1}`, ...(canOwn(r) && { owns: `owns${i + 1}` }) },
-								...(!canOwn(r) && { blank: { owns: r.participation === "subject" ? "The subject is what's owned" : "Needs Shares first" } }),
+								cells: { ...(meant && { part: `part${i + 1}` }), ...(!partOf(r) && { place: `place${i + 1}` }), takes: `takes${i + 1}`, shares: `shares${i + 1}`, ...(canOwn(r) && { owns: `owns${i + 1}` }) },
+								...((!canOwn(r) || partOf(r)) && {
+									blank: {
+										...(!canOwn(r) && { owns: r.participation === "subject" ? "The subject is what's owned" : "Needs Shares first" }),
+										// Its part decides it: said in the dash's tooltip.
+										...(partOf(r) && { place: `${r.participation === "subject" ? "Subject" : "Party"}: ${partWords(partOf(r)!)} always is` }),
+									},
+								}),
 							}),
 					})),
 					...slots,
@@ -1670,7 +1730,8 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 								description: `Every ${d.name.trim().toLowerCase() || "such"} arrangement has these roles. Hover or tap a column's name for what it means.`,
 								textColumn: { label: "Role", tooltip: ROLE_HEAD.role },
 								columns: [
-									{ id: "place", label: "Place", tooltip: ROLE_HEAD.place },
+									...(meant ? [{ id: "part", label: `In ${meant.noun}, this is`, tooltip: ROLE_HEAD.part(meant.noun) }] : []),
+									{ id: "place", label: "Party or Subject", tooltip: ROLE_HEAD.place },
 									{ id: "takes", label: "Takes", tooltip: ROLE_HEAD.takes },
 									{ id: "shares", label: "Shares", tooltip: ROLE_HEAD.shares, align: "center" },
 									{ id: "owns", label: "Owns", tooltip: ROLE_HEAD.owns, align: "center" },
@@ -1679,6 +1740,7 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 							}
 						: { colors: true, reorder: true, placeholder: "Add role", description: `Every ${d.name.trim().toLowerCase() || "such"} arrangement has these, in this order: it reads between the first two.${kind ? " Renaming one renames it on all of them; the number is who is in it now." : ""}` },
 					...slotFields,
+					...(changed && { since: { label: meant ? `Since when is it ${meant.noun}?` : `Since when is it no longer ${was?.noun ?? "that"}?`, appearance: "segmented" } }),
 				},
 			})),
 			...(losses.length
@@ -1731,7 +1793,7 @@ export function settingsPage(w: World, ctx: Context, draft: Draft | undefined): 
 				type: "card",
 				id: "arrangement-kinds",
 				title: "Kinds of arrangement",
-				description: "How each reads and its roles, which every arrangement of it has.",
+				description: "How each reads, its roles, which every arrangement of it has, and what it is understood as: what other plugins can rely on, whatever you name it.",
 				actions: [ui.action("new-arrangement-kind")],
 				children: [
 					{
@@ -1742,6 +1804,7 @@ export function settingsPage(w: World, ctx: Context, draft: Draft | undefined): 
 							// Short of room how it reads (its roles in words) goes first, to the row's second line; on a phone the pills and the count go too.
 							{ key: "reads", title: "Reads as", width: 220, optional: true, priority: 10, fold: true },
 							{ key: "roles", title: "Roles", width: 220, optional: true },
+							{ key: "means", title: "Understood as", width: 150, optional: true },
 							{ key: "count", title: "Arrangements", align: "right", width: 110, optional: true },
 						],
 						actions: ui.rowActions("arrangement-kinds"),
