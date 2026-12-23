@@ -2,6 +2,14 @@
 
 ## Unreleased
 - **Add term starts with Type.** The type of term is the dialog's first field, above the box that says how the term reads, since everything below follows from it.
+- **A kind of arrangement can say what it is.** In Settings, a kind of arrangement has **Understood as**: ownership, a loan, an account, a credit card or line, a partnership, parenthood, insurance, a lease or employment, or "Only in World" for a kind that is just yours. Each role then says which part it plays (in a loan: the lender, the borrower, who collects the payments, what secures it). Other plugins can rely on this whatever you named things: your own "Mortgage" and "Student loan" kinds are both loans, and "Bank" can be the lender.
+  - Choosing one offers each role its part by its name, for you to check before saving. The dialog says what the meaning is and which part still needs a role.
+  - A role that plays a part is a party or the subject as its part is, and the owner holds shares that own. A part the meaning needs can't be removed while the kind means it.
+  - Changing or clearing it on a kind you already have asks since when: it always was, or from a date. World doesn't assume either.
+  - A new World's own kinds say what they are from the start (all but Care, Service, Membership, Subscription and Warranty). **Your existing kinds are not changed by updating:** each stays "Only in World" until you choose, in Settings → Kinds of arrangement → Edit.
+  - Changing an arrangement's kind to another one understood as the same thing moves everyone to the role with the same part, even when the roles are named differently.
+- The roles' Place column is now **Party or Subject**, with the choices Party and Subject (it said Participant).
+- For plugin authors: `subjects` 1.9 answers `means`, `meansFrom` and each role's `part` in `arrangements`. Nothing a 1.4–1.8 consumer reads changes.
 
 ## 0.9.0 — 2026-12-23
 - **An assistant asks about what you didn't say, and can lead you through setting World up.** World now tells an assistant how to work in it: what is a person or thing and what an arrangement between them, the order to record a new one in, to record only what you said, and to ask one short question after a change about what such an arrangement usually has (for a card: its limit, statement day, payment due day and rate). Say "lead me through setting up my world" and it goes through your life by areas: home, vehicles, money, insurance, family, pets, health, work, memberships. Telling it everything in one message works too. Needs ToolBelt 0.55.0.

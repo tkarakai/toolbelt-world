@@ -12,6 +12,7 @@ data, on one Mac: there are no accounts and no sharing.
 | `src/declared.ts` | Everything the screens offer, declared once (`declarePlugin`): agents' map and the screens' builders. |
 | `src/ui.ts` | How the screens look: tables, drawers, dialogs; search and filters. |
 | `src/model.ts` | What World keeps and its rules: kinds, things, Me, arrangements with their roles and shares, terms and their timelines, events, measurements, documents, labels, dates. |
+| `src/meanings.ts` | What a kind of arrangement can be understood as (`MEANINGS`): each meaning's parts, their rules, and the parts offered to roles by name. |
 | `src/terms.ts` | The types of term (`TERM_TYPES`): each one's fields, checks, how it reads and what it says next. |
 | `src/format.ts` | The person's Language & region (`ctx.preferences`) and World's words over the SDK's formats: dates, months, amounts, numbers, readings and shares, `readAmount` and `readNumber` with World's refusals, the units a measurement system suggests. |
 | `src/store.ts` | The SQLite database: records and their revisions. |
@@ -130,8 +131,8 @@ take the new kind.
 
 ### Kinds of arrangement
 
-`{ name, verb, color, icon, order, roles }`: what an arrangement is, and the roles every
-arrangement of it has. The defaults (`DEFAULT_ARRANGEMENT_KINDS`): Ownership (Owner, Owned: "owns"), Insurance
+`{ name, verb, color, icon, order, roles, means? }`: what an arrangement is, the roles every
+arrangement of it has, and what it is understood as (`means`, next section). The defaults (`DEFAULT_ARRANGEMENT_KINDS`): Ownership (Owner, Owned: "owns"), Insurance
 (Insurer, Insured, Policyholder), Care, Service, Employment, Lease, Membership, Subscription,
 Warranty, Loan (Lender, Borrower, Servicer, which takes an organization, and Secured by, its
 subject: "lends to"), Bank account (Bank, an organization, and Account holder, a person or an
@@ -142,13 +143,15 @@ has no kind of its own: it is its partnerships and its parenthoods (parents with
 in one; a grandparent is a parent's parent, siblings share parents), so nothing is said twice and
 nothing said can disagree. A loan's servicer collects its payments and keeps its escrow account for the
 lender, so a mortgage's payments are "Borrower pays Servicer", and a servicing transfer is that
-role's assignments' dates. A role (`RoleTemplate`) is `{ id, name, participation, kinds, shares, owns, color? }`: its name, unique
-in the kind; whether it is a participant (someone taking part) or the subject (what it's about);
+role's assignments' dates. A role (`RoleTemplate`) is `{ id, name, participation, kinds, shares, owns, color?, part? }`: its name, unique
+in the kind; whether it is a party (`participant`: someone taking part) or the subject (what it's about);
 the kinds it takes (any when empty); whether its assignments carry a share (`shares`) and whether
 holding it means owning the arrangement's subject (`owns`: only with `shares`, and only for a
-participant); and its color, a hue. Both flags are off for every default role but Ownership's
+participant); its color, a hue; and the part it plays in what its kind is understood as (`part`,
+next section). Both flags are off for every default role but Ownership's
 Owner, and a new role starts with both off. Nothing about money or owning is ever read from a
-role's name: a consumer that wants the owners looks for `owns`. A role without one (the defaults, and
+role's name: a consumer that wants the owners looks for `owns`, and one that wants a loan's
+borrower for the role whose `part` is `borrower`. A role without one (the defaults, and
 roles from before colors) shows its kind's color, a subject slate (`roleColor`), until the
 person's first Save of the kind's dialog stores what its dot showed. At most six roles (`MAX_ROLES`). `verb` (at most 60
 characters) reads the arrangement as "{first role} {verb} {second role}"; a kind with one role
@@ -161,6 +164,64 @@ in every arrangement of the kind at once. Removing one (`removeTemplate`) remove
 in it (`templateUses` lists them first). A change to a role's kinds that would leave a thing in a
 role that doesn't take it is refused. Deleting a used kind moves its arrangements to another first,
 each assignment to the role of the same name there (`kindChange`); those with none leave.
+
+### What a kind is understood as
+
+A kind's name and its roles' names are the person's, so nothing can be read from them. What a
+kind *is* comes from a fixed list in code (`MEANINGS` in `src/meanings.ts`, a registry like the
+types of term): a kind's `means` is a meaning's key, or absent ("Only in World"), and each role's
+`part` is the key of the part it plays in that meaning, or absent. Several kinds can mean the
+same: the person's Mortgage and Student loan are both a loan.
+
+| Meaning (`means`) | Reads as | Needed parts | Optional parts |
+|---|---|---|---|
+| `ownership` | Ownership | `owner` (holds shares that own), `owned` (subject) | |
+| `loan` | Loan | `lender`, `borrower` | `servicer`, `security` (subject) |
+| `account` | Account | `institution`, `holder` | |
+| `credit-line` | Credit card or line | `grantor`, `holder` | |
+| `partnership` | Partnership | `partner` | |
+| `parenthood` | Parenthood | `parent`, `child` | |
+| `insurance` | Insurance | `insurer`, `insured` (subject) | `policyholder` |
+| `lease` | Lease | `lessor`, `lessee`, `leased` (subject) | |
+| `employment` | Employment | `employer`, `employee` | |
+
+`account` is money or investments an institution holds for someone (checking, savings,
+brokerage, pension); `credit-line` is revolving credit (a card, an overdraft, a home equity
+line), as the `credit-line` term. A part not marked subject is a party. Parts' keys are unique in
+their meaning only (`holder` is in two).
+
+The rules (`checkMeaning`, on every write of a kind's roles): a role's part is one of its kind's
+meaning's; a part is played by one role; the role is a party or the subject as its part is; the
+role that is the `owner` has `shares` and `owns` on; every needed part is played. A kind without
+a meaning keeps no parts. So a needed part's role can't be removed, and a role that plays a part
+can't change between party and subject, until the kind is made the person's own again; roles
+that play no part are free, as are names, colors, order and the kinds a role takes.
+
+These keys are a public contract (`subjects`, below). Adding a meaning or an optional part is an
+addition; a key is never renamed, removed or given another sense, and a meaning never gains a
+needed part, which would leave the person's kinds short of it. A meaning whose definition must
+change gets a new key.
+
+**Since when** (`World.meansFrom(kindId)`): a kind's meaning changes (set, changed or cleared)
+with `setRoles(kindId, roles, { means, from? })`, in one revision with its roles' parts. `from`
+is the day it became so in the world, the revision's `valid_from`; without it the change is a
+correction (it always was so, `valid_from` null). Only the person says which: the dialog asks and
+assumes nothing. `meansFrom` is the day the current meaning holds from, "" when it always did: the
+`valid_from` of the revision that last changed `means` ("" when that was the kind's first).
+Changing only which role plays which part is a correction.
+
+**Who gets a meaning without saying so.** A new World's kinds, as seeded: every default but Care,
+Service, Membership, Subscription and Warranty (`DEFAULT_ARRANGEMENT_KINDS`' `means` and `part`).
+Nothing else: no upgrade step tags a kind, so on data from before meanings every kind, the
+defaults included, is only the person's until they say (the steps that add default kinds to
+older data write them without `means`). `means` and `part` are optional keys, absent when unset,
+so a kind without them stores the bytes it did before and the data schema is unchanged.
+
+**Offered parts** (`suggestParts`): when a meaning is chosen in the dialog, each role is offered
+a part: the one that goes by the role's name (each part's `names`: "bank" for a loan's lender,
+"tenant" for a lease's lessee), then, for a needed part still unplayed, the only role left that
+is a party or the subject as it is. Choosing the meaning the kind is saved with brings its saved
+parts back. Nothing is stored until Save.
 
 ### Things
 
@@ -180,10 +241,11 @@ its kind ("Jordan (Pet)"), else with its id too ("Jordan (Pet 12)").
 `{ kind, name, starts, renews, ends, notes, replaces, parent, assignments }`: a continuing
 relationship between things, each in a role (LifeOR2's arrangement and its assignments; the role
 definitions are its kind's, `roles(a)`). Its kind is always one of the person's and can only be
-changed (`setArrangementKind`): each assignment moves to the new kind's role of the same name,
-without case, and one with none, or whose thing the role wouldn't take, is dropped, only when the
+changed (`setArrangementKind`): each assignment moves to the new kind's role that plays the same
+part when both kinds are understood as the same thing (a Loan's Lender to a Mortgage's Bank), else
+to its role of the same name, without case (`roleFor`), and one with none, or whose thing the role wouldn't take, is dropped, only when the
 caller says so (`drop`, after `kindChange` has named them); otherwise the change is refused. Its
-terms move to the roles of the same name too; a term naming a role the new kind has no place for
+terms move to the same roles; a term naming a role the new kind has no place for
 refuses the change, as removing such a role from the kind does, until that term is changed or
 deleted. An **assignment** is `{ id, role, thing, from, to, added, share? }`: a thing in a role, with when
 it was (`from`, `to`: local dates, "" for from the start and still), the day World learned it
@@ -735,7 +797,8 @@ changes nothing until Save, which records each field it changed on the row. On a
   pill on older hosts. Delete is at once for an unused kind, else through
   `kind-delete`, which asks for the kind its things move to.
 - **Kinds of arrangement**: the table `arrangement-kinds`: Kind, Reads as, Roles (a pill each in
-  the role's color; hovering one says its place and what it takes) and Arrangements. The `arrangement-kind` dialog starts,
+  the role's color; hovering one says its part, whether it's a party or the subject, and what it
+  takes), Understood as (the meaning's label, or "Only in World", muted) and Arrangements. The `arrangement-kind` dialog starts,
   as a term's does, with a box (the card `kind-reads`, `boxed` with
   `ui.card-boxed`) holding how an arrangement of the kind reads as it's filled in ("Insurer
   insures Insured."; its name and roles without a verb; a muted line saying how until it has a
@@ -743,17 +806,36 @@ changes nothing until Save, which records each field it changed on the row. On a
   kind" until it has one), with its `icon`, and its title dot is the draft's `color` field
   (`color: { form: "arrangement-kind-draft", field: "color" }`), so the form draws no swatches;
   without it the box is titled How it reads, tone `info`. Then `arrangement-kind-draft` (Name,
-  Reads as, Color, Icon; `appearance: "row"`, one line with `ui.form-row`), then
-  `arrangement-kind-roles`. With `ui.options-columns` the dialog is `wide` and Roles is a grid:
-  the columns Place, Takes, Shares and Owns, headed with `textColumn` Role and, for a kind that
+  Reads as, Color, Icon, Understood as; `appearance: "row"`, one line with `ui.form-row`), then
+  `arrangement-kind-roles`. **Understood as** (`means`) is a select of "Only in World" (value
+  `none`: an empty value reads as nothing chosen, in a part's select too) and the meanings. Choosing one offers every role its part (`understoodAs`,
+  "Offered parts" above) and puts under the fields, muted, what the meaning is ("A loan: someone
+  lends money that is paid back over time. Other plugins can rely on it, whatever you name the
+  kind and its roles."), then as a warning what Save would refuse ("A loan needs the borrower: say
+  which role that is."). On a kind that exists, while the draft's meaning differs from the saved
+  one (fact `changed`): a warning naming the arrangements it reaches ("2 mortgage arrangements are
+  no longer understood as a loan, but as a lease."), and, first in `arrangement-kind-roles`,
+  **Since** (`since`, segmented: "It always was" or "From a date", labelled "Since when is it a
+  loan?" or "Since when is it no longer a loan?") and, with From a date (fact `sinceFrom`),
+  **From** (`from`, a date). Since starts unanswered and Save is refused until it is said, and with
+  From a date until the day is given: World never decides between a correction and a change.
+  Choosing the saved meaning again brings the saved parts back and asks nothing. A new kind is
+  never asked. With `ui.options-columns` the dialog is `wide` and Roles is a grid:
+  the columns "In a loan, this is" (`part`, only while the kind has a meaning; fact `meant`, and
+  `means`, the meaning's key, which the parts' choices follow: `{ vocabulary: "meanings",
+  entryFrom: "means" }` with "Only in World" beside them), Party or Subject (`place`), Takes, Shares and Owns, headed with `textColumn` Role and, for a kind that
   exists, `countColumn` In it, each with a tooltip saying what it means (`ROLE_HEAD`); each item's
-  `cells` name its role's `placeN`, `takesN`, `sharesN` and `ownsN` fields, and a role without an
+  `cells` name its role's `partN`, `placeN`, `takesN`, `sharesN` and `ownsN` fields, and a role without an
   `ownsN` field says why in `blank.owns` ("Needs Shares first", "The subject is what's owned").
+  A role that plays a part (fact `playedN`) has no `placeN` field: its part decides, and
+  `blank.place` says so ("Party: the lender always is"); setting `placeN` against it is refused.
+  Choosing a part (`partN`) makes the role a party or the subject as the part is, turns Shares and
+  Owns on for the owner, and takes the part from the role that had it (`playing`).
   The fields, their facts and their events are the same on every host: older hosts draw them as
   rows under the list. Roles is
   an `options` field (`ui.options-field`: renamed in place, added, removed, dragged; each item
   counts who is in it now; with `colors` each item's dot opens the swatches, and a new item comes
-  with the hue the host gives it, the list's least used), and for each role in the list, Place (`placeN`, Participant or Subject as a segmented control), Takes (`takesN`),
+  with the hue the host gives it, the list's least used), and for each role in the list, its part (`partN`, with a meaning), Party or Subject (`placeN`, a segmented control, unless its part decides it), Takes (`takesN`),
   "{role} holds shares" (`sharesN`) and, while it does and is a participant (facts `sharesN`,
   `subjectN`), "{role} owns the subject" (`ownsN`), labeled by its name. Turning shares off, or
   making the role the subject, turns owning off. The Roles column's pill says "holds shares" and
@@ -893,11 +975,14 @@ before 1.6, `happening` and `recordHappening` (OnTrack does, by the provider's `
 events, as above; 1.7 adds `facets` (as the subject's); 1.8 adds two types of term (`credit-line`,
 `identifier`), fields to the others, a deposit's `flows`, and values to `quoted`, `compounding`
 and `per`: additions only, so a 1.4–1.7 consumer keeps working, if it ignores a choice value it
-doesn't know as it ignores a type. An `ArrangementDetail` is:
+doesn't know as it ignores a type. 1.9 adds what the arrangement's kind is understood as (`means`,
+`meansFrom`) and each role's `part`: additions again. An `ArrangementDetail` is:
 
 ```ts
 {
   id, name, label, kind, kindLabel,          // as the subject answers them
+  means: string | null,                      // 1.9: what its kind is understood as ("loan"), or null
+  meansFrom: string,                         // 1.9: the day `means` holds from, "" when it always did
   starts, renews, ends: string,              // local dates or ""
   ended: boolean, screen: "arrangements",
   facets: RecordFacets,                      // 1.7, as the arrangement's subject
@@ -905,6 +990,7 @@ doesn't know as it ignores a type. An `ArrangementDetail` is:
     id: string, name: string, participation: "participant" | "subject",
     shares: boolean,                         // its assignments carry shares
     owns: boolean,                           // holding it means owning the subject
+    part: string | null,                     // 1.9: the part it plays in `means` ("lender"), or null
     things: string[],                        // the ids of the things in it today
     assignments: [{ id, thing, thingLabel, from, to,   // from/to: local dates, "" = from the start / still
                     share: number | null }], // basis points (6000 = 60%); null when unrecorded or the role doesn't share
@@ -973,6 +1059,17 @@ with (`from` = "" or `from` ≤ D) and (`to` = "" or `to` ≥ D): `from` and `to
 commitment schedule's occurrence on D is the `debtor` role's things on D, split by their shares
 when the role shares. Owners are the things in roles with `owns`, never a role found by its name.
 
+**What an arrangement is (1.9).** `means` is one of the meanings in "What a kind is understood
+as" above, and each role's `part` one of that meaning's parts: a consumer finds a loan by
+`means === "loan"` and its borrower by `part === "borrower"`, whatever the person named them. A
+consumer reads the meanings and parts it knows and ignores the rest (they are added without a
+new major `api`), and assumes nothing is filled in: a needed part always has a role, but that
+role can be empty on an arrangement, and no term is promised. `means` is null for a kind that is
+only the person's, and then every `part` is null. `meansFrom` is the day the person said the
+kind became this ("" when it always was): what the kind was before that day isn't answered, so a
+consumer that calculates over earlier dates leaves them out. A meaning set, changed or cleared
+signals `all`, as any change to a kind.
+
 **Change signals (1.3).** With `services.changes` (optional; ToolBelt 0.47), World tells every
 consumer allowed to use `subjects` what a change altered, once it has committed:
 
@@ -983,7 +1080,7 @@ consumer allowed to use `subjects` what a change altered, once it has committed:
 | A term added, changed (a correction or a change from a date) or deleted, or a share or its dates changed | `ids`: the arrangement's (`subjectAnswers` includes each arrangement's `ArrangementDetail`), and those of the occurrences in `list`'s window it added, removed or changed |
 | An event added, changed or deleted that matches a service interval | also the ids of the due points it completed, reopened, added or removed |
 | Money says an occurrence's status or outstanding amount changed (`onServiceChange("obligations")`) | `ids`: those occurrences' (Money's keys mapped); for Money's `all`, every payment occurrence (a schedule's or a deposit's) in `list`'s window |
-| A kind or a kind of arrangement added, renamed, recolored, given another icon, reordered or deleted, or its roles changed | no ids (`all`): it can change how many subjects read and the order `list` answers in |
+| A kind or a kind of arrangement added, renamed, recolored, given another icon, reordered or deleted, or its roles or what it is understood as changed | no ids (`all`): it can change how many subjects read and the order `list` answers in |
 | More than 100 subjects changed at once | no ids (`all`) |
 | A measurement, a reminder, settings | none: not in any answer |
 

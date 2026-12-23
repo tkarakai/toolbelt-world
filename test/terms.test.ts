@@ -128,6 +128,9 @@ test("a role's shares and owning are flags of its own: owning needs shares, and 
 	// Turning shares on checks what is recorded already.
 	const own = w.arrangementKindNamed("Ownership")!;
 	const a = w.addArrangement({ kind: own.id, parties: [[{ thing: w.selfId(), share: 7000 }, { thing: person("Sam"), share: 3000 }], [home("Oak house")]] });
+	// Ownership's owner holds shares that own while the kind is understood as ownership: as a kind of the person's own it needn't.
+	expect(() => w.changeTemplate(own.id, own.roles[0].id, { shares: false, owns: false })).toThrow("Owner is the owner, so it holds shares and owns the subject: turn both on.");
+	w.setRoles(own.id, own.roles, { means: undefined });
 	w.changeTemplate(own.id, own.roles[0].id, { shares: false, owns: false });
 	w.setRole(a.id, own.roles[0].id, [w.selfId(), w.things().find((t) => t.name === "Sam")!.id]);
 	expect(w.arrangement(a.id)!.assignments.filter((s) => s.share !== undefined)).toHaveLength(2);

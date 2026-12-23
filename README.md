@@ -47,6 +47,15 @@ there, and an arrangement's people and things take you back.
   and renaming, adding, reordering or removing one changes them all (removing one that has people in
   it asks first, naming them). Changing an arrangement's kind moves each person or thing to the
   role of the same name; anyone the new kind has no place for is named first, and you choose.
+- **Understood as.** A kind can say what it is, from a fixed list: ownership, a loan, an account,
+  a credit card or line, a partnership, parenthood, insurance, a lease or employment. Each role
+  then says which part it plays (the lender, the borrower, what secures it), and other plugins can
+  rely on that whatever you named the kind and its roles: your "Mortgage" and "Student loan" are
+  both loans. A new World's own kinds say it already; on a World from before this, and on kinds
+  you make, you choose it in the kind's dialog, which offers each role its part by its name for
+  you to check. A role that plays a part is a party or the subject as the part is, and a part the
+  meaning needs can't be removed. Changing or clearing it on a kind you have asks since when: it
+  always was, or from a date. "Only in World" keeps a kind entirely yours.
 - **Shares.** A role can hold shares ("Me 60%, Sam 40%"), and can mean owning what the arrangement
   is about: both are switches on the role in the kind's dialog, on for Ownership's Owner. The
   drawer's pills show each share; click one's value to change it. A change keeps the old share in
@@ -147,7 +156,7 @@ happened. Declare it in `toolbelt.json` and call it through
 ToolBelt:
 
 ```json
-"services": { "uses": [{ "id": "subjects", "api": "1.8", "purpose": "Say which of your people, things and arrangements a task is about." }] }
+"services": { "uses": [{ "id": "subjects", "api": "1.9", "purpose": "Say which of your people, things and arrangements a task is about." }] }
 ```
 
 ```ts
@@ -199,6 +208,13 @@ period's `how`; a service interval's `from`; `year` among a billing rate's `per`
 `returnDays` with its `flows`, the payment and the return as dated amounts between roles. A
 deposit's two are occurrences too, and an arrangement's dates include `notice-by`, the last day to
 give notice.
+
+API 1.9 says what an arrangement is, whatever the person named its kind and roles: `means`, one
+of a fixed list (`ownership`, `loan`, `account`, `credit-line`, `partnership`, `parenthood`,
+`insurance`, `lease`, `employment`) or null, `meansFrom`, the day that holds from ("" when it
+always did), and each role's `part` in it (a loan's `lender`, `borrower`, `servicer` and
+`security`), or null. docs/architecture.md, "What a kind is understood as", lists every part and
+the rules. Read the meanings and parts you know and ignore the rest.
 
 World uses `tasks` (API 1.0), which OnTrack provides; when a task says the screen that shows it
 (`screen`, `tasks` 1.1), World's drawers open it there, and from `tasks` 1.2, which says when its

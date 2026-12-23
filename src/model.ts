@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { HUES, type Hue } from "@toolbelt/sdk";
 import { Invalid, stable, type Current, type Store } from "./store";
 import { dateWords, localDate, quantityWords, readNumber, realDate, shareWords } from "./format";
+import { checkMeaning } from "./meanings";
 import { loanMonths, loanPayment, noticeDay, rolesNamed, shiftDate, termType, type NextContext, type ReadContext, type TermFields, type TermRef, type TermRole } from "./terms";
 
 // ── kinds ───────────────────────────────────────────────────────────────
@@ -43,7 +44,7 @@ export const DEFAULT_KINDS: Omit<KindState, "order">[] = [
 /** A party's place in an arrangement: one of its parties (an insurer), or what it's about (the car insured). */
 export type Participation = "participant" | "subject";
 export const PARTICIPATIONS: { value: Participation; label: string }[] = [
-	{ value: "participant", label: "Participant" },
+	{ value: "participant", label: "Party" },
 	{ value: "subject", label: "Subject" },
 ];
 export const isParticipation = (v: unknown): v is Participation => v === "participant" || v === "subject";
@@ -52,45 +53,51 @@ export const isParticipation = (v: unknown): v is Participation => v === "partic
  * A role of a kind of arrangement: its name, its place, and the kinds of thing it takes (any when
  * empty). Its arrangements name it by `id`, so a change here shows in every one of them. With
  * `shares`, its assignments carry a share (basis points); with `owns` (which needs `shares`, and a
- * participant), those shares are ownership of the arrangement's subject things. Financial meaning
- * never comes from a role's name: only from these flags.
+ * participant), those shares are ownership of the arrangement's subject things. `part` is the part
+ * it plays in what its kind is understood as (`meanings.ts`: a loan's lender), when it plays one.
+ * Meaning never comes from a role's name: only from these.
  */
-export type RoleTemplate = { id: number; name: string; participation: Participation; kinds: number[]; color?: Hue; shares: boolean; owns: boolean };
+export type RoleTemplate = { id: number; name: string; participation: Participation; kinds: number[]; color?: Hue; shares: boolean; owns: boolean; part?: string };
 /** A role's color: its own, else its kind's (a subject's slate), until the person picks one. */
 export const roleColor = (kind: { color: Hue }, role: { participation: Participation; color?: Hue }): Hue => role.color ?? (role.participation === "subject" ? "slate" : kind.color);
-/** A role as callers give it: `shares` and `owns` are off unless given. */
+/** A role as callers give it: `shares` and `owns` are off unless given, and it plays no part unless given. */
 export type RoleInput = Omit<RoleTemplate, "id" | "shares" | "owns"> & { shares?: boolean; owns?: boolean };
 /** A role as an editor sends it: with the id of one the kind has, or none for a new one. */
 export type RoleEdit = RoleInput & { id?: number };
 
 /**
- * A kind of arrangement (Insurance, Lease): its roles, which every arrangement of it has, and
- * `verb`, how it reads ("insures": its first role's things insure its second's).
+ * A kind of arrangement (Insurance, Lease): its roles, which every arrangement of it has,
+ * `verb`, how it reads ("insures": its first role's things insure its second's), and `means`,
+ * what it is understood as (a meaning's key, `meanings.ts`), when the person said so.
  */
-export type ArrangementKindState = { name: string; verb: string; color: Hue; icon: string; order: number; roles: RoleTemplate[] };
+export type ArrangementKindState = { name: string; verb: string; color: Hue; icon: string; order: number; roles: RoleTemplate[]; means?: string };
 export type ArrangementKind = Current<ArrangementKindState>;
 export const ARRANGEMENT_KIND = "arrangement-kind";
 /** The most roles an arrangement or a kind has. */
 export const MAX_ROLES = 6;
 
-type DefaultRole = { name: string; participation: Participation; kinds?: string[]; shares?: boolean; owns?: boolean };
-/** The kinds of arrangement a new World starts with, their roles' kinds by name. */
-export const DEFAULT_ARRANGEMENT_KINDS: { name: string; verb: string; color: Hue; icon: string; roles: DefaultRole[] }[] = [
-	{ name: "Ownership", verb: "owns", color: "amber", icon: "key-round", roles: [{ name: "Owner", participation: "participant", shares: true, owns: true }, { name: "Owned", participation: "subject" }] },
-	{ name: "Insurance", verb: "insures", color: "blue", icon: "shield", roles: [{ name: "Insurer", participation: "participant", kinds: ["Organization"] }, { name: "Insured", participation: "subject" }, { name: "Policyholder", participation: "participant", kinds: ["Person", "Organization"] }] },
+type DefaultRole = { name: string; participation: Participation; kinds?: string[]; shares?: boolean; owns?: boolean; part?: string };
+/**
+ * The kinds of arrangement a new World starts with, their roles' kinds by name, and what each is
+ * understood as. Only a new World gets `means` and `part`: the upgrade steps that add these kinds
+ * to older data leave them for the person to say.
+ */
+export const DEFAULT_ARRANGEMENT_KINDS: { name: string; verb: string; color: Hue; icon: string; means?: string; roles: DefaultRole[] }[] = [
+	{ name: "Ownership", verb: "owns", color: "amber", icon: "key-round", means: "ownership", roles: [{ name: "Owner", participation: "participant", part: "owner", shares: true, owns: true }, { name: "Owned", participation: "subject", part: "owned" }] },
+	{ name: "Insurance", verb: "insures", color: "blue", icon: "shield", means: "insurance", roles: [{ name: "Insurer", participation: "participant", part: "insurer", kinds: ["Organization"] }, { name: "Insured", participation: "subject", part: "insured" }, { name: "Policyholder", participation: "participant", part: "policyholder", kinds: ["Person", "Organization"] }] },
 	{ name: "Care", verb: "cares for", color: "rose", icon: "stethoscope", roles: [{ name: "Provider", participation: "participant" }, { name: "Patient", participation: "participant" }] },
 	{ name: "Service", verb: "services", color: "slate", icon: "wrench", roles: [{ name: "Provider", participation: "participant" }, { name: "Serviced", participation: "subject" }] },
-	{ name: "Employment", verb: "employs", color: "indigo", icon: "briefcase", roles: [{ name: "Employer", participation: "participant" }, { name: "Employee", participation: "participant", kinds: ["Person"] }] },
-	{ name: "Lease", verb: "rents to", color: "teal", icon: "door-open", roles: [{ name: "Landlord", participation: "participant" }, { name: "Tenant", participation: "participant" }, { name: "Leased", participation: "subject" }] },
+	{ name: "Employment", verb: "employs", color: "indigo", icon: "briefcase", means: "employment", roles: [{ name: "Employer", participation: "participant", part: "employer" }, { name: "Employee", participation: "participant", part: "employee", kinds: ["Person"] }] },
+	{ name: "Lease", verb: "rents to", color: "teal", icon: "door-open", means: "lease", roles: [{ name: "Landlord", participation: "participant", part: "lessor" }, { name: "Tenant", participation: "participant", part: "lessee" }, { name: "Leased", participation: "subject", part: "leased" }] },
 	{ name: "Membership", verb: "is a member of", color: "purple", icon: "id-card", roles: [{ name: "Member", participation: "participant" }, { name: "Organization", participation: "participant", kinds: ["Organization"] }] },
 	{ name: "Subscription", verb: "subscribes to", color: "cyan", icon: "repeat", roles: [{ name: "Subscriber", participation: "participant" }, { name: "Provider", participation: "participant" }] },
 	{ name: "Warranty", verb: "covers", color: "emerald", icon: "badge-check", roles: [{ name: "Warrantor", participation: "participant" }, { name: "Covered", participation: "subject" }] },
-	{ name: "Loan", verb: "lends to", color: "red", icon: "landmark", roles: [{ name: "Lender", participation: "participant" }, { name: "Borrower", participation: "participant" }, { name: "Servicer", participation: "participant", kinds: ["Organization"] }, { name: "Secured by", participation: "subject" }] },
-	{ name: "Bank account", verb: "holds an account for", color: "lime", icon: "wallet", roles: [{ name: "Bank", participation: "participant", kinds: ["Organization"] }, { name: "Account holder", participation: "participant", kinds: ["Person", "Organization"] }] },
-	{ name: "Credit card", verb: "issues a card to", color: "pink", icon: "credit-card", roles: [{ name: "Issuer", participation: "participant", kinds: ["Organization"] }, { name: "Cardholder", participation: "participant", kinds: ["Person", "Organization"] }] },
+	{ name: "Loan", verb: "lends to", color: "red", icon: "landmark", means: "loan", roles: [{ name: "Lender", participation: "participant", part: "lender" }, { name: "Borrower", participation: "participant", part: "borrower" }, { name: "Servicer", participation: "participant", part: "servicer", kinds: ["Organization"] }, { name: "Secured by", participation: "subject", part: "security" }] },
+	{ name: "Bank account", verb: "holds an account for", color: "lime", icon: "wallet", means: "account", roles: [{ name: "Bank", participation: "participant", part: "institution", kinds: ["Organization"] }, { name: "Account holder", participation: "participant", part: "holder", kinds: ["Person", "Organization"] }] },
+	{ name: "Credit card", verb: "issues a card to", color: "pink", icon: "credit-card", means: "credit-line", roles: [{ name: "Issuer", participation: "participant", part: "grantor", kinds: ["Organization"] }, { name: "Cardholder", participation: "participant", part: "holder", kinds: ["Person", "Organization"] }] },
 	// Family: who people are to each other, assembled from two kinds (a grandparent is a parent's parent). Partners share one role (`title`).
-	{ name: "Partnership", verb: "are partners", color: "fuchsia", icon: "heart", roles: [{ name: "Partner", participation: "participant", kinds: ["Person"] }] },
-	{ name: "Parenthood", verb: "is a parent of", color: "orange", icon: "baby", roles: [{ name: "Parent", participation: "participant", kinds: ["Person"] }, { name: "Child", participation: "participant", kinds: ["Person"] }] },
+	{ name: "Partnership", verb: "are partners", color: "fuchsia", icon: "heart", means: "partnership", roles: [{ name: "Partner", participation: "participant", part: "partner", kinds: ["Person"] }] },
+	{ name: "Parenthood", verb: "is a parent of", color: "orange", icon: "baby", means: "parenthood", roles: [{ name: "Parent", participation: "participant", part: "parent", kinds: ["Person"] }, { name: "Child", participation: "participant", part: "child", kinds: ["Person"] }] },
 ];
 
 // ── things ──────────────────────────────────────────────────────────────
@@ -298,6 +305,14 @@ export const shortPath = (p: string) => (p === homedir() || p.startsWith(`${home
 /** A file's name from its path. */
 export const fileName = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 
+/**
+ * The role of another kind that one of a kind's roles becomes: with `same` (both kinds understood
+ * as the same thing) the one playing the same part, else the one of the same name, without case.
+ */
+function roleFor<R extends Pick<RoleTemplate, "name" | "part">>(old: Pick<RoleTemplate, "name" | "part">, to: R[], same: boolean): R | undefined {
+	return (same && old.part ? to.find((r) => r.part === old.part) : undefined) ?? to.find((r) => r.name.toLowerCase() === old.name.toLowerCase());
+}
+
 // ── the world ───────────────────────────────────────────────────────────
 
 /** World's data and its rules, over a store. */
@@ -333,7 +348,7 @@ export class World {
 			const kinds = new Map<string, number>();
 			DEFAULT_KINDS.forEach((k, i) => kinds.set(k.name, this.store.add<KindState>(KIND, { ...k, order: i + 1 }, this.now()).id));
 			DEFAULT_ARRANGEMENT_KINDS.forEach((k, i) =>
-				this.store.add<ArrangementKindState>(ARRANGEMENT_KIND, { ...k, order: i + 1, roles: k.roles.map((r, j) => ({ id: j + 1, name: r.name, participation: r.participation, kinds: (r.kinds ?? []).map((n) => kinds.get(n)!), shares: r.shares ?? false, owns: r.owns ?? false })) }, this.now()),
+				this.store.add<ArrangementKindState>(ARRANGEMENT_KIND, { ...k, order: i + 1, roles: k.roles.map((r, j) => ({ id: j + 1, name: r.name, participation: r.participation, kinds: (r.kinds ?? []).map((n) => kinds.get(n)!), shares: r.shares ?? false, owns: r.owns ?? false, ...(r.part && { part: r.part }) })) }, this.now()),
 			);
 			this.store.setMeta("seeded", "1");
 		});
@@ -494,14 +509,15 @@ export class World {
 
 	addArrangementKind(fields: Pick<ArrangementKindState, "name"> & Partial<Omit<ArrangementKindState, "roles">> & { roles?: RoleInput[] }): ArrangementKind {
 		const kinds = this.arrangementKinds();
-		const { roles = World.NEW_ROLES, ...rest } = fields;
+		const { roles = World.NEW_ROLES, means, ...rest } = fields;
 		const f = this.checkKindFields<ArrangementKindState>(ARRANGEMENT_KIND, null, { verb: "", icon: "link", color: this.freeHue(kinds.map((k) => k.color)), ...rest }, "kind of arrangement");
 		f.verb = this.checkVerb(f.verb ?? "");
-		const checked = this.checkRoles(roles).map((r, i) => ({ ...r, id: i + 1 }));
-		return this.store.add<ArrangementKindState>(ARRANGEMENT_KIND, { ...(f as ArrangementKindState), roles: checked, order: Math.max(0, ...kinds.map((k) => k.order)) + 1 }, this.now());
+		const checked = checkMeaning(means || undefined, this.checkRoles(roles)).map((r, i) => ({ ...r, id: i + 1 }));
+		return this.store.add<ArrangementKindState>(ARRANGEMENT_KIND, { ...(f as ArrangementKindState), roles: checked, order: Math.max(0, ...kinds.map((k) => k.order)) + 1, ...(means && { means }) }, this.now());
 	}
 
-	changeArrangementKind(id: number, patch: Partial<Omit<ArrangementKindState, "order" | "roles">>) {
+	/** Changes a kind of arrangement's name, verb, color or icon. What it is understood as changes with its roles (`setRoles`). */
+	changeArrangementKind(id: number, patch: Partial<Omit<ArrangementKindState, "order" | "roles" | "means">>) {
 		const f = this.checkKindFields<ArrangementKindState>(ARRANGEMENT_KIND, id, patch, "kind of arrangement");
 		if (f.verb !== undefined) f.verb = this.checkVerb(f.verb);
 		return this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, id, f, this.now());
@@ -511,7 +527,7 @@ export class World {
 	addTemplate(kindId: number, role: RoleInput) {
 		const k = this.arrangementKind(kindId);
 		if (!k) throw new Invalid("That kind of arrangement is no longer here.");
-		const roles = this.checkRoles([...k.roles, { ...role, id: Math.max(0, ...k.roles.map((r) => r.id)) + 1 }]);
+		const roles = checkMeaning(k.means, this.checkRoles([...k.roles, { ...role, id: Math.max(0, ...k.roles.map((r) => r.id)) + 1 }]));
 		return this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles }, this.now());
 	}
 
@@ -522,7 +538,7 @@ export class World {
 	changeTemplate(kindId: number, roleId: number, patch: Partial<Omit<RoleTemplate, "id">>) {
 		const k = this.arrangementKind(kindId);
 		if (!k || !k.roles.some((r) => r.id === roleId)) throw new Invalid("That role is no longer here.");
-		const roles = this.checkRoles(k.roles.map((r) => (r.id === roleId ? { ...r, ...patch } : r)));
+		const roles = checkMeaning(k.means, this.checkRoles(k.roles.map((r) => (r.id === roleId ? { ...r, ...patch } : r))));
 		const role = roles.find((r) => r.id === roleId)!;
 		if (role.shares) for (const a of this.arrangementsOfKind(kindId)) this.checkShares(roles, a.assignments);
 		if (patch.kinds && role.kinds.length) {
@@ -551,14 +567,20 @@ export class World {
 	 * kind has is that role (renamed, its place or kinds changed), one without is new, and a role
 	 * left out is removed with everyone in it (`roleLosses` says who first). Every arrangement of
 	 * the kind has them at once. Refused when someone in a role wouldn't fit the kinds it takes.
+	 *
+	 * `meant` also sets what the kind is understood as (`means`: a meaning's key, or none), in the
+	 * same revision as the parts its roles play. `from` says when that became so: a date for a change
+	 * in the world (the revision's `valid_from`), or none for a correction, as it always was.
 	 */
-	setRoles(kindId: number, edits: RoleEdit[]): { kind: ArrangementKind; touched: Arrangement[] } {
+	setRoles(kindId: number, edits: RoleEdit[], meant?: { means: string | undefined; from?: string }): { kind: ArrangementKind; touched: Arrangement[] } {
 		const k = this.arrangementKind(kindId);
 		if (!k) throw new Invalid("That kind of arrangement is no longer here.");
 		if (!edits.length) throw new Invalid("A kind of arrangement has at least one role.");
 		let next = Math.max(0, ...k.roles.map((r) => r.id));
-		const roles = this.checkRoles(edits.map(({ id, ...r }) => ({ ...r, id: id !== undefined && k.roles.some((x) => x.id === id) ? id : ++next })));
-		for (const role of roles) {
+		const means = meant ? meant.means || undefined : k.means;
+		const from = meant?.from && means !== k.means ? checkDate(meant.from, "From") : "";
+		const checked = this.checkRoles(edits.map(({ id, ...r }) => ({ ...r, id: id !== undefined && k.roles.some((x) => x.id === id) ? id : ++next })));
+		for (const role of checked) {
 			if (!role.kinds.length) continue;
 			const misfit = this.templateUses(kindId, role.id).find((u) => !role.kinds.includes(this.thing(u.assignment.thing)?.kind ?? -1));
 			if (misfit) {
@@ -566,26 +588,45 @@ export class World {
 				throw new Invalid(`${t.name} is ${role.name} in "${this.title(misfit.arrangement)}" and is ${this.kindOf(t).name.toLowerCase()}: ${role.name} has to take ${this.kindOf(t).name.toLowerCase()} too, or take ${t.name} out first.`);
 			}
 		}
-		const ids = new Set(roles.map((r) => r.id));
+		const ids = new Set(checked.map((r) => r.id));
 		const mine = this.arrangementsOfKind(kindId);
-		for (const a of mine) this.checkShares(roles, a.assignments);
+		for (const a of mine) this.checkShares(checked, a.assignments);
 		const named = this.termsNaming(mine, new Set(k.roles.filter((r) => !ids.has(r.id)).map((r) => r.id)));
 		if (named.length) throw new Invalid(this.namedWords(named, k.roles));
+		// Last, so what a removed role takes with it is said before what the meaning still needs.
+		const roles = checkMeaning(means, checked);
 		return this.store.transaction(() => {
 			const touched = this.arrangementsOfKind(kindId)
 				.filter((a) => a.assignments.some((s) => !ids.has(s.role)))
 				.map((a) => this.store.change<ArrangementState>(ARRANGEMENT, a.id, { assignments: a.assignments.filter((s) => ids.has(s.role)) }, this.now())!.after);
-			const changed = this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles }, this.now());
+			const changed = this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles, means }, this.now(), from || null);
 			return { kind: changed?.after ?? this.arrangementKind(kindId)!, touched };
 		});
 	}
 
-	/** The kind of arrangement dialog's Save: its fields and its roles (`setRoles`), together or not at all. */
-	saveArrangementKind(id: number, patch: Partial<Omit<ArrangementKindState, "order" | "roles">>, roles: RoleEdit[]) {
+	/**
+	 * The kind of arrangement dialog's Save: its fields, its roles and, with `meant`, what it is
+	 * understood as (`setRoles`), together or not at all.
+	 */
+	saveArrangementKind(id: number, patch: Partial<Omit<ArrangementKindState, "order" | "roles" | "means">>, roles: RoleEdit[], meant?: { means: string | undefined; from?: string }) {
 		return this.store.transaction(() => {
 			this.changeArrangementKind(id, patch);
-			return this.setRoles(id, roles);
+			return this.setRoles(id, roles, meant);
 		});
+	}
+
+	/**
+	 * The day a kind's meaning holds from: the date the person gave when they said it changed in the
+	 * world, or "" when it always was so (a new kind's, a correction, or no meaning said to have
+	 * ended on a day). It is that of the oldest revision since the meaning last changed.
+	 */
+	meansFrom(kindId: number): string {
+		const revs = this.store.revisions<ArrangementKindState>(kindId);
+		if (!revs.length) return "";
+		const now = revs.at(-1)!.state.means;
+		let at = revs.length - 1;
+		while (at > 0 && revs[at - 1].state.means === now) at--;
+		return at === 0 ? "" : (revs[at].validFrom ?? "");
 	}
 
 	/** Who or what is or was in a kind's role, on each arrangement of the kind. */
@@ -603,11 +644,12 @@ export class World {
 		if (!k || !k.roles.some((r) => r.id === roleId)) throw new Invalid("That role is no longer here.");
 		const named = this.termsNaming(this.arrangementsOfKind(kindId), new Set([roleId]));
 		if (named.length) throw new Invalid(this.namedWords(named, k.roles));
+		const roles = checkMeaning(k.means, k.roles.filter((r) => r.id !== roleId));
 		return this.store.transaction(() => {
 			const touched = this.arrangementsOfKind(kindId)
 				.filter((a) => a.assignments.some((s) => s.role === roleId))
 				.map((a) => this.store.change<ArrangementState>(ARRANGEMENT, a.id, { assignments: a.assignments.filter((s) => s.role !== roleId) }, this.now())!.after);
-			const kind = this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles: k.roles.filter((r) => r.id !== roleId) }, this.now())!.after;
+			const kind = this.store.change<ArrangementKindState>(ARRANGEMENT_KIND, kindId, { roles }, this.now())!.after;
 			return { kind, touched };
 		});
 	}
@@ -788,20 +830,28 @@ export class World {
 		return [...new Set(this.roles(a).flatMap((r) => this.inRole(a, r.id)))];
 	}
 
+	/** Whether two kinds of arrangement are understood as the same thing, so their roles match by the parts they play. */
+	private sameMeaning(a: number, b: number): boolean {
+		const means = this.arrangementKind(a)?.means;
+		return means !== undefined && means === this.arrangementKind(b)?.means;
+	}
+
 	/**
 	 * What moving an arrangement to another kind does to who is in it: each person or thing goes to
-	 * the new kind's role of the same name (`kept`, with that role's id), unless it has none or that
-	 * role doesn't take its kind (`dropped`).
+	 * the new kind's role that plays the same part, when both kinds are understood as the same
+	 * thing, else to its role of the same name (`kept`, with that role's id), unless it has none or
+	 * that role doesn't take its kind (`dropped`).
 	 */
 	kindChange(a: Pick<ArrangementState, "kind" | "assignments">, kind: number | Omit<RoleTemplate, "id">[]): { kept: Assignment[]; dropped: { assignment: Assignment; role: string; why: string }[] } {
 		const from = this.roles(a);
 		// A kind not made yet (its roles alone) gives its roles ids -1, -2…
 		const to = typeof kind === "number" ? (this.arrangementKind(kind)?.roles ?? []) : kind.map((r, i) => ({ ...r, id: -1 - i }));
+		const same = typeof kind === "number" && this.sameMeaning(a.kind, kind);
 		const kept: Assignment[] = [];
 		const dropped: { assignment: Assignment; role: string; why: string }[] = [];
 		for (const s of a.assignments) {
 			const old = from.find((r) => r.id === s.role);
-			const role = old && to.find((r) => r.name.toLowerCase() === old.name.toLowerCase());
+			const role = old && roleFor(old, to, same);
 			const t = this.thing(s.thing);
 			if (!old || !role) dropped.push({ assignment: s, role: old?.name ?? "—", why: `no ${old?.name ?? "such"} role` });
 			else if (role.kinds.length && !role.kinds.includes(t?.kind ?? -1)) dropped.push({ assignment: s, role: old.name, why: `${role.name} doesn't take ${t ? this.kindOf(t).name.toLowerCase() : "it"}` });
@@ -840,12 +890,13 @@ export class World {
 	private termRemap(a: Arrangement, kind: number): () => void {
 		const from = this.roles(a);
 		const to = this.arrangementKind(kind)?.roles ?? [];
+		const same = this.sameMeaning(a.kind, kind);
 		const plans = this.termsOf(a.id).flatMap((t) => {
 			const type = termType(t.type);
 			if (!type) return [];
 			const map = (id: number) => {
 				const old = from.find((r) => r.id === id);
-				const next = old && to.find((r) => r.name.toLowerCase() === old.name.toLowerCase());
+				const next = old && roleFor(old, to, same);
 				if (!next) throw new Invalid(`${t.name} names ${old?.name ?? "a role"}, which ${this.arrangementKind(kind)?.name ?? "that kind"} has no place for: change or delete that term first.`);
 				return next.id;
 			};

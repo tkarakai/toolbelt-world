@@ -556,3 +556,19 @@ test("a failed upgrade from schema 6 leaves the database as it was", () => {
 	expect(() => new Store(file)).toThrow("data schema 6");
 	expect(everything()).toEqual(before);
 });
+
+// ── what a kind is understood as: only the person says, on data from before it ──
+
+test("no upgrade says what a kind is understood as: on older data every kind is only the person's until they say", () => {
+	for (const fixture of ["world-0.1.0", "world-0.4.0", "world-schema-3", "world-schema-4", "world-0.6.0", "world-0.6.0-own-kinds", "world-0.7.0", "world-0.7.0-own-kinds"]) {
+		copyFileSync(join(import.meta.dir, "fixtures", `${fixture}.sqlite`), file);
+		upgrade(file);
+		const w = open();
+		const kinds = w.arrangementKinds();
+		expect(kinds.length).toBeGreaterThan(8);
+		expect(kinds.filter((k) => k.means !== undefined || k.roles.some((r) => r.part !== undefined)).map((k) => k.name)).toEqual([]);
+		// The kinds an upgrade added (Loan's roles, Bank account, Partnership) among them.
+		expect(kinds.some((k) => k.name.toLowerCase() === "parenthood")).toBe(true);
+		w.store.close();
+	}
+});

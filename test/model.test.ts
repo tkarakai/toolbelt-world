@@ -51,9 +51,9 @@ test("a new World starts with kinds and kinds of arrangement, once, in order, an
 	const insurance = w.arrangementKindNamed("insurance")!;
 	expect(insurance.verb).toBe("insures");
 	expect(insurance.roles).toEqual([
-			{ id: 1, name: "Insurer", participation: "participant", kinds: [kindId(w, "Organization")], shares: false, owns: false },
-			{ id: 2, name: "Insured", participation: "subject", kinds: [], shares: false, owns: false },
-			{ id: 3, name: "Policyholder", participation: "participant", kinds: [kindId(w, "Person"), kindId(w, "Organization")], shares: false, owns: false },
+			{ id: 1, name: "Insurer", participation: "participant", kinds: [kindId(w, "Organization")], shares: false, owns: false, part: "insurer" },
+			{ id: 2, name: "Insured", participation: "subject", kinds: [], shares: false, owns: false, part: "insured" },
+			{ id: 3, name: "Policyholder", participation: "participant", kinds: [kindId(w, "Person"), kindId(w, "Organization")], shares: false, owns: false, part: "policyholder" },
 		]);
 		// Ownership's Owner holds shares of what it owns: the one default that does.
 		expect(w.arrangementKindNamed("Ownership")!.roles.map((r) => [r.name, r.shares, r.owns])).toEqual([
@@ -121,8 +121,8 @@ test("a new World's Loan has a servicer and what secures it; Bank account and Cr
 	const account = w.arrangementKindNamed("bank account")!;
 	expect([account.verb, account.color, account.icon]).toEqual(["holds an account for", "lime", "wallet"]);
 	expect(account.roles).toEqual([
-		{ id: 1, name: "Bank", participation: "participant", kinds: [org], shares: false, owns: false },
-		{ id: 2, name: "Account holder", participation: "participant", kinds: [person, org], shares: false, owns: false },
+		{ id: 1, name: "Bank", participation: "participant", kinds: [org], shares: false, owns: false, part: "institution" },
+		{ id: 2, name: "Account holder", participation: "participant", kinds: [person, org], shares: false, owns: false, part: "holder" },
 	]);
 	const card = w.arrangementKindNamed("Credit card")!;
 	expect([card.verb, card.color, card.icon]).toEqual(["issues a card to", "pink", "credit-card"]);

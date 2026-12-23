@@ -14,7 +14,7 @@ import { Invalid, stable } from "./store";
 import { matches } from "./ui";
 
 /** The API World provides `subjects` at. */
-export const SUBJECTS_API = "1.8.0";
+export const SUBJECTS_API = "1.9.0";
 export const SUBJECTS_LIMIT = 500;
 /** The types a subject can be (1.1; `occurrence` 1.7); 1.0 callers only ever see things. */
 export const TYPES = ["thing", "arrangement", "event", "occurrence"] as const;
@@ -63,8 +63,12 @@ export type SubjectDate = { what: string; date: string };
  * carries shares and the share is recorded, else null.
  */
 export type AssignmentDetail = { id: string; thing: string; thingLabel: string; from: string; to: string; share: number | null };
-/** A role of an arrangement (1.4): its kind's, by id, with its flags and everyone who is or was in it. */
-export type RoleDetail = { id: string; name: string; participation: "participant" | "subject"; shares: boolean; owns: boolean; things: string[]; assignments: AssignmentDetail[] };
+/**
+ * A role of an arrangement (1.4): its kind's, by id, with its flags and everyone who is or was in
+ * it. `part` (1.9): the part it plays in what the arrangement's kind is understood as (`means`),
+ * a key of `meanings.ts` ("lender"), or null.
+ */
+export type RoleDetail = { id: string; name: string; participation: "participant" | "subject"; shares: boolean; owns: boolean; part: string | null; things: string[]; assignments: AssignmentDetail[] };
 /** A role a term names (1.4): its id, its name now, and the things in it today. */
 export type RoleRef = { role: string; roleLabel: string; things: string[] };
 /**
@@ -83,7 +87,7 @@ export type TermRef = { term: string; name: string };
 /** Money a deposit moves (1.8): on `date`, `from` one role `to` another, `amount` minor units of `currency`, named as its occurrence is ("Deposit", "Deposit return"). */
 export type Flow = { date: string; from: RoleRef | null; to: RoleRef | null; amount: number; currency: string; name: string };
 /** An arrangement with its roles, shares and terms (1.4, `arrangements`). */
-export type ArrangementDetail = { id: string; name: string; label: string; kind: string; kindLabel: string; starts: string; renews: string; ends: string; ended: boolean; screen: string; roles: RoleDetail[]; terms: TermDetail[]; facets: RecordFacets };
+export type ArrangementDetail = { id: string; name: string; label: string; kind: string; kindLabel: string; /** 1.9: what its kind is understood as, a key of `meanings.ts` ("loan"), or null; and the day that holds from, "" when it always did. */ means: string | null; meansFrom: string; starts: string; renews: string; ends: string; ended: boolean; screen: string; roles: RoleDetail[]; terms: TermDetail[]; facets: RecordFacets };
 
 const object = (params: unknown): Record<string, unknown> => {
 	if (params !== undefined && (typeof params !== "object" || params === null || Array.isArray(params))) throw new InvalidInput("Params must be an object.");
@@ -199,6 +203,7 @@ function subjectsOf(world: World) {
 					participation: r.participation,
 					shares: r.shares,
 					owns: r.owns,
+					part: (kind.means && r.part) || null,
 					things: world.inRole(a, r.id).map(String),
 					assignments: a.assignments
 						.filter((s) => s.role === r.id)
@@ -239,6 +244,8 @@ function subjectsOf(world: World) {
 					label: arrangements.get(a.id) ?? world.title(a, labels),
 					kind: String(a.kind),
 					kindLabel: kind.name,
+					means: kind.means ?? null,
+					meansFrom: world.meansFrom(kind.id),
 					starts: a.starts,
 					renews: a.renews,
 					ends: a.ends,

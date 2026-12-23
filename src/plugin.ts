@@ -4,8 +4,9 @@
 // returns, so there's never pending work.
 import { dataDir, DECLARED_LIMITS, HUES, InvalidInput, LIMITS, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord } from "@toolbelt/sdk";
 import { join } from "node:path";
-import { ARRANGEMENTS, bindIcons, bindLists, EVENTS, ROLE_SLOTS, rolesWords, SETTINGS, SHARE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
+import { ARRANGEMENTS, bindIcons, bindLists, EVENTS, NONE, ROLE_SLOTS, rolesWords, SETTINGS, SHARE_SLOTS, SUBJECT_TYPES, surface, THINGS, ui } from "./declared";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { meaning, meaningPart, partWords, suggestParts, type MeaningPart } from "./meanings";
 import { ARRANGEMENT, ARRANGEMENT_KIND, EVENT, ICONS, isHue, isParticipation, KIND, listWords, MAX_ROLES, MEASUREMENT, parseShare, shareWords, THING, localDate, measured, roleColor, World, type ArrangementKindState, type ArrangementState, type Document, type KindState, type SubjectType, type Term } from "./model";
 import { preferences, readAmount, readNumber, setPreferences } from "./format";
 import { formatFields, formId, IDENTIFIER, maskNumber, parseFields, settled, switchOn, termRefFieldId, termRefs, termType, TERM_TYPES, type RawFields, type TermFields } from "./terms";
@@ -415,8 +416,30 @@ export function world(options: Options = {}): PluginDefinition {
 			// The host gives a new item the color the list uses least; a picked dot sends its hue.
 			const sent = (item as { color?: unknown })?.color;
 			const color = isHue(sent) ? sent : known?.color;
-			return known ? { ...known, name: text || known.name, ...(color && { color }) } : { key: `new${++roleKeys}`, name: text, participation: "participant" as const, kinds: [], shares: false, owns: false, ...(color && { color }) };
+			return known ? { ...known, name: text || known.name, ...(color && { color }) } : { key: `new${++roleKeys}`, name: text, participation: "participant" as const, kinds: [], shares: false, owns: false, part: "", ...(color && { color }) };
 		});
+	}
+
+	/** A role playing a part (or none): its part decides whether it's a party or the subject, and the owner holds shares that own. */
+	function playing(r: RoleDraft, p: MeaningPart | undefined): RoleDraft {
+		if (!p) return { ...r, part: "" };
+		return { ...r, part: p.id, participation: p.place, ...(p.place === "subject" && { owns: false }), ...(p.owns && { shares: true, owns: true }) };
+	}
+
+	/**
+	 * A kind's draft once its meaning is chosen: each role is offered its part, the kind's own where
+	 * the meaning is the one it is saved with, else by its name (`suggestParts`). The person checks
+	 * them before Save. Without a meaning, no role plays a part.
+	 */
+	function understoodAs(d: ArrangementKindDraft, means: string): Partial<ArrangementKindDraft> {
+		const m = meaning(means);
+		if (means && !m) throw new InvalidInput("Choose one of the things a kind can be understood as.");
+		const kind = d.id !== undefined ? w().arrangementKind(d.id) : undefined;
+		const saved = kind && (kind.means ?? "") === means;
+		const offered = m && !saved ? suggestParts(means, d.roles) : [];
+		const roles = d.roles.map((r, i) => playing(r, m?.parts.find((p) => p.id === (saved ? kind.roles.find((x) => x.id === r.id)?.part : offered[i]))));
+		// Back to what it is saved as: nothing changed, so nothing to say about when.
+		return { means, roles, ...(saved && { since: "", from: "" }) };
 	}
 
 	function draftField(k: string, field: string, value: unknown, ctx: Context) {
@@ -534,12 +557,27 @@ export function world(options: Options = {}): PluginDefinition {
 			else if (field === "color" && isHue(value)) set({ color: value });
 			else if (field === "icon") set({ icon: iconFrom(value) });
 			else if (d.dialog === "arrangement-kind" && field === "roles") set({ roles: rolesFrom(d.roles, value) });
-			else if (d.dialog === "arrangement-kind" && /^(place|takes)[1-9]$/.test(field)) {
+			else if (d.dialog === "arrangement-kind" && field === "means") set(understoodAs(d, text === NONE ? "" : text));
+			else if (d.dialog === "arrangement-kind" && field === "since") {
+				if (text !== "always" && text !== "from") throw new InvalidInput("It always was, or it is from a date.");
+				set({ since: text, ...(text === "always" && { from: "" }) });
+			} else if (d.dialog === "arrangement-kind" && field === "from") set({ from: text.slice(0, 10) });
+			else if (d.dialog === "arrangement-kind" && /^part[1-9]$/.test(field)) {
+				const at = Number(field.slice(4)) - 1;
+				const m = meaning(d.means);
+				if (!d.roles[at] || !m) throw new InvalidInput(m ? "That role is no longer here." : "Choose what the kind is understood as first.");
+				const p = m.parts.find((x) => x.id === text);
+				if (text && text !== NONE && !p) throw new InvalidInput(`That isn't a part of ${m.noun}.`);
+				// One role plays each part: it moves here from the role that had it.
+				set({ roles: d.roles.map((r, i) => (i === at ? playing(r, p) : p && r.part === p.id ? playing(r, undefined) : r)) });
+			} else if (d.dialog === "arrangement-kind" && /^(place|takes)[1-9]$/.test(field)) {
 				const at = Number(field.slice(5)) - 1;
 				if (!d.roles[at]) throw new InvalidInput("That role is no longer here.");
 				const roles = [...d.roles];
 					if (field.startsWith("place")) {
-						if (!isParticipation(value)) throw new InvalidInput("A role is a participant or the subject.");
+						if (!isParticipation(value)) throw new InvalidInput("A role is a party or the subject.");
+						const p = meaningPart(d.means, roles[at].part);
+						if (p && p.place !== value) throw new InvalidInput(`${roles[at].name} is ${partWords(p)}, so it is ${p.place === "subject" ? "the subject" : "a party"}: change what it is first.`);
 						// The subject doesn't own itself.
 						roles[at] = { ...roles[at], participation: value, ...(value === "subject" && { owns: false }) };
 					} else roles[at] = { ...roles[at], kinds: kindsOf(value) };
@@ -604,8 +642,8 @@ export function world(options: Options = {}): PluginDefinition {
 	/** Records what a kind's dialog changed on its row, field by field, as History shows them. */
 	function recordKind(row: string, before: Partial<ArrangementKindState & KindState>, after: Partial<ArrangementKindState & KindState>, ctx: Context) {
 		const icon = (id: string | undefined) => ICONS.find((i) => i.icon === id)?.label ?? id ?? "";
-		const roles = (r: ArrangementKindState["roles"] | undefined) =>
-			(r ?? []).map((x) => `${x.name}${x.participation === "subject" ? " (subject)" : ""}${x.shares ? (x.owns ? " (shares, owns)" : " (shares)") : ""}${x.kinds.length ? ` [${x.kinds.map((k) => w().kind(k)?.name ?? "—").join(", ")}]` : ""}`).join(", ");
+		const roles = (r: ArrangementKindState["roles"] | undefined, means: string | undefined) =>
+			(r ?? []).map((x) => `${x.name}${meaningPart(means, x.part) ? ` (${partWords(meaningPart(means, x.part)!)})` : ""}${x.participation === "subject" ? " (subject)" : ""}${x.shares ? (x.owns ? " (shares, owns)" : " (shares)") : ""}${x.kinds.length ? ` [${x.kinds.map((k) => w().kind(k)?.name ?? "—").join(", ")}]` : ""}`).join(", ");
 		// A kept role whose color changed, as "Insured slate" → "Insured green".
 		const hue = (k: Partial<ArrangementKindState>, x: ArrangementKindState["roles"][number]) => roleColor({ color: k.color ?? "slate" }, x);
 		const recolored = (after.roles ?? []).flatMap((x) => {
@@ -618,7 +656,8 @@ export function world(options: Options = {}): PluginDefinition {
 			["Reads as", before.verb ?? "", after.verb ?? ""],
 			["Color", before.color ?? "", after.color ?? ""],
 			["Icon", icon(before.icon), icon(after.icon)],
-			["Roles", roles(before.roles), roles(after.roles)],
+			["Understood as", meaning(before.means)?.label ?? "", meaning(after.means)?.label ?? ""],
+			["Roles", roles(before.roles, before.means), roles(after.roles, after.means)],
 			["Role colors", recolored.map((c) => c[0]).join(", "), recolored.map((c) => c[1]).join(", ")],
 		];
 		for (const [field, from, to] of fields) if (from !== to) ctx.recorded({ row, field, from: from || "—", to: to || "—" });
@@ -1435,12 +1474,12 @@ export function world(options: Options = {}): PluginDefinition {
 					return moveKind(KIND, payload?.rowId, name === "move-up", ctx);
 				// ── settings: kinds of arrangement ──
 				case "new-arrangement-kind":
-					drafts.set(k, { dialog: "arrangement-kind", name: "", verb: "", color: HUES[(w().arrangementKinds().length * 3) % HUES.length], icon: "link", roles: World.NEW_ROLES.map((r) => ({ ...r, key: `new${++roleKeys}` })) });
+					drafts.set(k, { dialog: "arrangement-kind", name: "", verb: "", color: HUES[(w().arrangementKinds().length * 3) % HUES.length], icon: "link", means: "", since: "", from: "", roles: World.NEW_ROLES.map((r) => ({ ...r, part: "", key: `new${++roleKeys}` })) });
 					ctx.invalidate();
 					return;
 				case "edit-arrangement-kind": {
 					const kind = arrangementKindOf(payload?.rowId);
-					drafts.set(k, { dialog: "arrangement-kind", id: kind.id, name: kind.name, verb: kind.verb, color: kind.color, icon: kind.icon, roles: kind.roles.map((r) => ({ key: `r${r.id}`, id: r.id, name: r.name, participation: r.participation, kinds: r.kinds, shares: r.shares, owns: r.owns, ...(r.color && { color: r.color }) })) });
+					drafts.set(k, { dialog: "arrangement-kind", id: kind.id, name: kind.name, verb: kind.verb, color: kind.color, icon: kind.icon, means: kind.means ?? "", since: "", from: "", roles: kind.roles.map((r) => ({ key: `r${r.id}`, id: r.id, name: r.name, participation: r.participation, kinds: r.kinds, shares: r.shares, owns: r.owns, part: (kind.means && r.part) || "", ...(r.color && { color: r.color }) })) });
 					ctx.invalidate();
 					return;
 				}
@@ -1449,10 +1488,10 @@ export function world(options: Options = {}): PluginDefinition {
 					const d = drafts.get(k);
 					if (d?.dialog !== "arrangement-kind") return false;
 					// Every role saves the color its dot shows, picked or not.
-					const roles = d.roles.map(({ id, name, participation, kinds, shares, owns, ...r }) => ({ ...(id !== undefined && { id }), name, participation, kinds, shares, owns, color: roleColor(d, { participation, ...r }) }));
+					const roles = d.roles.map(({ id, name, participation, kinds, shares, owns, part, ...r }) => ({ ...(id !== undefined && { id }), name, participation, kinds, shares, owns, ...(d.means && part && { part }), color: roleColor(d, { participation, ...r }) }));
 					if (d.id === undefined)
 						return save(k, instance, SETTINGS, ctx, () => {
-							const kind = w().addArrangementKind({ name: d.name, verb: d.verb, color: d.color, icon: d.icon, roles });
+							const kind = w().addArrangementKind({ name: d.name, verb: d.verb, color: d.color, icon: d.icon, ...(d.means && { means: d.means }), roles });
 							return { id: kind.id, title: kind.name };
 						});
 					// Saving takes people out with the roles removed: only the Save that asks first does that.
@@ -1460,7 +1499,12 @@ export function world(options: Options = {}): PluginDefinition {
 					if (losses.length && name !== "save-arrangement-kind-losing") throw new InvalidInput("Roles you removed have people or things in them: save again to take them out.");
 					return inDialog(k, (x): x is ArrangementKindDraft => x === d, ctx, () => {
 						const before = w().arrangementKind(d.id!)!;
-						const done = w().saveArrangementKind(d.id!, { name: d.name, verb: d.verb, color: d.color, icon: d.icon }, roles);
+						// A meaning that changes holds from a day or always did: only the person can say which.
+						const changed = (before.means ?? "") !== d.means;
+						const what = meaning(d.means)?.noun ?? `no longer ${meaning(before.means)?.noun ?? "that"}`;
+						if (changed && !d.since) throw new InvalidInput(`Say since when ${d.name.trim() || "it"} is ${what}: always, or from a date.`);
+						if (changed && d.since === "from" && !d.from) throw new InvalidInput(`Give the day from which ${d.name.trim() || "it"} is ${what}.`);
+						const done = w().saveArrangementKind(d.id!, { name: d.name, verb: d.verb, color: d.color, icon: d.icon }, roles, { means: d.means || undefined, ...(changed && d.since === "from" && { from: d.from }) });
 						recordKind(String(d.id), before, done.kind, ctx);
 						for (const a of done.touched) {
 							const gone = losses.filter((l) => l.arrangement.id === a.id);
