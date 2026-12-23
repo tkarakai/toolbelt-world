@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.11.0 — 2026-12-23
 - **Add term starts with Type.** The type of term is the dialog's first field, above the box that says how the term reads, since everything below follows from it.
 
 ## 0.10.0 — 2026-12-23
