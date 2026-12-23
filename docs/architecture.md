@@ -1225,9 +1225,23 @@ roles; a role field is labelled by its role, and an agent may pass it by that na
 …}`) or as `role1`…. ToolBelt takes a field by its id as well as its label, so no other field of
 an arrangement's forms has a default role's name as its id or label (Part of is `partOf`, not
 `parent`: Parent is a role), and `test/map.test.ts` fails one that does. The Missing filters (Screens, above) answer "what haven't we covered": things
-in no arrangement, arrangements without terms, dates or someone in a role. A row a step makes
-can't be named by a later step of the same batch, so a setup goes in passes: people and things,
-then arrangements, then terms.
+in no arrangement, arrangements without terms, dates or someone in a role. Before ToolBelt
+0.55.0 a row a step makes can't be named by a later step of the same batch, so a setup goes in
+passes: people and things, then arrangements, then terms. From 0.55.0 a later step names it by
+the words of its name, and a setup is one change with its steps in that order.
+
+**The guide.** `src/guide.ts` holds what an assistant is told about World as a whole (`GUIDE`):
+what is a thing and what an arrangement, what a new one needs before it is added, the order of
+a change's steps, how a provider is switched, that nothing is guessed, what to ask after a
+change (one short question naming what such an arrangement usually has), and how to lead the
+person through their life by areas when they ask to be led. It is for ToolBelt's `agent.guide`
+(0.55.0), which prints it in the map above the screens, and is not declared yet: it is passed
+as `declarePlugin`'s `guide` with the SDK that takes one, with `requires.host` raised to match.
+`test/map.test.ts` holds it to the limit ToolBelt takes (4000 characters, one paragraph) and
+to the field labels and actions the map has. Each sentence answers something a small local
+model did wrong in a setup conversation, and a reworded sentence changes what such a model does
+elsewhere: change it with those conversations run before and after (ToolBelt's
+`evals/agent-models`, `src/world-cases.ts` through `src/converse.ts`).
 
 ToolBelt prepares each step of a batch on a copy of the screen and reads the copy shortly after
 the plugin answers, so a slow redraw can leave a later step without the last value it was given

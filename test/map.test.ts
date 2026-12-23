@@ -150,3 +150,19 @@ test("a role field is declared once, its choices the roles of the arrangement's 
 	expect([(host.tree(A, agent.instance) as any).dialog.facts.kind, pays(agent.instance).options.map((o: any) => o.label)]).toEqual(["Insurance", ["Insurer", "Insured", "Policyholder"]]);
 	expect(host.rejected).toEqual([]);
 });
+
+// ToolBelt 0.55.0 takes a plugin's guide of at most 4,000 characters (`DECLARED_LIMITS.guide` in
+// the SDK that ships with it); until World pins that SDK the limit is written here.
+test("the guide for assistants fits what ToolBelt takes, and names the fields as the dialogs do", async () => {
+	const { GUIDE } = await import("../src/guide");
+	expect(GUIDE.length).toBeLessThanOrEqual(4000);
+	expect(GUIDE).not.toContain("\n");
+	// What it tells an assistant to pass is what the map offers.
+	const d = ui.declarations;
+	const labels = new Set(Object.values(d.forms).flatMap((f) => Object.values((f as { fields?: Record<string, { label?: string }> }).fields ?? {}).map((x) => x.label)));
+	for (const label of ["Name", "Starts", "Renews", "Ends", "Replaces"]) {
+		expect(GUIDE).toContain(label);
+		expect(labels.has(label)).toBe(true);
+	}
+	for (const action of ["New", "New arrangement", "Add term", "Edit"]) expect(Object.values(d.actions).some((a) => (a as { label?: string }).label === action)).toBe(true);
+});
