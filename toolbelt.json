@@ -56,7 +56,9 @@
       "ui.card-color",
       "ui.form-row",
       "ui.tag-placeholder",
-      "ui.tag-select"
+      "ui.tag-select",
+      "ui.section-pill",
+      "ui.list-rail-dot"
     ]
   },
   "data": {

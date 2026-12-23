@@ -2,14 +2,14 @@
 // what agents are told: People & things (a thing's drawer lists its arrangements and what happened
 // to it), Arrangements (each with its kind's roles and who is in them), Events, and Settings
 // (the kinds of people and things, and of arrangement), each with its dialogs.
-import { typed, type Context, type Facts, type Field, type Hue, type Node, type Row, type Segment, type Tag, type TagCatalog, type TagKey, type TextValue, type View } from "@toolbelt/sdk";
+import { typed, type Context, type Facts, type Field, type Hue, type Node, type Row, type Section, type Segment, type Tag, type TagCatalog, type TagKey, type TextValue, type View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
 
 import { ARCHIVED, ARRANGEMENT_MISSING, arrangementFacts, ARRANGEMENTS, EVENTS, kindFacts, roleFacts, ROLE_SLOTS, SHARE_SLOTS, SUBJECT_TYPES, termCountFact, THINGS, thingFacts, ui } from "./declared";
 import { NO_MONEY, type As, type MoneyView } from "./money";
 import { NO_BALANCES, type BalancesView, type LinkedAccount } from "./balances";
 import type { Task } from "./services";
-import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, pluralName, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
+import { dateWords, fileName, ICONS, listWords, MAX_ROLES, ME_WORDS, monthWords, pluralName, shareWords, type Arrangement, type ArrangementKind, type Assignment, type Document, type Event, type EventState, type Kind, type Participation, roleColor, type RoleTemplate, type RoleInput, type SubjectType, type Term, type Thing, World } from "./model";
 import { currencyChoices, daysBetween, decimalsOf, moneyWords, nearDateWords, nearStyle, numberWords, preferences, suggestedUnits } from "./format";
 import { formId, IDENTIFIER, parseFields, rolesNeeded, shown as fieldShown, switchValue, TERM_FACT_CHOICES, TERM_REF_FIELDS, termRefFieldId, termRefs, termType, type RawFields, type TermField, type TermRef } from "./terms";
 import { parseRecurrence } from "@toolbelt/sdk";
@@ -305,6 +305,60 @@ const iconCatalog = (ctx: Context) => (ctx.capabilities.has("ui.rich-tag-picker"
 /** A tags field's value for things. */
 const tagsOf = (things: number[]) => things.map((id) => ({ key: String(id) }));
 
+// ── Colors: a thing and an arrangement show their kind's, a role its own ──
+
+/** The color of a thing or an arrangement by id: its kind's. None for an event, or one that's gone. */
+function subjectColor(w: World, id: number): Hue | undefined {
+	const t = w.thing(id);
+	if (t) return w.kindOf(t).color;
+	const a = w.arrangement(id);
+	return a && w.arrangementKindOf(a).color;
+}
+/** A list item's color: its dot on the drawer's rail (`ui.list-rail-dot`), else a dot before its title. A dialog has no rail. */
+const itemColor = (color: Hue | undefined, ctx?: Context): { railDot?: Segment; dot?: Hue } => (!color ? {} : ctx?.capabilities.has("ui.list-rail-dot") ? { railDot: { color } } : { dot: color });
+/** A kind as a pill in its color. */
+const kindTag = (k: { name: string; color: Hue }): Tag => ({ text: k.name, color: k.color });
+/** A role as a pill in its color, with a share where one is held ("Owner 60%"). */
+const roleTag = (kind: { color: Hue }, role: Pick<RoleTemplate, "name" | "participation" | "color">, share = ""): Tag => ({ text: `${role.name}${share}`, color: roleColor(kind, role) });
+/** A list item's second line: pills, then text. Items take pills with `ui.list-open`; without, it's all text. */
+const taggedLine = (tags: Tag[], text: string, ctx: Context): { tags?: Tag[]; subtitle?: string } =>
+	ctx.capabilities.has("ui.list-open") ? { tags, ...(text && { subtitle: text }) } : { subtitle: [...tags.map((t) => t.text), text].filter(Boolean).join(" · ") };
+/** The fields that hold who is in each role. */
+const PARTY_FIELDS = [...ROLE_SLOTS, ...SHARE_SLOTS];
+/** A form with the pills of some of its tags fields in their keys' colors. */
+function withKeyColors<F extends { fields: Field[] }>(ids: readonly string[], color: (key: string) => Hue | undefined, form: F): F {
+	return {
+		...form,
+		fields: form.fields.map((f) =>
+			f.type === "tags" && ids.includes(f.id)
+				? {
+						...f,
+						keys: f.keys.map((k) => {
+							const own = color(k.key);
+							return own ? { ...k, color: own } : k;
+						}),
+					}
+				: f,
+		),
+	};
+}
+/**
+ * The headers of a table grouped by kind, each a pill in its kind's color (`ui.section-pill`): only
+ * declared sections take a pill, so the groups the rows are in are declared, in the rows' order.
+ */
+function kindSections(rows: Row[], kinds: { id: number; color: Hue }[], ctx: Context): { sections?: Section[] } {
+	if (!ctx.capabilities.has("ui.section-pill")) return {};
+	const colors = new Map(kinds.map((k) => [String(k.id), k.color]));
+	const sections = new Map<string, Section>();
+	for (const row of rows) {
+		const g = Array.isArray(row.group) ? row.group[0] : undefined;
+		if (!g || typeof g === "string" || !g.id || sections.has(g.id)) continue;
+		const color = colors.get(g.id);
+		sections.set(g.id, { id: g.id, label: g.label, ...(g.icon && { icon: g.icon }), ...(g.add === false && { add: false }), ...(color && { pill: { color } }) });
+	}
+	return { sections: [...sections.values()] };
+}
+
 /** Labels of things, arrangements and events by type (`World.subjectLabels`). */
 type SubjectLabels = Record<SubjectType, Map<number, string>>;
 /** The tags a field over subject types holds for these ids: each under its type, by its label. */
@@ -317,20 +371,29 @@ export function subjectTags(ids: number[], labels: SubjectLabels) {
 /**
  * The keys of a field over subject types (Involved: things and arrangements; About: events
  * too): a key per type holding several, by label, drawn from the page's catalogs with
- * `ui.rich-tag-picker`.
+ * `ui.rich-tag-picker`. Those it holds (`held`) are pills in their kinds' colors; the others aren't
+ * colored here, as every event's drawer carries these keys and a screen has a limit of values.
  */
-export function subjectKeys(types: SubjectType[], labels: SubjectLabels, ctx: Context): TagKey[] {
+export function subjectKeys(w: World, types: SubjectType[], labels: SubjectLabels, held: number[], ctx: Context): TagKey[] {
 	const rich = ctx.capabilities.has("ui.rich-tag-picker");
-	return types.map((type) => ({ key: type, label: SUBJECT_TYPES[type], values: [...labels[type].values()], multiple: true, ...(rich && { catalog: `${type}s` }) }));
+	const colors = (type: SubjectType): Record<string, Hue> =>
+		Object.fromEntries(
+			held.flatMap((id) => {
+				const label = labels[type].get(id);
+				const color = subjectColor(w, id);
+				return label !== undefined && color ? [[label, color]] : [];
+			}),
+		);
+	return types.map((type) => ({ key: type, label: SUBJECT_TYPES[type], values: [...labels[type].values()], multiple: true, ...(type !== "event" && { colors: colors(type) }), ...(rich && { catalog: `${type}s` }) }));
 }
 /** The page's catalogs of things, arrangements and events, for the rich picker. */
 function subjectCatalogs(w: World, labels: SubjectLabels, ctx: Context): Record<string, TagCatalog> {
 	if (!ctx.capabilities.has("ui.rich-tag-picker")) return {};
 	const things = Object.fromEntries(
-		w.things().flatMap((t) => (!labels.thing.has(t.id) ? [] : [[labels.thing.get(t.id)!, { title: labels.thing.get(t.id)!, icon: w.kindOf(t).icon, sub: w.kindOf(t).name, ...(t.archived && { meta: "Archived" }), ...(t.notes && { search: t.notes.slice(0, 200) }) }]])),
+		w.things().flatMap((t) => (!labels.thing.has(t.id) ? [] : [[labels.thing.get(t.id)!, { title: labels.thing.get(t.id)!, icon: w.kindOf(t).icon, tags: [kindTag(w.kindOf(t))], ...(t.archived && { meta: "Archived" }), ...(t.notes && { search: t.notes.slice(0, 200) }) }]])),
 	);
 	const arrangements = Object.fromEntries(
-		w.arrangements().flatMap((a) => (labels.arrangement.has(a.id) ? [[labels.arrangement.get(a.id)!, { title: labels.arrangement.get(a.id)!, icon: w.arrangementKindOf(a).icon, sub: w.arrangementKindOf(a).name, ...(w.ended(a) && { meta: "Ended" }) }]] : [])),
+		w.arrangements().flatMap((a) => (labels.arrangement.has(a.id) ? [[labels.arrangement.get(a.id)!, { title: labels.arrangement.get(a.id)!, icon: w.arrangementKindOf(a).icon, tags: [kindTag(w.arrangementKindOf(a))], ...(w.ended(a) && { meta: "Ended" }) }]] : [])),
 	);
 	const events = Object.fromEntries(w.events().flatMap((h) => (labels.event.has(h.id) ? [[labels.event.get(h.id)!, { title: h.title, icon: "history", meta: dateWords(h.date) }]] : [])));
 	return { things: { details: things }, arrangements: { details: arrangements }, events: { details: events } };
@@ -399,11 +462,11 @@ function arrangementsCard(w: World, t: Thing, labels: Map<number, string>, ctx: 
 					items: mine.map((a) => {
 						const kind = w.arrangementKindOf(a);
 						const next = w.ended(a) ? typed.text`Ended ${nearDate(a.ends, today)}` : a.renews ? typed.text`Renews ${nearDate(a.renews, today)}` : a.ends ? typed.text`Ends ${nearDate(a.ends, today)}` : undefined;
-						const roles = w.rolesOf(a, t.id).map((r) => {
-							const held = r.role.shares && r.assignment.share !== undefined ? ` ${shareWords(r.assignment.share)}` : "";
-							return r.current ? `${r.role.name}${held}` : `${r.role.name}${held}, ${assignmentDatesInline(r.assignment) || "before"}`;
-						});
-						return { id: String(a.id), title: w.title(a, labels), subtitle: [...new Set(roles)].join(" · "), icon: kind.icon, ...(next && { meta: next }) };
+						// Each role a pill in its color; one it left says when, by name when there are several.
+						const held = w.rolesOf(a, t.id);
+						const tags = new Map(held.map((r) => [r.role.id, roleTag(kind, r.role, r.role.shares && r.assignment.share !== undefined ? ` ${shareWords(r.assignment.share)}` : "")]));
+						const left = held.filter((r) => !r.current).map((r) => (held.length > 1 ? `${r.role.name} ${assignmentDatesInline(r.assignment) || "before"}` : assignmentDates(r.assignment) || "Before"));
+						return { id: String(a.id), title: w.title(a, labels), ...taggedLine([...tags.values()], left.join(" · "), ctx), icon: kind.icon, ...itemColor(kind.color, ctx), ...(next && { meta: next }) };
 					}),
 					...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-arrangement") }),
 				},
@@ -653,7 +716,7 @@ function thingRow(w: World, t: Thing, subjects: SubjectLabels, ctx: Context, tas
 		group: [{ id: String(kind.id), label: kind.plural || kind.name, icon: kind.icon }],
 		facts,
 		cells: {
-			name: { text: t.name, icon: kind.icon, ...(self && { suffix: { text: "You" } }) },
+			name: { text: t.name, icon: kind.icon, dot: kind.color, ...(self && { suffix: { text: "You" } }) },
 			kind: kind.name,
 			updated: { text: "", at: t.updated },
 		},
@@ -701,8 +764,9 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 	const archived = (view.filters.archived ?? []).includes(ARCHIVED);
 	const filtered = !!view.search.trim() || !!(view.filters.kind ?? []).length || !!(view.filters.missing ?? []).length;
 	const inOne = arranged(w);
+	const rows = shown.map((t) => thingRow(w, t, subjects, ctx, tasks, money, c));
 	const missing = { arrangement: { count: all.filter((t) => t.archived === archived && !inOne.has(t.id)).length } };
-	const counts = Object.fromEntries(kinds.map((k) => [String(k.id), { count: all.filter((t) => t.kind === k.id && t.archived === archived).length }]));
+	const counts = Object.fromEntries(kinds.map((k) => [String(k.id), { dot: k.color, count: all.filter((t) => t.kind === k.id && t.archived === archived).length }]));
 	return {
 		type: "page",
 		search: { placeholder: "Search people & things" },
@@ -722,28 +786,29 @@ export function thingsPage(w: World, view: View, ctx: Context, draft: Draft | un
 				actions: ui.rowActions("things"),
 				// A + on each kind's header: New with that kind (`new-thing-in`).
 				...(ctx.capabilities.has("ui.group-add") && { groupAdd: ui.action("new-thing-in") }),
-				rows: shown.map((t) => thingRow(w, t, subjects, ctx, tasks, money, c)),
+				...kindSections(rows, kinds, ctx),
+				rows,
 				empty: filtered ? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" } : { title: "Nothing archived", icon: "archive" },
 			},
 		],
 		...(draft?.dialog === "thing-new" && { dialog: thingDialog(draft) }),
-		...(draft?.dialog === "event-new" && { dialog: eventDialog(draft, subjects, ctx) }),
+		...(draft?.dialog === "event-new" && { dialog: eventDialog(w, draft, subjects, ctx) }),
 		...(draft?.dialog === "measurement-new" && { dialog: measurementDialog(draft) }),
 		...((draft?.dialog === "document-new" || draft?.dialog === "document-edit") && { dialog: documentDialog(draft) }),
-		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
+		...(draft?.dialog === "task-new" && { dialog: taskDialog(w, draft, subjects, ctx) }),
 		...(draft?.dialog === "reminder" && { dialog: reminderDialog(draft) }),
 		...catalogs(w, ctx, subjects),
 	};
 }
 
-function taskDialog(d: TaskDraft, subjects: SubjectLabels, ctx: Context) {
+function taskDialog(w: World, d: TaskDraft, subjects: SubjectLabels, ctx: Context) {
 	return ui.dialog("task-new", {
 		submit: { label: "Make it" },
 		children: [
 			...errorText(d.error),
 			ui.form("task-draft", {
 				values: { title: d.title, due: d.due, about: subjectTags(d.about, subjects), notes: d.notes },
-				fields: { title: { placeholder: "Renew the car insurance", autofocus: true }, about: { keys: subjectKeys(["thing", "arrangement", "event"], subjects, ctx) }, notes: { markdown: true } },
+				fields: { title: { placeholder: "Renew the car insurance", autofocus: true }, about: { keys: subjectKeys(w, ["thing", "arrangement", "event"], subjects, d.about, ctx) }, notes: { markdown: true } },
 			}),
 		],
 	});
@@ -916,8 +981,9 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 	// Who is or was in each role, current ones first, in role order.
 	const roleOrder = new Map(roles.map((r, i) => [r.id, i]));
 	const assignments = [...a.assignments].sort((x, y) => Number(w.current(y)) - Number(w.current(x)) || roleOrder.get(x.role)! - roleOrder.get(y.role)! || x.id - y.id);
+	const inIt = new Set(a.assignments.map((s) => s.thing));
 	const linked = w.linkedTo(a.id);
-	const link = (prefix: string, id: number | null) => (id !== null && arrangementLabels.has(id) ? [{ id: String(id), title: arrangementLabels.get(id)!, subtitle: prefix, icon: w.arrangementKindOf(w.arrangement(id)!).icon }] : []);
+	const link = (prefix: string, id: number | null) => (id !== null && arrangementLabels.has(id) ? [{ id: String(id), title: arrangementLabels.get(id)!, subtitle: prefix, icon: w.arrangementKindOf(w.arrangement(id)!).icon, ...itemColor(subjectColor(w, id), ctx) }] : []);
 	const links = [
 		...link("Replaces", a.replaces),
 		...linked.replacedBy.flatMap((x) => link("Replaced by", x.id)),
@@ -931,13 +997,14 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 		group: [ended ? ENDED : { id: String(kind.id), label: kind.name, icon: kind.icon }],
 		facts,
 		cells: {
-			title: { text: w.title(a, labels), icon: kind.icon, ...(ended && { tone: "muted" as const }) },
+			title: { text: w.title(a, labels), icon: kind.icon, dot: kind.color, ...(ended && { tone: "muted" as const }) },
 			kind: kind.name,
 			renews: a.renews ? nearDate(a.renews, w.today()) : null,
 			ends: a.ends ? nearDate(a.ends, w.today()) : null,
 		},
 		pane: [
-			ui.form("arrangement", {
+			// Who is in a role is a pill in its kind's color. Only those: every drawer carries every thing as a key, and a screen has a limit of values.
+			withKeyColors(PARTY_FIELDS, (key) => (inIt.has(Number(key)) ? subjectColor(w, Number(key)) : undefined), ui.form("arrangement", {
 				appearance: "inline",
 				facts,
 				values: { name: a.name, kind: kind.name, ...slots.values, starts: a.starts, renews: a.renews, ends: a.ends, replaces: a.replaces === null ? "" : String(a.replaces), partOf: a.parent === null ? "" : String(a.parent), notes: a.notes },
@@ -948,7 +1015,7 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 					partOf: { placeholder: "None", options: others },
 					notes: { markdown: true, placeholder: "Policy number, terms, who to call" },
 				},
-			}),
+			})),
 			// A bank account's or a card's balance first: what Money's books say it holds or owes now.
 			...balancesCard(balances, a.id, a.name, ctx),
 			// Its reminder tasks are about its terms' occurrences: they're its tasks too.
@@ -979,9 +1046,10 @@ function arrangementRow(w: World, a: Arrangement, subjects: SubjectLabels, ctx: 
 							return {
 								id: String(s.id),
 								title: labels.get(s.thing) ?? "—",
-								subtitle: role ? `${role.name}${role.shares && s.share !== undefined ? ` · ${shareWords(s.share)}` : ""}` : "—",
+								...(role ? taggedLine([roleTag(kind, role)], role.shares && s.share !== undefined ? shareWords(s.share) : "", ctx) : { subtitle: "—" }),
 								...((s.from || s.to) && { meta: assignmentSpan(s, w.today()) }),
 								icon: t ? w.kindOf(t).icon : "user",
+								...itemColor(subjectColor(w, s.thing), ctx),
 								...(!current && { titleStyle: { color: "muted" as const } }),
 								actions: ui.itemActions("assignments"),
 							};
@@ -1008,11 +1076,11 @@ function arrangementDialog(w: World, d: ArrangementDraft, arrangementLabels: Map
 		facts: roleFacts(roles),
 		children: [
 			...errorText(d.error),
-			ui.form("arrangement-draft", {
+			withKeyColors(PARTY_FIELDS, (key) => subjectColor(w, Number(key)), ui.form("arrangement-draft", {
 				facts: roleFacts(roles),
 				values: { name: d.name, kind: kind?.name ?? d.newKind, ...slots.values, starts: d.starts, renews: d.renews, ends: d.ends, remind: daysOf(d.remind), replaces: d.replaces, partOf: d.parent, notes: d.notes },
 				fields: { name: { placeholder: "Optional: Car insurance, policy HM-2231…", autofocus: true }, kind: { placeholder: "Choose a kind…" }, ...slots.fields, remind: remindField("it ends"), replaces: { placeholder: "None", options: links }, partOf: { placeholder: "None", options: links }, notes: { markdown: true, rows: 3 } },
-			}),
+			})),
 		],
 	});
 }
@@ -1033,7 +1101,7 @@ function kindChangeDialog(w: World, d: KindChangeDraft) {
 			...errorText(d.error),
 			...(!to ? [{ type: "text", text: `${kindName} is a new kind of arrangement: changing makes it, with ${listWords(World.NEW_ROLES.map((r) => `a ${r.name}`))} role.`, tone: "muted" } satisfies Node] : []),
 			{ type: "text", text: `${kindName || "That kind"} has no place for ${dropped.length === 1 ? "this one" : "these"}: ${dropped.length === 1 ? "it leaves" : "they leave"} the arrangement (its history keeps ${dropped.length === 1 ? "it" : "them"}).` },
-			{ type: "list", id: "dropped", items: dropped.map((x) => ({ id: String(x.assignment.id), title: name(x.assignment.thing), subtitle: `${x.role}: ${x.why}`, icon: "user-minus" })) },
+			{ type: "list", id: "dropped", items: dropped.map((x) => ({ id: String(x.assignment.id), title: name(x.assignment.thing), subtitle: `${x.role}: ${x.why}`, icon: "user-minus", ...itemColor(subjectColor(w, x.assignment.thing)) })) },
 			...(kept.length ? [{ type: "text", text: `Staying: ${listWords(kept.map((s) => `${name(s.thing)} as ${roleName(s.role)}`))}.`, tone: "muted" } satisfies Node] : []),
 		],
 	});
@@ -1282,8 +1350,9 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 	const shown = all
 		.filter((a) => (!chosen.length || chosen.includes(String(a.kind))) && (!lacking.length || lacks.get(a.id)!.some((m) => lacking.includes(m))) && arrangementMatches(w, a, labels, view.search))
 		.sort((x, y) => Number(w.ended(x)) - Number(w.ended(y)) || at(x) - at(y) || w.title(x, labels).localeCompare(w.title(y, labels)) || x.id - y.id);
-	const counts = Object.fromEntries(kinds.map((k) => [String(k.id), { count: all.filter((a) => a.kind === k.id).length }]));
+	const counts = Object.fromEntries(kinds.map((k) => [String(k.id), { dot: k.color, count: all.filter((a) => a.kind === k.id).length }]));
 	const filtered = !!view.search.trim() || !!chosen.length || !!lacking.length;
+	const rows = shown.map((a) => arrangementRow(w, a, subjects, ctx, tasks, money, c, balances));
 	const missing = Object.fromEntries(ARRANGEMENT_MISSING.map((m) => [m.value, { count: all.filter((a) => lacks.get(a.id)!.includes(m.value)).length }]));
 	return {
 		type: "page",
@@ -1306,7 +1375,8 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 				actions: ui.rowActions("arrangements"),
 				// A + on each kind's header: New arrangement of that kind (`new-arrangement-in`).
 				...(ctx.capabilities.has("ui.group-add") && { groupAdd: ui.action("new-arrangement-in") }),
-				rows: shown.map((a) => arrangementRow(w, a, subjects, ctx, tasks, money, c, balances)),
+				...kindSections(rows, kinds, ctx),
+				rows,
 				empty: filtered
 					? { title: "Nothing matches", description: "Try other words, or clear the filter.", icon: "search" }
 					: { title: "No arrangements yet", description: "Who insures, owns, employs or cares for what: your car insurance, your doctor, your lease.", icon: "link" },
@@ -1317,8 +1387,8 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 		...(draft?.dialog === "assignment-edit" && { dialog: assignmentDialog(w, draft) }),
 		...(draft?.dialog === "assignment-new" && { dialog: assignmentNewDialog(w, draft) }),
 		...((draft?.dialog === "term-new" || draft?.dialog === "term-edit" || draft?.dialog === "term-change") && { dialog: termDialog(w, draft, ctx) }),
-		...(draft?.dialog === "event-new" && { dialog: eventDialog(draft, subjects, ctx) }),
-		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
+		...(draft?.dialog === "event-new" && { dialog: eventDialog(w, draft, subjects, ctx) }),
+		...(draft?.dialog === "task-new" && { dialog: taskDialog(w, draft, subjects, ctx) }),
 		...(draft?.dialog === "reminder" && { dialog: reminderDialog(draft) }),
 		...catalogs(w, ctx, subjects),
 	};
@@ -1326,14 +1396,14 @@ export function arrangementsPage(w: World, view: View, ctx: Context, draft: Draf
 
 // ── Events ──────────────────────────────────────────────────────────
 
-function eventDialog(d: EventDraft, subjects: SubjectLabels, ctx: Context) {
+function eventDialog(w: World, d: EventDraft, subjects: SubjectLabels, ctx: Context) {
 	return ui.dialog("event-new", {
 		submit: { label: "Save" },
 		children: [
 			...errorText(d.error),
 			ui.form("event-draft", {
 				values: { title: d.title, date: d.date, involved: subjectTags(d.involved, subjects), notes: d.notes },
-				fields: { title: { placeholder: "Oil change, checkup, bought…", autofocus: true }, involved: { keys: subjectKeys(["thing", "arrangement"], subjects, ctx) }, notes: { markdown: true } },
+				fields: { title: { placeholder: "Oil change, checkup, bought…", autofocus: true }, involved: { keys: subjectKeys(w, ["thing", "arrangement"], subjects, d.involved, ctx) }, notes: { markdown: true } },
 			}),
 		],
 	});
@@ -1341,11 +1411,11 @@ function eventDialog(d: EventDraft, subjects: SubjectLabels, ctx: Context) {
 
 function eventRow(w: World, h: Event, subjects: SubjectLabels, ctx: Context, tasks: TasksView, money: MoneyView): Row {
 	const facts: Facts = tasks.available ? { tasks: true } : {};
-	const involved = h.involved.flatMap((id) => {
+	const involved = h.involved.flatMap((id): { id: string; title: string; kind: Kind | ArrangementKind }[] => {
 		const t = w.thing(id);
-		if (t) return [{ id: String(id), title: subjects.thing.get(id)!, subtitle: w.kindOf(t).name, icon: w.kindOf(t).icon }];
+		if (t) return [{ id: String(id), title: subjects.thing.get(id)!, kind: w.kindOf(t) }];
 		const a = w.arrangement(id);
-		if (a) return [{ id: String(id), title: subjects.arrangement.get(id)!, subtitle: w.arrangementKindOf(a).name, icon: w.arrangementKindOf(a).icon }];
+		if (a) return [{ id: String(id), title: subjects.arrangement.get(id)!, kind: w.arrangementKindOf(a) }];
 		return [];
 	});
 	return ui.row("events", {
@@ -1354,7 +1424,8 @@ function eventRow(w: World, h: Event, subjects: SubjectLabels, ctx: Context, tas
 		facts,
 		cells: {
 			title: { text: h.title, icon: "history" },
-			involved: involved.map((i) => i.title).join(", ") || null,
+			// Each one's kind follows the names, as its icon in its color.
+			involved: involved.length ? { text: involved.map((i) => i.title).join(", "), marks: involved.map((i) => ({ icon: i.kind.icon, color: i.kind.color, tooltip: `${i.title} · ${i.kind.name}` })) } : null,
 			// Its month's group says the year: the day with its weekday ("Mon, Dec 28").
 			date: typed.date(h.date, "weekday"),
 		},
@@ -1362,11 +1433,11 @@ function eventRow(w: World, h: Event, subjects: SubjectLabels, ctx: Context, tas
 			ui.form("event", {
 				appearance: "inline",
 				values: { title: h.title, date: h.date, involved: subjectTags(h.involved, subjects), notes: h.notes },
-				fields: { title: { heading: true, placeholder: "What happened" }, involved: { keys: subjectKeys(["thing", "arrangement"], subjects, ctx) }, notes: { markdown: true, placeholder: "Mileage, cost, who did it, what to remember" } },
+				fields: { title: { heading: true, placeholder: "What happened" }, involved: { keys: subjectKeys(w, ["thing", "arrangement"], subjects, h.involved, ctx) }, notes: { markdown: true, placeholder: "Mileage, cost, who did it, what to remember" } },
 			}),
 			...tasksCard(tasks, w.today(), [h.id], [ui.action("make-task")], "No open tasks about it.", ctx),
 			...moneyCard(money, w.today(), "context", h.id, ctx),
-			...(involved.length ? [{ type: "card", title: "Involved", children: [{ type: "list", id: "involved", items: involved, ...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-involved") }) }] } satisfies Node] : []),
+			...(involved.length ? [{ type: "card", title: "Involved", children: [{ type: "list", id: "involved", items: involved.map(({ kind, ...i }) => ({ ...i, ...taggedLine([kindTag(kind)], "", ctx), icon: kind.icon, ...itemColor(kind.color, ctx) })), ...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-involved") }) }] } satisfies Node] : []),
 			...history(ctx, h.id, h.created),
 		],
 	});
@@ -1403,8 +1474,8 @@ export function eventsPage(w: World, view: View, ctx: Context, draft: Draft | un
 					: { title: "Nothing has happened yet", description: "What happened and when: an oil change, a vaccination, a purchase.", icon: "history" },
 			},
 		],
-		...(draft?.dialog === "event-new" && { dialog: eventDialog(draft, subjects, ctx) }),
-		...(draft?.dialog === "task-new" && { dialog: taskDialog(draft, subjects, ctx) }),
+		...(draft?.dialog === "event-new" && { dialog: eventDialog(w, draft, subjects, ctx) }),
+		...(draft?.dialog === "task-new" && { dialog: taskDialog(w, draft, subjects, ctx) }),
 		...catalogs(w, ctx, subjects),
 	};
 }
@@ -1457,7 +1528,7 @@ function moveDialog(w: World, d: MoveDraft) {
 			...(losses.length
 				? [
 						{ type: "text", text: `${w.arrangementKind(to)!.name} has no place for ${losses.length === 1 ? "this one: it leaves its arrangement" : `these ${losses.length}: they leave their arrangements`}.`, tone: "warning" } satisfies Node,
-						{ type: "list", id: "losses", items: losses.map((x) => ({ id: `${x.a.id}-${x.assignment.id}`, title: labels.get(x.assignment.thing) ?? "—", subtitle: `${x.role} in ${w.title(x.a, labels)}`, icon: "user-minus" })) } satisfies Node,
+						{ type: "list", id: "losses", items: losses.map((x) => ({ id: `${x.a.id}-${x.assignment.id}`, title: labels.get(x.assignment.thing) ?? "—", subtitle: `${x.role} in ${w.title(x.a, labels)}`, icon: "user-minus", ...itemColor(subjectColor(w, x.assignment.thing)) })) } satisfies Node,
 					]
 				: []),
 		],
@@ -1573,7 +1644,7 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 				// Hosts without `ui.form-row` get the fields as rows (the SDK takes it out).
 				appearance: "row",
 			}),
-			ui.form("arrangement-kind-roles", {
+			withKeyColors(ROLE_SLOTS.map((_, i) => `takes${i + 1}`), (key) => w.kind(Number(key))?.color, ui.form("arrangement-kind-roles", {
 				facts,
 				values: {
 					roles: d.roles.map((r, i) => ({
@@ -1609,11 +1680,11 @@ function arrangementKindDialog(w: World, d: ArrangementKindDraft, ctx: Context) 
 						: { colors: true, reorder: true, placeholder: "Add role", description: `Every ${d.name.trim().toLowerCase() || "such"} arrangement has these, in this order: it reads between the first two.${kind ? " Renaming one renames it on all of them; the number is who is in it now." : ""}` },
 					...slotFields,
 				},
-			}),
+			})),
 			...(losses.length
 				? [
 						{ type: "text", text: `Removing ${listWords([...new Set(losses.map((l) => l.role))])} takes ${plural(losses.length, "person or thing", "people and things")} out of ${plural(new Set(losses.map((l) => l.arrangement.id)).size, `${kind!.name.toLowerCase()} arrangement`)}, now or before:`, tone: "warning" } satisfies Node,
-						{ type: "list", id: "losses", items: losses.map((l) => ({ id: `${l.arrangement.id}-${l.assignment.id}`, title: labels.get(l.assignment.thing) ?? "—", subtitle: `${l.role} in ${w.title(l.arrangement, labels)}`, icon: "user-minus" })) } satisfies Node,
+						{ type: "list", id: "losses", items: losses.map((l) => ({ id: `${l.arrangement.id}-${l.assignment.id}`, title: labels.get(l.assignment.thing) ?? "—", subtitle: `${l.role} in ${w.title(l.arrangement, labels)}`, icon: "user-minus", ...itemColor(subjectColor(w, l.assignment.thing)) })) } satisfies Node,
 					]
 				: []),
 		],
