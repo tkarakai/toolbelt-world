@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Rebuilt with updated development dependencies (Bun types 1.5, TypeScript 7.1). What World does is unchanged.
 
 ## 0.12.1 — 2026-12-23
 - **New arrangement starts with Kind.** The kind is the dialog's first field, above a divider, since the roles below follow from it. The other fields come in the same order as in an arrangement's drawer.
